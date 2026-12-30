@@ -145,11 +145,11 @@ const auto held = chunk.hold(); // or until the guard goes: held.span()
 - a struct without fields, an array without items, and two names that are the same in C
 - a `NonZero` and a `Range`, and a reference to a number or an array, which [only rustc checks](mir2rs.md#numbers-and-arrays-by-reference). A struct whose fields are all `pub` and that has one is refused too, so make a field private, which hides them all
 
-Three crates never crossed, as each exports one of those shapes: `comb`, `kodecs_h264` and `moq_json`. `boundary` has more shapes than any other crate, to test `mir2rs`. [Twenty-five of its exports](../snek-ffi/replay/refused.rs) are refused, [each by its reason](../snek-ffi/tests/committed.rs). The tests here replay the rest.
+Three crates never crossed, as each exports one of those shapes: `fir`, `kodecs_h264` and `moq_json`. `boundary` has more shapes than any other crate, to test `mir2rs`. [Twenty-five of its exports](../snek-ffi/replay/refused.rs) are refused, [each by its reason](../snek-ffi/tests/committed.rs). The tests here replay the rest.
 
 rust2 has futures, callback traits and constants too, which we left out, as no proven crate exports any.
 
-**A call can also run elsewhere, and be cancelled**, in C and C++. `async-functions` below `[ffi]` in a crate's `snek.toml` names free functions, and each gets an `_async` form beside its own:
+**A call can also run elsewhere, and be cancelled**, in C, C++ and [Python](#asynchronous-calls-in-python). `async-functions` below `[ffi]` in a crate's `snek.toml` names free functions, and each gets an `_async` form beside its own. In C:
 
 ```c
 static void routed(void *user_data, bool cancelled, lent_Vec_Mark *error, lent_Vec_Mark *value); // owns both, and at most one is there
@@ -436,6 +436,28 @@ cache.push(group, slab.Bytes.view(b"next"))  # ends the borrow: each later use o
 | Authorize a path | | | 1,399 ns | 908 ns | 915 ns | 1,566 ns | 976 ns |
 
 These are medians of nine rounds of CPU time on a shared and busy host, with CPython 3.15, so only compare them with each other. Python uses the shared handle lock. The [fast path for reads](../rattle/ffi_runtime/README.md#who-may-use-a-handle) applies to C-family callers.
+
+### Asynchronous calls in Python
+
+Each function that [`async-functions`](#other-languages-without-rust2) names is an `async def` too:
+
+```python
+kept = await waits.chosen_async(one, other, True)  # moves both lists into the call
+task = asyncio.create_task(waits.spun_async(1_000_000))
+task.cancel()  # drops what the call took, or what it gives
+```
+
+- **The running event loop runs it**, on a thread of its default executor, and gets the result through `call_soon_threadsafe`. `set_default_executor` says how many run at once. An `Err` raises as it does in any other call. Without a running loop it raises `RuntimeError`.
+- **Cancelling the awaiting task** raises `CancelledError` there at once. A call that no thread began never runs, and drops what it took. One that runs goes on to its end, then drops its result or error. `asyncio.run` waits for that thread, as it does for each of its executor.
+- **At exit, the package waits for the calls that run**, by an `atexit` hook without the GIL, and lets no other begin: a later one raises `RuntimeError`. A call that no thread began holds up nothing.
+- **Fork before the first asynchronous call, or not at all.** After that, each call of the library raises `RuntimeError` in a child of `os.fork()`, also those that aren't asynchronous. There, `free` and the loss of the last reference do nothing, so the memory stays until the child ends, and the exit hook does nothing either. The parent goes on as before. A library without asynchronous functions checks nothing, and has no such guard.
+
+| Claim | How we know |
+|---|---|
+| A call is either completed or cancelled, and shutdown waits for each that runs | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#tasks), about its MIR for 64 bits |
+| The glue of [these calls](../rattle/waits_py/src/tasks.rt) never panics, and drops what it takes once | **Proven** by Rattle, and checked by its compiler, about the MIR, if [CPython keeps its contracts and `getpid` its own](../rattle/waits_py/imports.axioms) |
+| Results, errors, races of a cancellation with a completion, the wait at exit, and what a fork may do | **Tested only**, by [`tasks.py`](../snek-ffi/python/tasks.py) on CPython 3.11, 3.15 and 3.15 without a GIL: with AddressSanitizer by [`test.sh`](../snek-ffi/python/test.sh), and with ThreadSanitizer in the extension by [`tsan.sh`](../snek-ffi/python/tsan.sh). Without a GIL, the second has it in CPython too |
+| Each function asks first whether it is in a fork | **Tested** [on what `snek ffi` writes](../snek-ffi/tests/committed.rs) |
 
 ## Kotlin/JVM and Android
 
