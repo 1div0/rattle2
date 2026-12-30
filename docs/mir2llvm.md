@@ -102,8 +102,8 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 
 | Target | Validated items | Unreached items | Exports without LLVM |
 |---|---:|---:|---:|
-| `linux-x64` including C bindings, and the same on each other native target | 124,022 | 483 | 29 |
-| `wasm32` including web wrappers | 79,627 | 193 | 80 |
+| `linux-x64` including C bindings, and the same on each other native target | 124,143 | 482 | 29 |
+| `wasm32` including web wrappers | 79,748 | 192 | 80 |
 
 [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists each exception by target: unreached items by LLVM symbol, the others by MIR path. The gate fails on a missing or stale entry.
 
