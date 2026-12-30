@@ -99,7 +99,16 @@ export async function arrays({ folder }, host) {
 	assert(description.types[of] === "hidden" && t.Footer === undefined, "private fields are nobody's");
 	refuses(TypeError, () => api.split(footer), "only its crate");
 	refuses(TypeError, () => api.make(of, "", footer), "opaque type");
-	footer[Symbol.dispose]();
+	// It moves by value, alone or into another value, so that nobody frees it twice.
+	const passed = t.passed(footer);
+	for (const use of [t.hash, t.passed]) refuses(TypeError, () => use(footer), "moved handle");
+	const Kept = types.Option_t_Footer;
+	const held = Kept.make("Some", { _0: passed });
+	refuses(TypeError, () => t.hash(passed), "moved handle");
+	const last = Kept.split(t.kept(held)).fields._0;
+	refuses(TypeError, () => t.kept(held), "moved handle");
+	same(t.hash(last), hash, "what it tells after it moved");
+	last[Symbol.dispose]();
 	assert(live() === 0, "nothing of an opaque value is left");
 	return true;
 }

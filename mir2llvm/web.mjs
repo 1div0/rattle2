@@ -367,6 +367,7 @@ export async function instantiate(wasm, json) {
 
 	// The name of a kind is a string, which has a `slice` itself.
 	const listOf = (t) => typeof t === "object" ? t.vec ?? t.string ?? t.slice ?? t.text : undefined;
+	const isSlice = (t) => typeof t === "object" && (t.slice ?? t.text) !== undefined;
 
 	function partsOf(of, at) {
 		const { list } = layouts[of];
@@ -524,9 +525,9 @@ export async function instantiate(wasm, json) {
 				return (to) => writePlain(of, to, it);
 			}
 			// The elements of a slice stay with its handle, so that what has the slice now only borrows it.
-			const isSlice = types[of].slice || types[of].text;
-			const item = use(of, value, !isSlice ? "move" : writable.has(of) ? "unique" : "shared");
-			if (isSlice) return (to) => bytes.copyWithin(to, item.at, item.at + layouts[of].size);
+			const isLoan = isSlice(types[of]);
+			const item = use(of, value, !isLoan ? "move" : writable.has(of) ? "unique" : "shared");
+			if (isLoan) return (to) => bytes.copyWithin(to, item.at, item.at + layouts[of].size);
 			return (to) => {
 				bytes.copyWithin(to, item.at, item.at + layouts[of].size);
 				freeBlock(item);
@@ -618,7 +619,7 @@ export async function instantiate(wasm, json) {
 				} else if (isDirect(types[of])) given.push(plain(of, args[i]) ?? 1);
 				else if (isPlain(types[of])) number(of, args[i]);
 				// The caller keeps the elements of a slice.
-				else if (types[of].slice) given.push(input.use(of, args[i], "shared").at);
+				else if (isSlice(types[of])) given.push(input.use(of, args[i], "shared").at);
 				else {
 					const item = input.use(of, args[i], "move");
 					blocks.push(item);

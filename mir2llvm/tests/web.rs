@@ -768,6 +768,14 @@ fn arrays() -> (String, String) {
         parameter body \"Vec<u8>\"
         result \"Footer\" \"t::Footer\"
     }
+    public_fn t::passed {
+        parameter it \"Footer\" \"t::Footer\"
+        result \"Footer\" \"t::Footer\"
+    }
+    public_fn t::kept {
+        parameter it \"Option<Footer>\" \"t::Footer\"
+        result \"Option<Footer>\" \"t::Footer\"
+    }
     public_fn t::hash {
         parameter it \"&Footer\" \"t::Footer\"
         result \"[u8; 32]\"
@@ -810,6 +818,8 @@ fn arrays() -> (String, String) {
         _6 = construct t5.0(_3, _4, _5, _1)
         return _6
     }
+    fn t::passed(_0: t0) -> t0 { term t0 = t::Footer return _0 }
+    fn t::kept(_0: t1) -> t1 { term t0 = t::Footer term t1 = core::option::Option<t0> return _0 }
     fn t::hash(_0: non_null) -> t1 {
         term t0 = t::Footer term t1 = [u8; 32] let _1: t1
         _1 = load *(_0: t0).0.0[1:usize].0.0
