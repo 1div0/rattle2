@@ -1610,6 +1610,7 @@ dependencies = [
  "mir2llvm",
  "mir2llvm-tv",
  "mir2rs",
+ "rattle-fixtures",
  "rattle-ir",
  "rattle-lower",
  "regex-lite",

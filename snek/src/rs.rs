@@ -157,8 +157,7 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
             };
             crate::ensure_named_fresh(&repo, &manifest, std::slice::from_ref(&program))?;
             let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
-            let files = package::packaged(made, TRANSLATOR);
-            let out = package::materialize(&folder, &files)?;
+            let out = package::materialize(&folder, &package::packaged(made, TRANSLATOR)?)?;
             println!("wrote {}", shown(&out, &repo.root));
             Ok(())
         }
@@ -176,7 +175,7 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
             };
             crate::ensure_named_fresh(&repo, &manifest, std::slice::from_ref(&program))?;
             let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
-            let size = package::verify(&folder, &package::packaged(made, TRANSLATOR))?;
+            let size = package::verify(&folder, &package::packaged(made, TRANSLATOR)?)?;
             println!(
                 "tested the package of {program}, which has {size} bytes, without snek. This proves nothing"
             );
@@ -382,6 +381,7 @@ struct LibraryCrate {
     name: String,
     manifest: Vec<u8>,
     mir: Option<Digest>,
+    trusted: String,
 }
 
 /// Read the bytes that decide a library translation, resolving every listed crate before invoking
@@ -409,6 +409,7 @@ fn library_inputs(folder: &Path) -> Result<(Vec<u8>, Vec<LibraryCrate>)> {
             name: listed.name,
             manifest,
             mir,
+            trusted: trusted(&folder)?,
         });
     }
     Ok((library, crates))
@@ -420,7 +421,7 @@ fn library_key(library: &[u8], crates: &[LibraryCrate], goal: Goal) -> Digest {
         Goal::Size => b"size",
     };
     let mut parts: Vec<Vec<u8>> = vec![
-        b"snek-rs-library-v1".to_vec(),
+        b"snek-rs-library-v2".to_vec(),
         library.to_vec(),
         TRANSLATOR.as_bytes().to_vec(),
         word.to_vec(),
@@ -429,6 +430,7 @@ fn library_key(library: &[u8], crates: &[LibraryCrate], goal: Goal) -> Digest {
         parts.push(b"crate".to_vec());
         parts.push(it.name.as_bytes().to_vec());
         parts.push(it.manifest.clone());
+        parts.push(it.trusted.as_bytes().to_vec());
         if let Some(mir) = it.mir {
             parts.push(b"mir".to_vec());
             parts.push(mir.as_bytes().to_vec());
@@ -483,6 +485,18 @@ fn library_rust(folder: &Path, goal: Goal, limits: Option<Limits>) -> Result<cac
     Ok(files)
 }
 
+/// What else decides whether a crate has a translation: the contracts of its stand-ins, and which crates are `model-only`. An edit of
+/// either may refuse one that the cache has.
+fn trusted(folder: &Path) -> Result<String> {
+    let axioms = folder.join(rattle_lower::stand_ins::AXIOMS);
+    let axioms = match axioms.exists() {
+        true => Digest::of(&fs::read(axioms)?).to_string(),
+        false => "none".to_owned(),
+    };
+    let models = rattle_lower::library::config::model_only(folder).map_err(|it| anyhow!(it))?;
+    Ok(format!("{axioms} {}", models.join(" ")))
+}
+
 /// The files that `mir2rs` writes for a crate, and what they are of.
 struct Made {
     files: cache::Files,
@@ -505,6 +519,7 @@ fn rust(
     let read =
         || fs::read_to_string(&path).with_context(|| format!("can't read {}", path.display()));
     let manifest = read()?;
+    let trusted = trusted(folder)?;
     let word: &[u8] = match goal {
         Goal::Speed => b"speed",
         Goal::Size => b"size",
@@ -513,6 +528,7 @@ fn rust(
         mir.as_bytes(),
         TRANSLATOR.as_bytes(),
         manifest.as_bytes(),
+        trusted.as_bytes(),
         word,
     ];
     let words = exports.unwrap_or_default().iter().map(|it| it.as_bytes());
@@ -536,7 +552,7 @@ fn rust(
     let files = files.map(|(name, text)| (name.to_owned(), text)).to_vec();
     // An edit meanwhile leaves it open which files these are of.
     ensure!(
-        read()? == manifest && mir::committed(folder)? == mir,
+        read()? == manifest && mir::committed(folder)? == mir && self::trusted(folder)? == trusted,
         "{} changed meanwhile",
         folder.display()
     );

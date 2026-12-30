@@ -8,6 +8,7 @@ use rattle_ir::proof::{self, HASH, read};
 use rattle_ir::stdlib;
 use rattle_lower::library::Library;
 use rattle_lower::library::LibraryModules;
+use rattle_lower::stand_ins::{AXIOMS, CONDITIONAL};
 use serde::Deserialize;
 use snek_manifest::{Entry, External, Root};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,6 +93,11 @@ pub fn build() -> ExitCode {
         proof::committed(&folder)?;
         for input in source_paths(&folder)? {
             println!("cargo::rerun-if-changed={}", input.display());
+        }
+        // Cargo would run it each time for one that isn't there. The build fails without one that has to be.
+        let axioms = folder.join(AXIOMS);
+        if axioms.exists() {
+            println!("cargo::rerun-if-changed={}", axioms.display());
         }
         // The package isn't one of them: its hash is in `HASH`, and `snek` gives it a new time whenever it is used.
         println!("cargo::rerun-if-env-changed=XDG_CACHE_HOME");
@@ -367,10 +373,19 @@ fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
             declared.join(" ")
         });
         let external_name = item.strip_prefix("external/").unwrap_or(item);
-        parts.extend(root.external.get(external_name).map(External::place));
+        let outside = root.external.get(external_name);
+        parts.extend(outside.map(External::place));
+        if let (None, Some(path)) = (outside, item_path)
+            && manifest::<Entry>(path)?.model_only
+        {
+            parts.push("model-only".to_owned());
+        }
+    }
+    let own: Entry = manifest(folder)?;
+    for (of, module) in own.rs.iter().flat_map(|it| &it.stand_ins) {
+        parts.push(format!("stand-in {of}={module}"));
     }
     // The same tables in the same order as `Manifest::wanted` of `snek`.
-    let own: Entry = manifest(folder)?;
     let names = |exports: &BTreeMap<String, String>| exports.keys().cloned().collect();
     let wanted = match (own.c, own.rs, own.js) {
         (Some(it), _, _) => Some((names(&it.exports), it.interpreted, it.shown, it.calls)),
@@ -566,21 +581,29 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
             goal,
         },
     )?;
-    let library = "// Written by mir2rs. Don't edit it.\n\
-         // Rattle proved the MIR that this is made of, for a 64-bit `core` and `alloc`. mir2rs and rustc are only tested.\n\
+    // Rattle proved the MIR against its own crates, so their contracts are all that it says of the Rust in their place.
+    let mut trust = String::new();
+    for (of, module) in own.stand_ins() {
+        trust += &format!(
+            "// {CONDITIONAL}: `::{module}` runs in the place of the crate `{of}`, and only tests say that it keeps its contracts.\n"
+        );
+    }
+    let library = format!(
+        "// Written by mir2rs. Don't edit it.\n\
+         // Rattle proved the MIR that this is made of, for a 64-bit `core` and `alloc`. mir2rs and rustc are only tested.\n{trust}\
          mod api;\nmod mir;\n\
          #[allow(dead_code, improper_ctypes_definitions, unused_imports, unused_macros)]\n\
          mod rt;\n\
          #[allow(dead_code, unused_unsafe)]\n\
          mod simd;\n\npub use api::*;\n"
-        .to_owned();
+    );
     // Each module has its own.
     let uses = match own.modules() {
         LibraryModules::Root(_) => "use crate::mir::{self, *};\nuse crate::rt;\n\n",
         _ => "",
     };
     let api = format!(
-        "// Written by mir2rs. Don't edit it.\n{LINTS}{DOC_LINTS}\n{uses}{}\n",
+        "// Written by mir2rs. Don't edit it.\n{trust}{LINTS}{DOC_LINTS}\n{uses}{}\n",
         output.library.trim_end()
     );
     let [(rt, rt_text), (simd, simd_text)] = runtime();
