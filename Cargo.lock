@@ -719,6 +719,7 @@ dependencies = [
 name = "mir2llvm"
 version = "0.0.0"
 dependencies = [
+ "jni-sys",
  "mir2rs",
  "rattle-fixtures",
  "rattle-ir",

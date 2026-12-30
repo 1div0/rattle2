@@ -151,7 +151,7 @@ impl Bound {
                     &c.host,
                     abi,
                 )?;
-                made.extend(entry);
+                made.extend(entry)?;
             }
             Extra::Node => {
                 let addon = c.node.as_ref().ok_or("no [c.node]")?;
