@@ -1,7 +1,8 @@
 //! That Rust lets the lifetimes of an opaque type vary as the package of its crate says, and no more.
 
 use rattle_ir::interface::Variance::{self, Contravariant, Covariant, Invariant};
-use rattle_ir::pkg::Package;
+use rattle_ir::pkg::{Package, UnverifiedPackage};
+use rattle_lower::library::Library;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
@@ -62,7 +63,9 @@ fn generate(package: Package, exports: &[String]) -> Result<[(&'static str, Stri
     let folder = tempfile::tempdir().expect("a folder");
     // The crate's own asks for a second copy of what uses vectors, which none of these does.
     std::fs::write(folder.path().join("snek.toml"), "[rs]\nexports = []\n").expect("a file");
-    mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, Some(exports))
+    let package = UnverifiedPackage::for_testing(package);
+    let own = Library::for_testing(folder.path(), package, Some(exports))?;
+    mir2rs::files(&own, mir2rs::Goal::Speed)
 }
 
 /// Compiles these lines beside the types, and gives the errors of rustc for each, by its number.
