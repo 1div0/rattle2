@@ -38,13 +38,13 @@ Spike of 2026-12-29. `opt` stays **tested only**, and nothing of the spike ships
 - **Build.** `v23.0` (`a68009c9`) builds against LLVM 23.1.6 in 31 s. HEAD (`b263a0c9`) has moved to LLVM 24 and needed a [33-line patch](https://github.com/kixel-ai/snek/blob/b9bc91dd7/mir2llvm-tv/alive2/llvm23.patch). Any pin is thus either an old release or a fork of ours.
 - **Leaves.** These are the 195 functions that call no other of the module, with `Facts::ALL` for x86-64 Linux and `default<O3>`, from the six `.mir` fixtures, `spike`, `varint`, `h264_transform` and `wire_simd`. Each had 60 s and 4 GiB on a shared 32-thread host. Each was made external, so `opt` specialised none for its callers. None has a loop. Nothing ran out of memory (851 MiB at most).
 
-  | Alive2 | Validated | Refuted | Timed out | Unsupported | CPU |
-  | --- | --- | --- | --- | --- | --- |
-  | `v23.0`, strict | 60 (31%) | 1 | 46 | 88 | 2,169 s |
-  | HEAD, strict | 100 (51%) | 21 | 66 | 8 | 3,359 s |
-  | HEAD, relaxed | 158 (81%) | 1 | 28 | 8 | 1,457 s |
+  | Alive2 | Validated | Refuted | Timed out | Unsupported | CPU | Elapsed |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `v23.0`, strict | 60 (31%) | 1 | 46 | 88 | 2,169 s | 278 s, 11 at once |
+  | HEAD, strict | 100 (51%) | 21 | 66 | 8 | 3,359 s | 384 s, 11 at once |
+  | HEAD, relaxed | 158 (81%) | 1 | 28 | 8 | 1,457 s | 111 s, 26 at once |
 
-  Relaxed assumes that no argument is `undef` and no longer checks the `tail` and `initializes` that `opt` adds, so it isn't the bar that was set. Its 81% comes from the one-line wrappers of SIMD operations: 125 of 127 leaves in the two SIMD crates passed, but only 33 of the other 68, and 15 of the 37 with 32 instructions or more. For the six fixtures, `spike` and `varint`, relaxed `-O2` gave the same counts as `-O3`.
+  The two strict runs shared the host at the same time. Relaxed assumes that no argument is `undef` and no longer checks the `tail` and `initializes` that `opt` adds, so it isn't the bar that was set. Its 81% comes from the one-line wrappers of SIMD operations: 125 of 127 leaves in the two SIMD crates passed, but only 33 of the other 68, and 15 of the 37 with 32 instructions or more. For the six fixtures, `spike` and `varint`, relaxed `-O2` gave the same counts as `-O3`.
 - **What ships is out of reach.** With callees inlined first, which nothing checks, relaxed HEAD validated 5 of the 26 exports of the four crates, all accessors. `spike::sum_of` passed too, but only for two iterations of its loop. None of the codec, transform, varint or masking kernels passed: 16 timed out, three were refused for a global that `opt` made constant, and `spike::tally` reached no `return` within the two iterations that loops were unrolled for.
 - **Unsupported.** `v23.0` refuses the `nofree` that `opt` infers for most pointers. Both refuse every `atomicrmw`, so all eight leaves of `pointers.mir`, and every `noalias` parameter, which [the proved metadata](/quest/m21/mir2llvm-consume-mir-opt-metadata.md) would add. In a separate relaxed run of `bits.mir` for `x86-64-v3` with `+sha,+pclmul,+bmi2`, which the table leaves out, 18 of 26 leaves passed. The other eight couldn't be settled, as HEAD takes `llvm.x86.pclmulqdq` for an unknown call.
 - **False alarms.** No refutation was traced to a miscompile. Of the 21, 18 went away without `initializes`, which Alive2 applies to another argument that aliases it although LLVM's reference allows that. Six of those then validated, and 12 timed out at 60 s, so for them this is only where the alarm came from. Two were `tail` on an opaque call, and one a private global that `opt` knew nothing writes. `has_page` and `has_zeros` of `stops.mir` were also refuted once inlined. Both sides read the same there, but the cause wasn't isolated.
