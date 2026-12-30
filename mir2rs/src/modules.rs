@@ -2,6 +2,8 @@
 
 use crate::emit::Emitter;
 use crate::surface::{Callback, Surface};
+use rattle_ir::surface::Naming;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 
@@ -69,15 +71,14 @@ impl<'t> Modules<'t> {
     }
 
     /// What the public type at this path is called in its module. The safe boundary has each that a surface names.
-    pub fn name(&self, path: &str) -> &'t str {
-        self.names
-            .get(path)
-            .unwrap_or_else(|| panic!("the safe boundary has no type {path}"))
+    pub fn name(&self, path: &str) -> Result<&'t str> {
+        let name = self.names.get(path).copied();
+        name.ok_or_else(|| format!("the safe boundary has no type {path}"))
     }
 
     /// The public type at this path.
-    pub fn named(&self, path: &str) -> String {
-        self.beside(self.name(path), path)
+    pub fn named(&self, path: &str) -> Result<String> {
+        Ok(self.beside(self.name(path)?, path))
     }
 
     /// What has this name in the module of the item at this path. Only a named library can refer to a sibling module.
@@ -92,13 +93,25 @@ impl<'t> Modules<'t> {
         }
     }
 
-    pub fn rust(&self, surface: &Surface) -> String {
-        surface.rust_with(&|_, path| self.named(path))
+    pub fn rust(&self, surface: &Surface) -> Result<String> {
+        self.written(|named| surface.rust_with(named))
     }
 
     /// The Rust type of a pointer to a closure.
-    pub fn callback(&self, callback: &Callback) -> String {
-        callback.rust_with(&|_, path| self.named(path))
+    pub fn callback(&self, callback: &Callback) -> Result<String> {
+        self.written(|named| callback.rust_with(named))
+    }
+
+    /// What this writes with the names of the types, if it has each.
+    fn written(&self, write: impl Fn(Naming) -> String) -> Result<String> {
+        let missing = Cell::new(None);
+        let text = write(&|_, path| {
+            self.named(path).unwrap_or_else(|error| {
+                missing.set(Some(error));
+                String::new()
+            })
+        });
+        missing.into_inner().map_or(Ok(text), Err)
     }
 
     pub fn index(&self, module: &Option<String>) -> Result<usize> {

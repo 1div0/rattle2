@@ -476,8 +476,10 @@ fn only_a_given_name_avoids_that_of_a_borrow() {
     );
 }
 
-/// The Rust of `rattle/boundary` with these names for its types, from the exports that no stand-in is behind.
-fn boundary_with(types: &str) -> (Vec<(String, String)>, Vec<(String, String)>) {
+type Pairs = Vec<(String, String)>;
+
+/// The path and the name of each type of `rattle/boundary`, and its files of Rust, with these names, from the exports that no stand-in is behind.
+fn boundary_with(types: &str) -> (Pairs, Pairs) {
     let (own, package) = boundary();
     let folder = tempfile::tempdir().expect("a folder");
     let manifest = std::fs::read_to_string(own.join("snek.toml")).expect("its manifest");

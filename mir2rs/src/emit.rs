@@ -447,7 +447,7 @@ impl Emitter<'_, '_> {
     /// The same for the type of this value, from the module that the emitter writes in.
     pub fn converter_of(&self, id: Id, how: &str) -> Result<String> {
         let path = self.path_of(id)?;
-        let name = self.converter(self.modules.name(&path), how);
+        let name = self.converter(self.modules.name(&path)?, how);
         Ok(self.modules.beside(&name, &path))
     }
 

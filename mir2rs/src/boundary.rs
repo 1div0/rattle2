@@ -165,7 +165,7 @@ impl Emitter<'_, '_> {
             parameters.push(format!(
                 "{}: {}",
                 parameter.name,
-                self.modules.rust(&surface)
+                self.modules.rust(&surface)?
             ));
             values.push(match self.lent(&surface, id, &name)? {
                 Some(it) => it.add(&mut before, &mut after),
@@ -212,7 +212,7 @@ impl Emitter<'_, '_> {
                 format!(
                     "impl{} {} {{\n",
                     lifetimes(&it.lifetimes),
-                    self.modules.rust(surface)
+                    self.modules.rust(surface)?
                 ),
                 "}\n",
             ),
@@ -223,7 +223,7 @@ impl Emitter<'_, '_> {
              // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.\n    unsafe {{ {value} }}\n}}\n{end}\n",
             short(path),
             parameters.join(", "),
-            self.modules.rust(&result),
+            self.modules.rust(&result)?,
         );
         Ok(text)
     }
@@ -426,7 +426,7 @@ impl Emitter<'_, '_> {
             let (mut types, mut incoming, mut outgoing) = (Vec::new(), Vec::new(), Vec::new());
             for (at, part) in parts.iter().enumerate() {
                 let (surface, own) = (&part.surface, part.id);
-                types.push(self.modules.rust(surface));
+                types.push(self.modules.rust(surface)?);
                 let value = self.incoming(surface, own, &format!("f{at}"));
                 incoming.push(value.map_err(|it| refused(part, it))?);
                 let value = match is_struct {
@@ -629,7 +629,7 @@ impl Emitter<'_, '_> {
         let (given, error_line) = match &conversion.error {
             None => (to.clone(), String::new()),
             Some(error) => {
-                let line = format!("    type Error = {};\n\n", self.modules.rust(error));
+                let line = format!("    type Error = {};\n\n", self.modules.rust(error)?);
                 (
                     Surface::Result(Box::new(to.clone()), Box::new(error.clone())),
                     line,
@@ -640,10 +640,10 @@ impl Emitter<'_, '_> {
         Ok(format!(
             "impl{generics} {trait_name}<{}> for {} {{\n{error_line}    #[inline]\n    fn {method}(value: {}) -> {} {{\n        \
              // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.\n        unsafe {{ {value} }}\n    }}\n}}\n\n",
-            self.modules.rust(from),
-            self.modules.rust(to),
-            self.modules.rust(from),
-            self.modules.rust(&given)
+            self.modules.rust(from)?,
+            self.modules.rust(to)?,
+            self.modules.rust(from)?,
+            self.modules.rust(&given)?
         ))
     }
 
@@ -661,7 +661,7 @@ impl Emitter<'_, '_> {
         let index = self.modules.external(callback);
         Ok(format!(
             "rt::table_for::<{}, {}>()",
-            self.modules.callback(callback),
+            self.modules.callback(callback)?,
             external_number(index)
         ))
     }
@@ -742,7 +742,7 @@ impl Emitter<'_, '_> {
                     "/// Calls Rust's closure for MIR.\n///\n/// # Safety\n/// `a0` has to lead to a `{0}`.\n#[inline]\n\
                      pub(crate) unsafe fn call{index}(a0: *mut u8, a1: {tuple}) -> {given} {{\n    \
                      rt::no_unwind(|| {{ let result = (*a0.cast::<{0}>())({1}); {result} }})\n}}\n\n",
-                    self.modules.callback(&callback),
+                    self.modules.callback(&callback)?,
                     arguments.join(", "),
                 ),
             );

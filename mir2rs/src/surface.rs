@@ -92,7 +92,7 @@ impl Emitter<'_, '_> {
         // A stand-in may give another `Vec` than MIR's, and the element's name here makes rustc say so.
         let is_exact = self.unit.is_exact(element, own)?;
         let (item, items) = match is_exact {
-            true => (self.modules.rust(element), value.to_string()),
+            true => (self.modules.rust(element)?, value.to_string()),
             false => {
                 let it = self.incoming(element, own, "it")?;
                 let items = format!("{value}.into_iter().map(|it| {it}).collect::<Vec<_>>()");
@@ -116,7 +116,7 @@ impl Emitter<'_, '_> {
         self.vec_types(id)?;
         let own = self.argument(id, 0)?;
         let (ty, rest) = match self.unit.is_exact(element, own)? {
-            true => (self.modules.rust(element), String::new()),
+            true => (self.modules.rust(element)?, String::new()),
             false => {
                 let value = self.outgoing(element, own, "it")?;
                 let rest = format!(".into_iter().map(|it| {value}).collect::<Vec<_>>()");
@@ -256,7 +256,7 @@ impl Emitter<'_, '_> {
                         let layouts = self.layouts(own)?;
                         format!(
                             "{{ const _: () = rt::check_layout::<{}>({}, {}); {address} }}",
-                            self.modules.rust(target),
+                            self.modules.rust(target)?,
                             number(layouts.each_ref().map(|it| it.size)),
                             number(layouts.each_ref().map(|it| it.align))
                         )
@@ -319,7 +319,7 @@ impl Emitter<'_, '_> {
                 if !self.unit.is_exact(element, own)? {
                     return Err(only_a_parameter(surface));
                 }
-                let item = self.modules.rust(element);
+                let item = self.modules.rust(element)?;
                 self.vec_of_parts(id, &format!("rt::vec_ref_parts::<{item}>({place})"))?
             }
             Surface::String => {
@@ -387,7 +387,7 @@ impl Emitter<'_, '_> {
                 is_mut, element, ..
             } => {
                 let end = if *is_mut { "_mut" } else { "" };
-                let element = self.modules.rust(element);
+                let element = self.modules.rust(element)?;
                 format!(
                     "{{ let it = {value}; core::slice::from_raw_parts{end}(it.f0.cast::<{element}>(), it.f1) }}"
                 )
@@ -443,7 +443,7 @@ impl Emitter<'_, '_> {
                     let name = self.converter_of(id, "from_mir")?;
                     return Ok(format!("{name}({value})"));
                 }
-                let name = self.modules.named(&self.path_of(id)?);
+                let name = self.modules.named(&self.path_of(id)?)?;
                 let value = match self.unit.is_copy(id)? {
                     true => value.to_string(),
                     false => format!("core::cell::UnsafeCell::new({value})"),
@@ -457,8 +457,8 @@ impl Emitter<'_, '_> {
                 }
                 // rustc has the lifetimes of a type of the crate from where the reference goes.
                 let name = match &**target {
-                    Surface::Named { .. } => self.modules.named(&self.path_of(own)?),
-                    _ => self.modules.rust(target),
+                    Surface::Named { .. } => self.modules.named(&self.path_of(own)?)?,
+                    _ => self.modules.rust(target)?,
                 };
                 match is_mut {
                     true => format!("&mut *{value}.cast::<{name}>()"),
