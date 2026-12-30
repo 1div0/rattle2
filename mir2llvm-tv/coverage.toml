@@ -1067,15 +1067,16 @@ unreached = ["s1.LEDGER"]
 ["rattle/waits_py"]
 c = true
 unreached = [
-  "f1138.swap_bytes",
-  "f1959.empty_mut",
-  "f1960.to_mut_array",
-  "f2125.write_u64",
-  "f2342.to_mut_array",
-  "f645.empty_mut",
-  "f646.to_mut_array",
-  "f689.to_mut_array",
-  "s237.LEDGER",
+  "f1146.swap_bytes",
+  "f2094.empty_mut",
+  "f2095.to_mut_array",
+  "f2260.write_u64",
+  "f2499.to_mut_array",
+  "f714.empty_mut",
+  "f715.to_mut_array",
+  "f758.to_mut_array",
+  "f794.to_mut_array",
+  "s282.LEDGER",
 ]
 
 ["rattle/worker"]

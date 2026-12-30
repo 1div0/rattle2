@@ -54,7 +54,7 @@ Edit the rows between `<!-- proven -->` marks in the [source pages](../README.md
 | `shutdown` returns once all did, and `started` stays true and takes no lock | **Tested** from C and C++, [in detail](../rattle/ffi_runtime/README.md#tasks) |
 | `ffi_cases`, a small library over it, does what its contracts say | **Proven** by Rattle, about its MIR |
 | A C program gets the right answers of it, and each value is dropped once | **Tested**, [in detail](../rattle/ffi_runtime/README.md#who-may-use-a-handle) |
-| The generated C and C++ async declarations, their mir2llvm lowering, and dispatcher, cancellation, teardown and sanitizer behavior | **Tested only** by the binding and sanitizer suites. They are outside Rattle's proof |
+| The generated C, C++ and Python async declarations, their mir2llvm lowering, and dispatcher, cancellation, teardown, fork and sanitizer behavior | **Tested only** by the binding and sanitizer suites. They are outside Rattle's proof |
 | [`fir`](../rattle/fir/README.md#a-filter-of-floats), a small filter that the translators are tested with, only reads and writes inside its slices, never overflows and ends | **Proven** by Rattle, about its MIR. Its goals hold for a 32-bit `usize` too, but it uses `core`, which is proven only for 64 bits |
 | `fir` gives the same samples in Rust and in WebAssembly as in Rattle's interpreter | **Tested**, [in detail](../rattle/fir/README.md#a-filter-of-floats) |
 | [`flate`](../rattle/flate/README.md#deflate), a DEFLATE codec for the frames of a group, reads back every frame that it wrote, refuses what isn't DEFLATE, and keeps at most 64 KiB of a group | **Proven** by Rattle, about its MIR, [in detail](../rattle/flate/README.md#deflate) |
