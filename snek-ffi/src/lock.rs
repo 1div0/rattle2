@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The number of the rules that make a C ABI of an [`Api`]. Count it up when the same `Api` gets another ABI.
-pub const RULES: u32 = 3;
+pub const RULES: u32 = 4;
 
 /// The name of the file, next to the crate's `snek.toml`.
 pub const FILE: &str = "api.json";
@@ -42,6 +42,10 @@ impl Lock {
     pub fn text(&self) -> Result<String, String> {
         let api = &self.api;
         let lists = [
+            (
+                "may_panic",
+                lines(&api.may_panic.iter().collect::<Vec<_>>())?,
+            ),
             ("crates", lines(&api.crates)?),
             ("records", lines(&api.records)?),
             ("enums", lines(&api.enums)?),
@@ -82,6 +86,11 @@ impl Lock {
         for (name, was) in &old {
             if let Some(is) = new.get(name).filter(|it| *it != was) {
                 breaks.push(format!("`{name}` had the types\n{was}\nand has\n{is}"));
+            }
+        }
+        for path in now.api.may_panic.difference(&self.api.may_panic) {
+            if self.api.all().any(|(_, f)| f.path == *path) {
+                breaks.push(format!("`{}` may now panic", path.join("::")));
             }
         }
         // And whether two calls can use a handle at once.

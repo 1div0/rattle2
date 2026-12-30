@@ -182,7 +182,60 @@ exports = ["boundary::cases::mask"]
 "#,
     );
     let library = read(&folder, Caller::C).expect("a library");
-    assert!(library.may_panic);
+    assert!(!library.api.may_panic.is_empty());
+}
+
+#[test]
+fn only_exports_of_a_crate_that_may_panic_are_recorded() {
+    let fixture = Fixture::new();
+    fixture.crate_from("kept", "kept", "");
+    fixture.crate_from("slab", "slab", "");
+    let kept = fixture.root.path().join("rattle/kept/snek.toml");
+    let text = fs::read_to_string(&kept).expect("kept manifest");
+    assert_eq!(text.matches("\n[ffi]\n").count(), 1);
+    let text = text.replace("\n[ffi]\n", "\n[ffi]\nmay-panic = true\n");
+    fs::write(kept, text).expect("kept metadata");
+    let folder = fixture.library(
+        r#"
+name = "panic"
+[[crates]]
+crate = "slab"
+exports = ["slab::cache::impl-Cache::new", "slab::cache::impl-Cache::used"]
+[[crates]]
+crate = "kept"
+exports = ["kept::cases::impl-Page::push"]
+"#,
+    );
+    let library = read(&folder, Caller::C).expect("a library");
+    let listed: Vec<_> = library
+        .api
+        .may_panic
+        .iter()
+        .map(|it| it.join("::"))
+        .collect();
+    assert_eq!(listed, ["panic::kept::Page::push"]);
+    let abi = snek_ffi::abi::Abi::new(&library.api, &library.name).expect("its ABI");
+    let text = snek_ffi::header::header(&abi).text;
+    assert_eq!(text.matches("may-panic:").count(), 1, "{text}");
+    let after = text.split_once("may-panic:").expect("the note").1;
+    let (_, after) = after.split_once("*/").expect("the end of the comment");
+    let declared = after.split_once(';').expect("a declaration").0;
+    assert!(declared.contains("panic_kept_Page_push("), "{declared}");
+    // The proof of the glue has the same line: the other crate's exports keep theirs.
+    let files = snek_ffi::crossing(&library, &names()).expect("its glue");
+    let glue: String = (files.iter())
+        .filter(|(path, _)| path.ends_with(".rt"))
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert!(glue.contains("#![never_panics]"), "{glue}");
+    assert_eq!(glue.matches("panics_only_if { ⊤ }").count(), 1, "{glue}");
+    let clause = |export: &str| {
+        let (_, after) = glue.split_once(&format!("fn {export}(")).expect(export);
+        let (_, after) = after.split_once("panics_only_if { ").expect("a clause");
+        after.chars().next().expect("a proposition")
+    };
+    assert_eq!(clause("panic_kept_Page_push"), '⊤');
+    assert_eq!(clause("panic_slab_Cache_new"), '⊥');
 }
 
 #[test]
