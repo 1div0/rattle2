@@ -57,6 +57,7 @@ fn fixture<'a>(
             is_copy: marks.contains("copy"),
             is_eq: marks.contains("eq"),
             is_hash: marks.contains("eq") && !marks.contains("unhashed"),
+            is_ref_unwind_safe: marks.contains("copy"),
             compared: Vec::new(),
         });
     }
@@ -122,7 +123,7 @@ fn a_struct_without_fields() {
     let mut unit = fixture(&program, &interface, &types);
     unit.exports.named[0].kind = Rc::new(Kind::Value(Value {
         variants: vec![(String::new(), Shape::Unit, Vec::new())],
-        exact: None,
+        memory: None,
         traits: ValueTraits::ALL,
     }));
     let refused = convert("c", &unit, crate::Caller::C, std::iter::empty()).err();
