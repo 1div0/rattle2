@@ -1,7 +1,7 @@
 //! Writes functions that safe Rust can call. It refuses one that asks a caller for more than its types say.
 
 use crate::emit::{Emitter, number, short};
-use crate::interface::{self, Form, Interface};
+use crate::interface::{self, Form, Interface, Variance};
 use crate::surface::{Callback, Surface};
 use crate::types::{Id, Type};
 use rattle_lower::export::ExportedFunction;
@@ -318,9 +318,22 @@ impl Emitter<'_, '_> {
         };
 
         let generics = lifetimes(&shape.lifetimes);
+        // It takes `Send` and `Sync` away, and lets each lifetime vary only as Rattle's logic does.
         let mut marker = "*mut ()".to_string();
-        for it in &shape.lifetimes {
-            let _ = write!(marker, ", fn(&{it} ()) -> &{it} ()");
+        let (names, variances) = (&shape.lifetimes, &shape.variances);
+        if names.len() != variances.len() {
+            return Err(format!(
+                "the package has {} variances for its {} lifetimes",
+                variances.len(),
+                names.len()
+            ));
+        }
+        for (it, variance) in names.iter().zip(variances) {
+            let _ = match variance {
+                Variance::Covariant => write!(marker, ", &{it} ()"),
+                Variance::Contravariant => write!(marker, ", fn(&{it} ())"),
+                Variance::Invariant => write!(marker, ", fn(&{it} ()) -> &{it} ()"),
+            };
         }
         let ty = self.ty(id)?;
         let (derive, field) = match destructor {
@@ -328,7 +341,6 @@ impl Emitter<'_, '_> {
             // Its methods may write through a `&`, which only this lets them. `mir::` types have no destructor.
             Some(_) => ("", format!("core::cell::UnsafeCell<mir::{ty}>")),
         };
-        // The marker takes `Send` and `Sync` away, and keeps a longer lifetime from becoming shorter.
         let docs = docs(&shape.docs, "");
         let mut text = format!(
             "{docs}/// `{path}`. Only translated code makes one, so it has the invariant that Rattle proved.{reason}\n{derive}#[repr(transparent)]\n\
