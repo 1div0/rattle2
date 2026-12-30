@@ -108,14 +108,28 @@ for command in 'prove --write rattle/top' 'prove --no-cache rattle/top' upload '
 done
 # The trial of the program needs the new contracts of its library. A proof would take what this left of them.
 sed -i 's/result ≡ 2 \* x/result ≡ x * 2/' rattle/low/src/lib.rt
-receipts >"$work/receipts"
-for command in check prove; do
-	if "$snek" "$command" rattle/top >"$work/log" 2>&1; then fail "$command ran a step for others with a damaged library"; fi
-	says 'differs from the pinned library'
-	silent 'passed '
-	receipts | diff "$work/receipts" - >&2 || fail "$command left a receipt of a damaged library"
-done
+refused() {
+	receipts >"$work/receipts"
+	for command in check prove; do
+		if "$snek" "$command" rattle/top >"$work/log" 2>&1; then fail "$command ran a step for others with a damaged library"; fi
+		says 'differs from the pinned library'
+		silent 'passed '
+		receipts | diff "$work/receipts" - >&2 || fail "$command left a receipt of a damaged library"
+	done
+}
+refused
 flip
 prove --write || fail "with the library repaired"
 says 'low.contracts'
 trial || fail "a trial with the library repaired"
+
+# The same with just the contracts gone, as an edit has its interface run first.
+receipts | xargs grep -lF '"step":"low.contracts"' >"$work/contracts" || fail "no receipt of the contracts"
+xargs rm <"$work/contracts"
+flip
+unseen
+refused
+flip
+prove || fail "with the library repaired again"
+says 'low.contracts'
+silent 'low.interface'

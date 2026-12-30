@@ -21,7 +21,7 @@ The Rust `snek` still reads each `snek.toml`, plans the steps, keeps the files o
 
 | [`test_runner.sh`](../test_runner.sh) | Has |
 |---|---|
-| [A planner that lies](../../snek/src/runner/test.rs) about crates that Rattle proves | It omits a file, says that only the program has it, swaps a hash, hides an `extern`, passes a trial off as a proof, or plans before an edit. The runner says `Wrong` each time, or that the step failed. An undeclared foreign image script ends the run before any step |
+| [A planner that lies](../../snek/src/runner/test.rs) about crates that Rattle proves | It omits a file, says that only the program has it, swaps a hash, hides an `extern`, passes a trial off as a proof, or plans before an edit. The runner says `Wrong` each time, or that the step failed. An undeclared foreign image script ends the run before any step, and so do the files of a step that the runner never asked about |
 | `snek status --json` of every crate here | The same bytes from both |
 | [The C](process_test.c) | Each part of the six axioms that one process can try, including the `__step` stdin handoff, read-only staging, descendant teardown and process-group behavior, with AddressSanitizer |
 | [A damaged library](../test_library.sh) whose file stamps still match | A trial and a proof with nothing to do pass, as they don't read it. A `check` or `prove` with a step that others may reuse, `--no-cache`, `--write`, `upload`, `toolchain` and `cache verify` each refuse it, and leave no receipt |

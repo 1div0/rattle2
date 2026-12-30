@@ -13,7 +13,7 @@ use crate::wire::{Reader, Writer, receive};
 use snek_key::request::{Digest, Entry};
 use snek_ledger::ledger::Step;
 use snek_schedule::schedule::{Ended, Found, Order, Schedule};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io;
 use std::sync::Arc;
@@ -91,6 +91,8 @@ pub fn run(
     damage: &mut [Option<Vec<u8>>],
 ) -> Result<(), String> {
     let mut ended: HashMap<usize, (u8, Vec<Entry>, Vec<u8>)> = HashMap::new();
+    // The steps whose files `snek` was asked for. Only these may start, as the checks before a step were for the one that was asked for.
+    let mut wanted: HashSet<usize> = HashSet::new();
     let mut busy = 0_usize;
     loop {
         while let Some(order) = schedule.next() {
@@ -116,6 +118,7 @@ pub fn run(
                     for it in &digests {
                         out.digest(it);
                     }
+                    wanted.insert(id);
                     out.send()?;
                 }
             }
@@ -161,6 +164,9 @@ pub fn run(
                     let id = from.number()?;
                     let error = from.text()?;
                     let before = from.text()?;
+                    if !wanted.remove(&id) {
+                        return Err(format!("snek brings the files of step {id}, which nobody asked for"));
+                    }
                     if !error.is_empty() {
                         busy -= 1;
                         end(schedule, id, Ended::Broken, 2, error.as_bytes())?;
