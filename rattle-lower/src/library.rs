@@ -439,7 +439,6 @@ impl Library {
             extern_policy: (self.drivers.as_ref())
                 .map_or(ExternPolicy::Refuse, ExternPolicy::Checked),
             model_only: &self.model_only,
-            ..mono::Request::default()
         };
         Ok(mono::lower(types, exports, &request))
     }
