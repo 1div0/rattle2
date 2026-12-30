@@ -106,6 +106,10 @@ pub struct Task {
     /// Destination repository for Go modules.
     #[arg(long)]
     go_repo: Option<String>,
+    /// Allow using stale MIR for local debugging. Neither `ffi pack` nor
+    /// `ffi publish` accepts this bypass.
+    #[arg(long)]
+    allow_stale_mir: bool,
 }
 
 fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
@@ -123,9 +127,10 @@ pub fn run(task: Task) -> Result<()> {
             !task.lock
                 && !task.check
                 && !task.breaking
+                && !task.allow_stale_mir
                 && task.out.is_none()
                 && task.targets.is_empty(),
-            "snek ffi publish takes no --out, --target, --lock, --check or --breaking"
+            "snek ffi publish takes no --out, --target, --lock, --check, --breaking or --allow-stale-mir"
         );
         return ffi_publish::run(ffi_publish::Request {
             program,
@@ -158,8 +163,8 @@ pub fn run(task: Task) -> Result<()> {
             bail!("snek ffi pack CRATE");
         };
         ensure!(
-            !task.lock && !task.check && !task.breaking,
-            "`snek ffi pack` takes no --lock, --check or --breaking"
+            !task.lock && !task.check && !task.breaking && !task.allow_stale_mir,
+            "`snek ffi pack` takes no --lock, --check, --breaking or --allow-stale-mir"
         );
         return pack::run(pack::Request {
             program,
@@ -186,6 +191,9 @@ pub fn run(task: Task) -> Result<()> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
     let (folder, is_several) = place(&repo, &manifest, program)?;
+    if !task.allow_stale_mir {
+        fresh_program(&repo, &manifest, program, is_several, &folder)?;
+    }
     let out = task.out.clone();
     let out = out.unwrap_or_else(|| repo.root.join(".tmp/ffi").join(program));
     let lock = folder.join(snek_ffi::lock::FILE);
@@ -278,6 +286,37 @@ pub fn run(task: Task) -> Result<()> {
         println!("wrote {}", lock.display());
     }
     Ok(())
+}
+
+pub(crate) fn fresh_program(
+    repo: &Repo,
+    manifest: &Manifest,
+    program: &str,
+    is_several: bool,
+    folder: &Path,
+) -> Result<()> {
+    if !is_several {
+        let names = [program.to_owned()];
+        crate::glue::stage_for_names(repo, manifest, &names)?;
+        return crate::ensure_named_fresh(repo, manifest, &names);
+    }
+    #[derive(serde::Deserialize)]
+    struct Library {
+        crates: Vec<CrateName>,
+    }
+    #[derive(serde::Deserialize)]
+    struct CrateName {
+        #[serde(rename = "crate")]
+        name: String,
+    }
+    let text = fs::read_to_string(folder.join(snek_ffi::MANIFEST))?;
+    let names: Vec<_> = toml::from_str::<Library>(&text)?
+        .crates
+        .into_iter()
+        .map(|it| it.name)
+        .collect();
+    crate::glue::stage_for_names(repo, manifest, &names)?;
+    crate::ensure_named_fresh(repo, manifest, &names)
 }
 
 /// The folder of this crate, or of this library of several, and whether it is one of those.

@@ -154,13 +154,7 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         metadata.rattle_commit,
         expected_rattle
     );
-    let source = rattle_lower::library::Library::read(&folder).map_err(anyhow::Error::msg)?;
-    let fresh: Vec<String> = source
-        .crates()
-        .iter()
-        .filter_map(|name| manifest.folder(name).ok().map(str::to_owned))
-        .collect();
-    crate::ensure_fresh(&repo, &manifest, fresh.iter())?;
+    super::ffi::fresh_program(&repo, &manifest, request.program, library, &folder)?;
     verify_mir(&repo, &manifest, &metadata)?;
     let artifacts = verify_artifacts(&output, &metadata, &languages)?;
     let release = manifest.root().release.clone().unwrap_or_default();
