@@ -13,6 +13,11 @@ esac
 targets=${1:-$host}
 : "${targets:?pass the target list for this SDK}"
 mkdir -p .tmp
+# Build it before a test's linker or sanitizer could apply to it too.
+if [ -z "${SNEK_BIN:-}" ]; then
+	cargo build -q -p snek --no-default-features --features ffi,llvm --bin snek --target-dir .tmp/targets/drivers
+	export SNEK_BIN=$PWD/.tmp/targets/drivers/debug/snek
+fi
 work=$(mktemp -d "$PWD/.tmp/drivers.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cp "$(git rev-parse --git-path index)" "$work/index"

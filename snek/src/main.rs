@@ -786,14 +786,15 @@ impl Host {
         let own = self.repo.folder(folder);
         let models = self.manifest.model_only();
         let checked = if let Some(c) = self.manifest.c(folder) {
-            rattle_lower::binding::Binding::from(c)
-                .verify(&own, &package.program, &package.interface)
+            let binding = rattle_lower::binding::Binding::from(c);
+            // The facade declares the complete driver boundary. Host glue also declares functions used only by its models.
+            let complete = match self.manifest.facade(folder) {
+                Some(_) => binding.check_facade(&package.interface),
+                None => Ok(()),
+            };
+            complete
+                .and_then(|()| binding.verify(&own, &package.program, &package.interface))
                 .and_then(|binding| {
-                    // The facade declares the complete driver boundary. Host
-                    // glue also declares functions used only by its models.
-                    if self.manifest.facade(folder).is_some() {
-                        binding.check_facade(&package.interface)?;
-                    }
                     let exports = self.manifest.wanted(folder).unwrap_or_default().exports;
                     rattle_lower::stand_ins::check_models(
                         &package,

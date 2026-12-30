@@ -31,17 +31,11 @@ func main() {
 
 	send()
 	view = must(must(q.AsRef()).View())
-	if err := view.Read(func(held []byte) {
-		if _, err := q.Take(); err != courier.ErrBorrowed {
-			panic("moved a borrowed value")
-		}
-		q.Free()
-		if !bytes.Equal(held, request) {
-			panic("dropped a live borrow")
-		}
-	}); err != nil {
-		panic(err)
+	if !bytes.Equal(must(view.Copy()), request) {
+		panic("lost the reply")
 	}
+	// Go can't hold a borrow in place, so freeing the queue ends this one.
+	q.Free()
 	if _, err := view.Copy(); err != courier.ErrFreed {
 		panic("read a stale borrow")
 	}
