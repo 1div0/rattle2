@@ -1,6 +1,8 @@
 //! Repository and crate manifests. No translation or filesystem dependencies.
 extern crate alloc;
+mod aliases;
 mod digest;
+pub use aliases::Aliases;
 pub use digest::Digest;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -74,7 +76,7 @@ pub struct Root<Pin = Option<Rattle>> {
     pub repository: Option<String>,
     /// How `snek release` plans and bumps the crates of Cargo, which reads it itself.
     pub release: Option<Release>,
-    /// Public HTTPS base for MIR, line maps and the pinned standard library.
+    /// Public HTTPS base for MIR and line maps, and for the standard library of a `[rattle]` that this file has.
     #[serde(rename = "mir-url")]
     pub mir_url: Option<String>,
     /// What proves all crates.
@@ -114,6 +116,8 @@ fn host_only() -> Vec<Runner> {
 pub struct Rattle {
     /// The commit of its source.
     pub commit: String,
+    /// Public HTTPS base for the bundles of its standard library, if that isn't the `mir-url` beside this pin.
+    pub url: Option<String>,
     /// What each host that proves runs of it, in the order of their names. The keys of a host's steps have its own, and no `sources.sha256`
     /// has any, so that it is the same whichever of them wrote it.
     pub hosts: BTreeMap<Host, Binaries>,
@@ -193,6 +197,9 @@ pub struct Entry {
     /// of another crate may run one, so each has to have a stand-in, and it has no translation of its own.
     #[serde(default)]
     pub model_only: bool,
+    /// What its bindings call the modules of other crates whose items it exports.
+    #[serde(default)]
+    pub aliases: Aliases,
     /// What Rust is made of its MIR, if any is.
     pub rs: Option<Rs>,
     /// What C calls of it, and what it calls in C, if LLVM makes a library of its MIR.
@@ -290,6 +297,17 @@ pub struct Foreign {
     pub stack: u32,
 }
 
+/// Where a generated package has tests.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Targets {
+    /// This program has no Cargo package in the workspace.
+    External,
+    /// The runners of this package.
+    #[serde(untagged)]
+    Workspace(Vec<Runner>),
+}
+
 /// The Rust of a program. The `mir2rs` library reads the exports and the stand-ins too.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -301,6 +319,8 @@ pub struct Rs {
     /// The functions that Rattle's interpreter runs, for the tests to compare.
     #[serde(default)]
     pub interpreted: Vec<String>,
+    /// Why the interpreter cannot call the remaining exports directly.
+    pub no_interp_reason: Option<String>,
     /// The function that calls each export and prints a line for each call.
     pub calls: Option<String>,
     /// The functions whose MIR is there only to read.
@@ -317,7 +337,7 @@ pub struct Rs {
     #[serde(default, rename = "avx2-roots")]
     pub avx2_roots: Vec<String>,
     /// Where it is tested, if not in the places that the root's file has.
-    pub targets: Option<Vec<Runner>>,
+    pub targets: Option<Targets>,
     /// Whether this crate's tests also run on 32-bit targets.
     #[serde(default)]
     pub test_32bit: bool,
@@ -372,6 +392,8 @@ pub struct C {
     /// The functions that Rattle's interpreter runs, for the tests to compare.
     #[serde(default)]
     pub interpreted: Vec<String>,
+    /// Why the interpreter cannot call the remaining exports directly.
+    pub no_interp_reason: Option<String>,
     /// The function that calls each export and prints a line for each call.
     pub calls: Option<String>,
     /// The functions whose MIR is there only to read.
@@ -579,6 +601,35 @@ pub struct Addon {
     /// The MIR path of each function, by its name in JavaScript.
     #[serde(default)]
     pub functions: BTreeMap<String, String>,
+    /// What the work of its async functions goes through, if it has any.
+    pub tasks: Option<Tasks>,
+}
+
+/// The MIR paths of what an addon calls around the work that it queues.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tasks {
+    /// Makes an answer of the work, on any thread.
+    pub run: String,
+    /// Ends the work without making its call, on any thread.
+    pub skip: String,
+    /// Makes a value of JavaScript's of the answer.
+    pub deliver: String,
+    /// Drops an answer that JavaScript is no longer there for.
+    pub lose: String,
+}
+
+impl Tasks {
+    /// Each of them, as the addon has to export them all.
+    pub fn paths(&self) -> [&String; 4] {
+        let Self {
+            run,
+            skip,
+            deliver,
+            lose,
+        } = self;
+        [run, skip, deliver, lose]
+    }
 }
 
 /// The release configuration from the repository root `snek.toml`.
@@ -659,6 +710,7 @@ pub fn repository(text: &str) -> Result<Option<Root>, toml::de::Error> {
             "deps"
                 | "program-deps"
                 | "model-only"
+                | "aliases"
                 | "rs"
                 | "c"
                 | "js"

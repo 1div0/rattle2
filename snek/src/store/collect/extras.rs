@@ -245,15 +245,15 @@ impl Extras {
             let lock = if dry && used.is_none() {
                 None
             } else {
-                Some(open_lock(&lock_path)?)
+                Some(Held(open_lock(&lock_path)?))
             };
             if let Some(lock) = &lock {
-                match lock.try_lock() {
+                match lock.0.try_lock() {
                     Ok(()) => {}
                     Err(fs::TryLockError::WouldBlock) => continue,
                     Err(fs::TryLockError::Error(error)) => return Err(error.into()),
                 }
-                if used.is_some() && !is_old(lock.metadata()?.modified()?, limits, now) {
+                if used.is_some() && !is_old(lock.0.metadata()?.modified()?, limits, now) {
                     continue;
                 }
             }
@@ -277,6 +277,17 @@ impl Extras {
         }
         done.left = done.left.saturating_add(left);
         Ok(())
+    }
+}
+
+/// A lock that goes with this. Closing its file isn't enough: a process that another thread is just starting has that file too, and
+/// would keep the lock until it runs its own program.
+pub(super) struct Held(pub(super) File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Closing it is all that is left if this fails.
+        let _ = self.0.unlock();
     }
 }
 

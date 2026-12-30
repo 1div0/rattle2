@@ -148,9 +148,26 @@ TOML
 	)
 fi
 
+# A new repository, in a folder that Git knows nothing of. Its crate is one of any host.
+(
+	mkdir "$work/new"
+	cd "$work/new"
+	run init demo --repository example/demo
+	says 'snek prove --write demo'
+	cd demo
+	[ -d .git ] || fail "snek init made no repository of Git's"
+	if "$snek" init --name other >"$work/log" 2>&1; then fail "snek init replaced a snek.toml"; fi
+	says 'replaces nothing'
+	run list
+	[ "$(cat "$work/log")" = demo ] || fail "it lists another crate than demo"
+	[ ! -e "$work/new/.git" ] || fail "snek init wrote outside its folder"
+)
+
 if ! "$snek" toolchain --can-prove; then
 	# Each release has to prove on these.
 	case $(uname -sm) in "Linux x86_64" | "Linux aarch64" | "Darwin arm64") fail "it can't prove on this host" ;; esac
+	(cd "$work/new/demo" && run status demo)
+	says 'rattle/demo mir: unknown'
 	run status rattle/spike
 	says 'rattle/spike mir: unknown'
 	says 'and so has this host'
@@ -181,9 +198,47 @@ for it in clang opt llvm-link llc; do
 done
 chmod +x "$work/no-llvm"/*
 PATH=$work/no-llvm:$PATH
+# Outside any repository the pins are those in this `snek`.
+(
+	mkdir "$work/empty"
+	cd "$work/empty"
+	run toolchain
+	[ -z "$(ls -A)" ] || fail "snek toolchain wrote to the folder it ran in"
+)
 run toolchain
+# What `snek init` says to run next, in that order.
+(
+	cd "$work/new/demo"
+	run check demo
+	says 'rattle/demo: trial passed, which proves nothing'
+	run prove --write demo
+	says 'rattle/demo: proven'
+	grep -qF '{"call":"double","args":[4294967295],"result":"8589934590"}' rattle/demo/mir/calls.txt || fail "the interpreter recorded no call of demo"
+	run rs emit demo
+	grep -q 'pub fn double' .tmp/generated/demo/api.rs || fail "the Rust of demo has no double"
+	run ffi demo --lang python
+	run prove --check demo
+)
+# A new crate may bootstrap local MIR, but ordinary writes and uploads always need cases.
+if "$snek" record spike >"$work/log" 2>&1; then fail "record ran without its chooser"; fi
+says 'record/choose.py'
+mv rattle/spike/mir "$work/spike-mir"
+mkdir rattle/spike/mir
+: >rattle/spike/mir/cases.txt
+if "$snek" prove --write --upload spike >"$work/log" 2>&1; then fail "uploaded without cases"; fi
+says 'has no input of spike::sum'
+if "$snek" prove --write --bootstrap-cases --upload spike >"$work/log" 2>&1; then fail "uploaded during bootstrap"; fi
+says 'cannot be used with'
+run prove --write --bootstrap-cases spike
+test -s rattle/spike/mir/rpkg.sha256 || fail "bootstrap wrote no hash"
+echo 'sum 00' >rattle/spike/mir/cases.txt
+if "$snek" prove --write spike >"$work/log" 2>&1; then fail "wrote without Miri cases"; fi
+says 'has no Miri case of spike::sum'
+rm -r rattle/spike/mir
+mv "$work/spike-mir" rattle/spike/mir
 run prove --check slab_c
 says 'rattle/slab_c: proven'
+says 'MIR only, no interpreter runs. These generated ABI entry points require a foreign caller.'
 # Folders each bring what they use, also what only this `snek` has.
 run prove rattle/slab_c rattle/slab
 says 'rattle/slab_c: proven'
@@ -261,6 +316,11 @@ fn main() -> u8 {
     if double(3) == 6 { 0 } else { 1 }
 }
 RATTLE
+cp rattle/doubled/snek.toml "$work/doubled.toml"
+sed -i '/^calls =/d' rattle/doubled/snek.toml
+if "$snek" prove --write doubled >"$work/log" 2>&1; then fail "wrote without covering double"; fi
+says 'exports doubled::double without calls'
+mv "$work/doubled.toml" rattle/doubled/snek.toml
 run prove --write doubled
 cp .tmp/proofs/doubled.mir "$work/written.mir"
 says 'rattle/doubled: proven'
@@ -328,7 +388,7 @@ grep -q '  SNEK_INTERPRET_DIGEST$' rattle/doubled/mir/sources.sha256 || fail "th
 "$work/interpret" toolchain >"$work/log" 2>&1 || fail "setup with another interpreter"
 "$work/interpret" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another interpreter"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another interpreter"
-sed -i.old '/^calls = /d' rattle/doubled/snek.toml
+sed -i.old 's/^calls = .*/no-interp-reason = "This checks a crate that the interpreter never runs."/' rattle/doubled/snek.toml
 rm rattle/doubled/snek.toml.old
 run prove --write doubled
 if grep -q 'SNEK_INTERPRET_DIGEST\|  rattle/interpret/' rattle/doubled/mir/sources.sha256; then fail "the sources have an interpreter that runs nothing"; fi
