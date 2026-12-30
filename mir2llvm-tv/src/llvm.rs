@@ -87,21 +87,22 @@ impl Target {
     }
 
     pub(crate) fn matches(self, requested: mir2llvm::Target) -> bool {
-        use mir2llvm::Target as T;
-        matches!(
-            (self, requested),
-            (Self::LinuxX64, T::LinuxX64)
-                | (Self::LinuxArm64, T::LinuxArm64)
-                | (Self::MacArm64, T::MacArm64)
-                | (Self::MacX64, T::MacX64)
-                | (Self::IosArm64, T::IosArm64)
-                | (Self::IosSimulatorArm64, T::IosSimulatorArm64)
-                | (Self::AndroidX64, T::AndroidX64)
-                | (Self::AndroidArm64, T::AndroidArm64)
-                | (Self::WindowsX64, T::WindowsX64)
-                | (Self::WindowsArm64, T::WindowsArm64)
-                | (Self::Wasm32, T::Wasm32)
-        )
+        use mir2llvm::NativeTarget as N;
+        let own = match requested {
+            mir2llvm::Target::Wasm32 => Self::Wasm32,
+            mir2llvm::Target::Native(N::LinuxX64) => Self::LinuxX64,
+            mir2llvm::Target::Native(N::LinuxArm64) => Self::LinuxArm64,
+            mir2llvm::Target::Native(N::MacArm64) => Self::MacArm64,
+            mir2llvm::Target::Native(N::MacX64) => Self::MacX64,
+            mir2llvm::Target::Native(N::IosArm64) => Self::IosArm64,
+            mir2llvm::Target::Native(N::IosSimulatorArm64) => Self::IosSimulatorArm64,
+            mir2llvm::Target::Native(N::AndroidX64) => Self::AndroidX64,
+            mir2llvm::Target::Native(N::AndroidArm64) => Self::AndroidArm64,
+            mir2llvm::Target::Native(N::WindowsX64) => Self::WindowsX64,
+            mir2llvm::Target::Native(N::WindowsArm64) => Self::WindowsArm64,
+            _ => return false,
+        };
+        self == own
     }
 
     fn of(text: &str) -> Result<Self> {

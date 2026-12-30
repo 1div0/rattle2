@@ -120,7 +120,7 @@ impl<'t> Emitter<'t> {
                 self.types.get(ty),
                 Type::Int(_) | Type::Bool | Type::Usize | Type::Isize
             ) {
-                let width = self.options.target.width();
+                let width = self.options.target().width();
                 let scalar = Scalar::of(self.types, ty, width).ok_or("JNI needs an integer")?;
                 let text = scalar.text();
                 let it = match scalar.bytes(width) {
