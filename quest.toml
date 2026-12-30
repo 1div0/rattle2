@@ -107,6 +107,14 @@ phase = "fast"
 paths = ["**/*.sh", ".githooks/*", "**/.shellcheckrc"]
 run = "git ls-files -z -- '*.sh' '.githooks/*' | xargs -0 -r shellcheck"
 
+# What `curl https://snek.kixel.me/install.sh | sh` does, with releases and a network that the test makes up.
+# `install.test.ps1` beside it is the same for Windows. Our dev shell has no PowerShell, so that one runs by hand.
+[tests.install]
+tier = "gate"
+phase = "fast"
+paths = ["site/public/install.sh", "packaging/tests/install.test.sh"]
+run = "packaging/tests/install.test.sh"
+
 # That `just fix` would change nothing. It runs the same `treefmt` on a copy, as the other tests read these files.
 [tests.format]
 tier = "gate"
@@ -810,10 +818,10 @@ paths = [
   "snek-ts/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
-  "rattle/comb/mir/**",
-  "rattle/comb/snek.toml",
   "rattle/collections/mir/**",
   "rattle/collections/snek.toml",
+  "rattle/fir/mir/**",
+  "rattle/fir/snek.toml",
   "rattle/mir2llvm_wasm_rt/mir/**",
   "rattle/mir2llvm_wasm_rt/snek.toml",
   "rattle/mir2llvm_wide/mir/**",
