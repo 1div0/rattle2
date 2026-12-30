@@ -75,4 +75,5 @@ if [ -z "${SNEK_BIN:-}" ]; then
 fi
 SNEK_WORKER="$(realpath "$SNEK_BIN")" cargo test -q --target-dir "${CARGO_TARGET_DIR:-$PWD/.tmp/targets/setup}" -p snek --bin snek runner:: -- --ignored
 SNEK_BIN="$SNEK_BIN" rattle/test_for_tests.sh
+rattle/test_library.sh
 for it in "$@"; do "$it"; done
