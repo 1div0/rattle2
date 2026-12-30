@@ -29,7 +29,7 @@ Paths are those of rust2's [`4c9ccf9e`](https://github.com/kixel-ai/rust2/tree/4
 | `ffi/go`, `ffi/runtime/go` | Ported to [`go.rs`](/snek-ffi/src/go.rs), for what `moq_wire` and `slab` have |
 | `ffi/swift` | Ported to [`swift.rs`](/snek-ffi/src/swift.rs) for `moq_wire` and `slab`. Dart and C# (deleted from rust2 on 2026-12-11) are dropped unless requested |
 | `ffi/node` | Ported to [`native.rs`](/snek-ffi/src/native.rs), as [one addon in Rattle](/docs/snek-ffi.md#node) |
-| `ffi/release`, `ffi/pack` | Ported to [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release) (to be published by [`snek ffi publish`](/quest/m20/snek-ffi-publish.md)) |
+| `ffi/release`, `ffi/pack` | Ported to [`snek ffi pack`](/docs/snek-ffi.md#packing-a-release) and [`snek ffi publish`](/docs/snek-ffi.md#publishing-a-packed-ffi-release) |
 | `release/` (`rust2-release`) | Lean core (`plan`, `bump`, `publish`, cached `cargo-semver-checks`, `policy` ceilings) now lives in `snek-release`; GitHub PR bot (`run`/`verify`) was dropped for now |
 | `bench/ffi`, `ffi/tests`, `ffi/fixtures` | Each language's quest takes the tests and measurements that apply to a Rattle crate |
 | `nightly/extract` | Dropped. Rattle's interface (`.rpkg.zst`) replaces it |
