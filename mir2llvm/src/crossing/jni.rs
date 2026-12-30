@@ -184,7 +184,7 @@ impl<'t> Emitter<'t> {
                 // uninitialized until the callee writes it, so check the slot's
                 // address without loading its old contents.
                 let reference = option_of(&arg.ty).unwrap_or(&arg.ty);
-                let target = self.output_target(reference)?.unwrap_or(ty);
+                let target = self.output_target(reference)?;
                 self.check_entering_address(&mut code, target, &at, nullable)?;
             } else if is_borrow {
                 self.check_entering_address(&mut code, ty, &at, false)?;

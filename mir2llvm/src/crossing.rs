@@ -13,8 +13,8 @@ use crate::form::{Form, Valid};
 use crate::value::{self, at};
 use rattle_ir::interface::{self, Access, MUT_SLICE, SLICE, Shape, Signature};
 use rattle_ir::layout::{Layout, Width};
-use rattle_ir::syntax::Int;
 use rattle_ir::types::{Id, Result, Type};
+use rattle_ir::written;
 use rattle_lower::binding::{CALLED, numbers};
 use rattle_lower::export::Exposure;
 use rattle_lower::mono::MonoSignature;
@@ -35,8 +35,6 @@ struct Crossing {
     /// Whether the reference points at caller-owned output storage. Such
     /// storage may be uninitialized until the callee writes it.
     output: bool,
-    /// The concrete type whose storage an output reference points at.
-    storage: Option<Id>,
     /// Whether the source reference leads to an opaque type. Opaque targets
     /// are only an address at this boundary, so their erased `NonNull` MIR
     /// type must not trigger a load of pointed-to bytes.
@@ -113,24 +111,12 @@ impl<'t> Emitter<'t> {
         }
         self.check_crossing_result(source, result, lent.iter().any(Option::is_some))?;
         let mut crossings = Vec::new();
-        let storage: Vec<_> = written
-            .iter()
-            .map(|it| {
-                let reference = option_of(it).unwrap_or(it);
-                if is_output(reference) {
-                    self.output_target(reference)
-                } else {
-                    Ok(None)
-                }
-            })
-            .collect::<Result<Vec<_>>>()?;
-        for ((((((&ty, lent), target), nullable), output), storage), opaque) in parameters
+        for (((((&ty, lent), target), nullable), output), opaque) in parameters
             .iter()
             .zip(lent)
             .zip(targets)
             .zip(nullable)
             .zip(output)
-            .zip(storage)
             .zip(opaque)
         {
             crossings.push(match lent {
@@ -142,7 +128,6 @@ impl<'t> Emitter<'t> {
                     target: None,
                     nullable: false,
                     output: false,
-                    storage: None,
                     opaque: false,
                 },
                 _ => Crossing {
@@ -150,7 +135,6 @@ impl<'t> Emitter<'t> {
                     target: target?,
                     nullable,
                     output,
-                    storage,
                     opaque,
                     ..self.crossing(ty)?
                 },
@@ -196,7 +180,6 @@ impl<'t> Emitter<'t> {
                 target: None,
                 nullable: false,
                 output: false,
-                storage: None,
                 opaque: false,
             });
         }
@@ -209,7 +192,6 @@ impl<'t> Emitter<'t> {
                 target: None,
                 nullable: false,
                 output: false,
-                storage: None,
                 opaque: false,
             });
         };
@@ -227,7 +209,6 @@ impl<'t> Emitter<'t> {
             target: None,
             nullable: false,
             output: false,
-            storage: None,
             opaque: false,
         })
     }
@@ -276,85 +257,40 @@ impl<'t> Emitter<'t> {
     }
 
     /// The type of the value that C has where this leads, if it is one that C can make.
-    fn interface_id(&mut self, written: &interface::Type) -> Result<Option<Id>> {
-        let ty = match written {
-            interface::Type::Scalar(name) => match name.as_str() {
-                "bool" => Type::Bool,
-                "usize" => Type::Usize,
-                "isize" => Type::Isize,
-                "u8" => Type::Int(Int::U8),
-                "u16" => Type::Int(Int::U16),
-                "u32" => Type::Int(Int::U32),
-                "u64" => Type::Int(Int::U64),
-                "i8" => Type::Int(Int::I8),
-                "i16" => Type::Int(Int::I16),
-                "i32" => Type::Int(Int::I32),
-                "i64" => Type::Int(Int::I64),
-                _ => return Ok(None),
-            },
-            interface::Type::Float(format) => Type::Float(*format),
-            interface::Type::MaybeNan(format) => Type::MaybeNan(*format),
-            interface::Type::Pointer { .. } => Type::RawPointer,
-            interface::Type::Reference { target, .. } => {
-                if self.has_unsupported_nested_reference(target) {
-                    return Err("nested references are unsupported at a C boundary".into());
-                }
-                Type::NonNull
-            }
-            interface::Type::MaybeUninit(inner) => {
-                let Some(inner) = self.interface_id(inner)? else {
-                    return Ok(None);
-                };
-                Type::MaybeUninit(inner)
-            }
-            interface::Type::Array(inner, len) => {
-                let interface::Type::Number(len) = &**len else {
-                    return Ok(None);
-                };
-                let Some(inner) = self.interface_id(inner)? else {
-                    return Ok(None);
-                };
-                Type::Array(inner, *len)
-            }
-            interface::Type::Named {
-                path, arguments, ..
-            } => {
-                if path == NON_NULL {
-                    return Ok(self.types.find(&Type::NonNull).ok());
-                }
-                let mut ids = Vec::with_capacity(arguments.len());
-                for argument in arguments {
-                    let Some(argument) = self.interface_id(argument)? else {
-                        return Ok(None);
-                    };
-                    ids.push(argument);
-                }
-                Type::Named(path.clone(), ids)
-            }
-            _ => return Ok(None),
-        };
-        Ok(self.types.find(&ty).ok())
+    fn interface_id(&self, written: &interface::Type) -> Result<Id> {
+        written::resolve(written, &mut |ty| self.types.find(&ty).ok())
+            .ok_or_else(|| format!("nothing says that C has the layout of `{written}`"))
     }
 
-    fn target_of(&mut self, written: &interface::Type) -> Result<Option<Id>> {
+    fn target_of(&self, written: &interface::Type) -> Result<Option<Id>> {
         let written = option_of(written).unwrap_or(written);
+        if is_output(written) {
+            return self.output_target(written).map(Some);
+        }
         let interface::Type::Reference { target, .. } = written else {
             return Ok(None);
         };
         if self.has_unsupported_nested_reference(target) {
             return Err("nested references are unsupported at a C boundary".into());
         }
-        self.interface_id(target)
+        self.interface_id(target).map(Some)
     }
 
-    fn output_target(&mut self, written: &interface::Type) -> Result<Option<Id>> {
-        let interface::Type::Reference { target, .. } = written else {
-            return Ok(None);
+    /// The type of the value that ours writes where this leads. A `Slot` and a `MaybeUninit` are laid out as what they hold.
+    fn output_target(&self, written: &interface::Type) -> Result<Id> {
+        let place = match written {
+            interface::Type::Reference { target, .. } => match &**target {
+                interface::Type::MaybeUninit(it) => Some(&**it),
+                interface::Type::Named { arguments, .. } => arguments.first(),
+                _ => None,
+            },
+            _ => None,
         };
-        if self.has_unsupported_nested_reference(target) {
+        let place = place.ok_or("an output is no reference to a place")?;
+        if self.has_unsupported_nested_reference(place) {
             return Err("nested references are unsupported at a C boundary".into());
         }
-        self.interface_id(target)
+        self.interface_id(place)
     }
 
     fn is_opaque_reference(&self, written: &interface::Type) -> bool {
@@ -1266,7 +1202,7 @@ impl<'t> Emitter<'t> {
                     // A unique reference is caller-owned output storage. Check
                     // the storage address itself, without loading its possibly
                     // uninitialized contents.
-                    let target = it.storage.or(it.target).unwrap_or(it.ty);
+                    let target = it.target.ok_or("an output leads nowhere")?;
                     self.check_entering_address(&mut code, target, &registers[0], it.nullable)?;
                     continue;
                 }
@@ -1555,20 +1491,13 @@ impl<'t> Emitter<'t> {
                         } else {
                             values
                         };
-                    let typed = ours(&mut code, &form, way, &values);
-                    if self.needs_written_check(result)? {
-                        let bare =
-                            |it: &String| it.rsplit(' ').next().unwrap_or_default().to_string();
-                        let registers: Vec<String> = typed.iter().map(bare).collect();
-                        let at = located(&mut code, &form, &registers);
-                        written.push(Written {
-                            ty: result,
-                            at,
-                            pointer: false,
-                            nullable: false,
-                            output: false,
-                        });
+                    // Before `ours` makes a bit of a `bool`, which would hide any other byte.
+                    if !self.is_raw_bool(result, way) && self.needs_written_check(result)? {
+                        let raw = room(&mut code, &form.layout, end(parts), 8);
+                        put(&mut code, parts, &values, &raw);
+                        self.check_entering(&mut code, result, &raw)?;
                     }
+                    let typed = ours(&mut code, &form, way, &values);
                     self.check_written(&mut code, written)?;
                     value::returns(&mut code, &typed);
                 }

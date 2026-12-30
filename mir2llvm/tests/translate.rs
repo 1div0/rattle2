@@ -1140,6 +1140,68 @@ fn jni_entry_values_are_checked() {
     }
 }
 
+/// MIR has just an address for a reference, and names no more of what a function only passes on.
+#[test]
+fn a_reference_is_checked_by_what_the_source_says() {
+    for (written, mask) in [
+        ("&mut MaybeUninit<u16>", 1),
+        ("&mut MaybeUninit<u32>", 3),
+        ("&mut MaybeUninit<[u32; 2]>", 3),
+        ("&[u16; 4]", 1),
+    ] {
+        let written = format!("\"{written}\"");
+        let checks = [
+            crosses_jni("non_null", "", &written, "u8", ""),
+            translated_c("non_null", &written, "", "").map(|[it, _]| it.concat()),
+        ];
+        for text in checks {
+            let text = text.expect(&written);
+            assert!(text.contains(&format!(", {mask}\n")), "{written}: {text}");
+            // C's result of JNI has one byte, and nothing else here is an address of 8.
+            assert!(!text.contains(", 7\n"), "{written}: {text}");
+        }
+    }
+    let text = crosses_jni("non_null", "", "\"&[u8; 4]\"", "u8", "").expect("four bytes");
+    assert!(!text.contains("load ptr"), "{text}");
+}
+
+/// C's struct of a `bool` comes in a register, and the byte has to be looked at before it is one bit.
+#[test]
+fn an_import_gives_a_struct_with_a_valid_bool() {
+    let mir =
+        "fn \"t::extern-g\"() -> t0 { term t0 = t::Pair let _0: t0 _0 = call \"t::extern-g\"() return _0 }
+        fn t::f() -> u32 { term t0 = t::Pair let _0: t0 _0 = call \"t::extern-g\"() return 0:u32 }
+        type t::Pair { term t0 = u16 term t1 = bool variant(t0, t1) }";
+    let shape = "public_fn t::g {\nresult \"Pair\" \"t::Pair\"\n}\npublic_fn t::f {\nresult \"u32\"\n}\n\
+        public_type t::Pair {\nrepr \"C\"\nfield \"n\" \"u16\" public\nfield \"ok\" \"bool\" public\n}\n";
+    let mut interface = rattle_fixtures::interface("t", shape).expect("an interface");
+    let signature = interface.functions.remove("t::g").expect("it");
+    interface.imports.insert("t::g".into(), signature);
+    let binding = Binding {
+        exports: BTreeMap::from([("t::f".to_string(), "f".to_string())]),
+        imports: BTreeMap::from([("t::g".to_string(), "g".to_string())]),
+        ..Binding::default()
+    };
+    let program = parse(mir).expect("MIR");
+    let binding = kit::checked(&binding, &program, &interface).expect("a checked binding");
+    for target in [Target::LinuxX64, Target::LinuxArm64, Target::WindowsX64] {
+        let request = Request {
+            binding: Some(&binding),
+            interface: Some(&interface),
+            ..Request::default()
+        };
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let text = kit::translate(mir, &request, &options).expect("C's struct");
+        let own = text.split_once("@g(").expect("the call").1;
+        let check = own.find("icmp ugt i8").expect("a check of the byte");
+        let narrow = own.find("to i1").unwrap_or(own.len());
+        assert!(check < narrow, "{target:?}: {text}");
+    }
+}
+
 /// PyType_Spec uses a signed int. Every eight-byte aligned start must have room to round up.
 #[test]
 fn python_instance_size() {
