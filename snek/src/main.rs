@@ -12,7 +12,8 @@
 )]
 
 mod affected;
-pub mod baseline;
+#[cfg(feature = "ffi")]
+mod baseline;
 mod bundle;
 #[cfg(feature = "llvm")]
 mod c;
@@ -25,6 +26,8 @@ mod elsewhere;
 mod external;
 #[cfg(feature = "ffi")]
 mod ffi;
+#[cfg(feature = "ffi")]
+mod ffi_publish;
 mod glue;
 mod heavy;
 #[cfg(feature = "llvm")]
@@ -52,8 +55,9 @@ mod rs_cache;
 mod runner;
 mod sandbox;
 mod seen;
-mod stdlib;
 mod store;
+#[cfg(all(test, unix, any(feature = "ffi", feature = "llvm")))]
+mod stub;
 #[cfg(test)]
 mod test;
 #[cfg(all(unix, feature = "rs"))]
@@ -88,6 +92,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use external::Externals;
 use mir::{Mirs, Named, Releases};
 use older::Older;
+use rattle_ir::modules::needs_image;
 use rattle_ir::pkg::{self, Package};
 use repo::{Reader, Repo};
 use report::{Failure, Line, Note, Outcome};
@@ -99,7 +104,6 @@ use snek::cases::{self, Case};
 use snek::explain::{self, Record, Was};
 use snek::ledger::{self, Standing, Target};
 use snek::manifest::{Manifest, name_of};
-use snek::modules::needs_image;
 use snek::plan::{Aim, Claim, Crate, Kind, Level, Logic, Mode, Plan, Printing, StepId, Tools};
 use snek::session::{Policy, Session, State, Toolchain};
 use snek::{answers, goals};
@@ -112,6 +116,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 use store::{Limits, Store};
+use toolchain::{Check, Library};
 
 /// The release, or what Nix built it of.
 const VERSION: &str = match option_env!("SNEK_VERSION") {
@@ -212,6 +217,9 @@ enum Task {
         /// Also keep the MIR of each program that we translate, and write its hash and the interpreter's answers to its folder
         #[arg(long, group = "mode")]
         write: bool,
+        /// Initialize local MIR before picking any interpreter cases. Cannot upload
+        #[arg(long, requires_all = ["write", "crates"], conflicts_with_all = ["upload", "affected"])]
+        bootstrap_cases: bool,
         /// Take any crate, and also each program that we translate which uses one of these and whose folder has the MIR of
         /// other sources
         #[arg(long, requires = "write")]
@@ -341,10 +349,18 @@ enum Task {
         #[arg(value_name = "FOLDER")]
         harness: String,
     },
+    /// Start a repository with a small crate for Rattle to prove
+    ///
+    /// Writes a snek.toml, the crate in rattle/, and what .gitignore and .gitattributes need, and runs `git init` where no
+    /// repository of Git's is. It replaces no file of a project.
+    Init(cmd::init::Init),
     /// Get the pinned Rattle and its proven standard library, and bootstrap the native runner on x86-64 Linux
     ///
-    /// That is 450 MB over public HTTPS. x86-64 Linux, ARM64 Linux and ARM64 macOS prove with them.
+    /// That is 450 MB over public HTTPS. x86-64 Linux, ARM64 Linux and ARM64 macOS prove with them. Outside a repository, the
+    /// pins are those that this `snek` has.
     Toolchain {
+        #[command(flatten)]
+        selection: Selection,
         /// Get nothing, and exit with 0 if this `snek` proves on this host, or with 1 if not. This needs no repository
         #[arg(long)]
         can_prove: bool,
@@ -405,8 +421,40 @@ enum Task {
     Cache(cmd::cache::Cache),
 }
 
+#[derive(Args, Default)]
+struct Selection {
+    /// Bootstrap with Rust. On x86-64 Linux this isolates receipts and forbids publication.
+    #[arg(long, conflicts_with = "runner")]
+    unsafe_rust_runner: bool,
+    /// Use this host's runner executable. Native publication requires the installed digest.
+    #[arg(long, value_name = "PATH")]
+    runner: Option<PathBuf>,
+}
+
+impl Selection {
+    fn unverified(&self, native: bool) -> Option<&'static str> {
+        (native && self.unsafe_rust_runner).then_some("unverified (x86-64 rust override)")
+    }
+
+    fn root(&self, cache: &Path, native: bool, publish: bool) -> Result<PathBuf> {
+        if self.unverified(native).is_some() {
+            ensure!(
+                !publish,
+                "--unsafe-rust-runner refuses --write and --upload on x86-64 Linux"
+            );
+            return Ok(cache.join("unsafe-rust-runner"));
+        }
+        if native && self.runner.is_some() && !publish {
+            return Ok(cache.join("custom-runner"));
+        }
+        Ok(cache.to_owned())
+    }
+}
+
 #[derive(Args)]
 struct Chosen {
+    #[command(flatten)]
+    selection: Selection,
     #[arg(value_name = "CRATE")]
     crates: Vec<String>,
     /// Print everything as JSON
@@ -420,6 +468,8 @@ enum Answers {
     Skip,
     /// Write the MIR's hash and the rest beside the program.
     Write,
+    /// Write local MIR before any inputs exist for the case picker.
+    Bootstrap,
     /// Compare them with what is there.
     Check,
 }
@@ -440,6 +490,17 @@ struct Kept {
     outdated: BTreeSet<String>,
 }
 
+#[derive(Debug)]
+struct Undeclared(String);
+
+impl std::fmt::Display for Undeclared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Undeclared {}
+
 /// All that a command needs of this checkout and host.
 struct Host {
     repo: Repo,
@@ -453,6 +514,7 @@ struct Host {
     /// The hashes of this checkout's files, for looks.
     seen: Seen,
     sandbox: Sandbox,
+    library: Library,
     /// What decides instead of this, if it is there.
     runner: Option<Program>,
     toolchain: Toolchain,
@@ -507,11 +569,11 @@ impl Host {
 
     /// The same for this checkout, or for a commit's files.
     fn at(repo: Repo) -> Result<Self> {
-        Host::with(repo, Policy::Reuse)
+        Host::with(repo, Policy::Reuse, &Selection::default(), false)
     }
 
-    /// The same for steps with this policy. With `OnlyLook`, none can run.
-    fn with(repo: Repo, policy: Policy) -> Result<Self> {
+    /// The same for steps with this policy. With `OnlyLook`, none can run. One that publishes checks the whole library first.
+    fn with(repo: Repo, policy: Policy, selection: &Selection, publish: bool) -> Result<Self> {
         ensure!(
             can_prove(),
             "this `snek` can't run the pinned Rattle on this host. x86-64 Linux, ARM64 Linux and ARM64 macOS can with the `llvm` feature"
@@ -519,8 +581,14 @@ impl Host {
         let manifest = repo.manifest()?;
         let caches = caches()?;
         let pins = Repo::pins(manifest.root(), &caches)?;
-        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+        let root = selection.root(&caches.join("snek"), is_native(), publish)?;
+        let store = Store::open(&root, SystemTime::now())?;
         store.toolchain(&pins.commit)?;
+        // A run with a cache of its own still uses the toolchain in this one, which a cleanup would else take from it.
+        let shared = caches.join("snek");
+        if root != shared {
+            Store::open(&shared, SystemTime::now())?.toolchain(&pins.commit)?;
+        }
         ensure!(
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
@@ -539,27 +607,30 @@ impl Host {
             .crates()
             .any(|folder| manifest.foreign(folder).is_some());
         let budget = jobs::proof_budget(drive::HEAVY, drive::BUDGET)?;
-        let sandbox = Sandbox::new_with_images(
-            &caches,
-            &pins,
-            need_image_tools,
-            jobs::interpreter_cores(budget)?,
-        )?;
-        let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
-        let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
-        let compiler = match (&runner, policy) {
-            // It hashes that itself, and refuses to do anything if this isn't what it gets. `drive_here` does without it.
-            (_, Policy::OnlyLook) => repo::looked(&compiler, &seen)?,
-            (Some(_), _) => pins.compiler,
-            (None, _) => hash(&compiler)?,
+        let sandbox =
+            Sandbox::new_with_images(&caches, &pins, need_image_tools, jobs::interpreter_cores()?)?;
+        let check = match policy {
+            Policy::OnlyLook => Check::Never,
+            Policy::Reuse if !publish => Check::BeforeReuse,
+            _ => Check::First,
         };
-        ensure!(
-            compiler == pins.compiler,
-            "the compiler in {} isn't the pinned one",
-            pins.stdlib.display()
-        );
+        let runner = Program::open(&repo, &store, &sandbox, &pins, check, selection, publish)?;
+        let seen = repo.seen();
+        let library = Library::new(pins);
+        let pins = &library.pins;
+        match (check, &runner) {
+            // It reads all of it itself, before it does anything.
+            (Check::First, Some(_)) => {}
+            (Check::First, None) => library.confirm()?,
+            // Each file with the same stamp counts as read. Before a step that others may reuse, the runner or `drive` reads the bytes.
+            _ => {
+                library.look(&seen)?;
+                // Without it, the next run reads those files again.
+                let _ = seen.save(|_| true);
+            }
+        }
         let toolchain = Toolchain {
-            compiler,
+            compiler: pins.compiler,
             stdlib: pins.stdlib_hash.clone(),
             checkout: pins.commit.clone(),
             worker: sandbox.worker_digest(),
@@ -569,15 +640,16 @@ impl Host {
         Ok(Host {
             manifest,
             externals,
-            mirs: Mirs::new(&caches.join("snek"), mir::Kind::Mir),
-            lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
-            logic: repo::logic(&pins)?,
-            tools: repo::tools(&pins, &store)?,
+            mirs: Mirs::new(&root, mir::Kind::Mir),
+            lines: Mirs::new(&root, mir::Kind::Lines),
+            logic: repo::logic(pins)?,
+            tools: repo::tools(pins, &store)?,
             out: None,
             repo,
             store,
             seen,
             sandbox,
+            library,
             runner,
             toolchain,
             budget,
@@ -663,17 +735,16 @@ impl Host {
             && it.mir().is_some()
             && !c.imports.is_empty()
         {
-            // Without one, the comparison says what belongs there.
             let path = self
                 .repo
                 .root
                 .join(folder)
                 .join(rattle_lower::binding::AXIOMS);
-            let list = if path.exists() {
-                fs::read(path)?
-            } else {
-                Vec::new()
-            };
+            // A proof of it says what belongs there.
+            if !path.exists() {
+                return Ok(Standing::rejected());
+            }
+            let list = fs::read(path)?;
             let axioms = c.imports.keys().cloned().collect();
             return Ok(standing.with_imports(axioms, snek::Digest::of(&list)));
         }
@@ -688,6 +759,84 @@ impl Host {
         Ok(standing.named(&list)?)
     }
 
+    /// What is known of a crate, with what its Rust is worth beside its MIR.
+    fn line(
+        &self,
+        folder: String,
+        target: Option<Target>,
+        settled: Result<Standing, ledger::LedgerRejection>,
+    ) -> Line {
+        let ours = self.repo.inside(&folder);
+        let rs = ours.and_then(|it| self.manifest.rs(it));
+        let has_stand_ins = rs.is_some_and(|it| !it.stand_ins.is_empty());
+        Line::new(folder, target, settled).with_rust(has_stand_ins)
+    }
+
+    /// Whether the translation of this folder's program takes contracts as given that its proof doesn't show, or could run what is only
+    /// for proofs.
+    fn has_contracts(&self, folder: &str) -> bool {
+        let own = self.repo.folder(folder);
+        let chain = self.manifest.chain(folder).unwrap_or_default();
+        self.manifest.c(folder).is_some_and(|it| {
+            !it.imports.is_empty() || own.join(rattle_lower::binding::AXIOMS).exists()
+        }) || self.manifest.rs(folder).is_some_and(|it| {
+            !it.stand_ins.is_empty() || own.join(rattle_lower::stand_ins::AXIOMS).exists()
+        }) || chain.iter().any(|it| self.manifest.is_model_only(it))
+    }
+
+    /// Compares those contracts with the files of axioms beside the program, whose package was just printed.
+    fn check_contracts(&self, folder: &str, package: Package) -> Result<()> {
+        let own = self.repo.folder(folder);
+        let models = self.manifest.model_only();
+        let checked = if let Some(c) = self.manifest.c(folder) {
+            let binding = rattle_lower::binding::Binding::from(c);
+            // The facade declares the complete driver boundary. Host glue also declares functions used only by its models.
+            let complete = match self.manifest.facade(folder) {
+                Some(_) => binding.check_facade(&package.interface),
+                None => Ok(()),
+            };
+            complete
+                .and_then(|()| binding.verify(&own, &package.program, &package.interface))
+                .and_then(|binding| {
+                    let exports = self.manifest.wanted(folder).unwrap_or_default().exports;
+                    rattle_lower::stand_ins::check_models(
+                        &package,
+                        Some(&binding),
+                        &exports,
+                        &models,
+                    )
+                })
+        } else if self.manifest.rs(folder).is_some() {
+            rattle_lower::library::Library::check(&own, package, models)
+        } else {
+            let js = self.manifest.js(folder).map(|it| &it.exports);
+            let exports: Vec<_> = js.into_iter().flat_map(|it| it.keys().cloned()).collect();
+            rattle_lower::stand_ins::check_models(&package, None, &exports, &models)
+        };
+        checked.map_err(|it| anyhow::anyhow!("{}: {it}", self.repo.path(folder)))
+    }
+
+    /// The same for a run that keeps nothing else of the program.
+    fn check_printed(&self, session: &Session<'_>, folder: &str) -> Result<()> {
+        let path = self.repo.path(folder);
+        let printed = session.plan().aims().iter().find_map(|it| match &it.claim {
+            Claim::Answered { printed, .. } if it.folder == path => Some((it, printed)),
+            _ => None,
+        });
+        let (aim, (step, name)) = printed.with_context(|| {
+            format!("{path} takes contracts as given, and nothing here prints its MIR to compare them with")
+        })?;
+        // What failed is in the outcome.
+        if ledger::settle(session, aim)? != Standing::Answered {
+            return Ok(());
+        }
+        let outputs = session.outputs(*step).and_then(|it| it.get(name));
+        let digest = outputs.with_context(|| format!("{name} is gone"))?;
+        let package = Package::read(&fs::read(self.store.file(*digest)?)?)
+            .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
+        self.check_contracts(folder, package)
+    }
+
     /// The crates of these chains that Git doesn't have whole.
     fn generated<'a>(&'a self, chains: impl IntoIterator<Item = &'a Chain>) -> BTreeSet<&'a str> {
         let folders = chains.into_iter().flat_map(|it| &it.folders);
@@ -695,49 +844,30 @@ impl Host {
         glue::among(&self.manifest, ours)
     }
 
-    /// Leaves out the programs that call foreign code and don't say which, each with a note. They get no verdict.
-    fn without_images(&self, chains: Vec<Chain>) -> Result<(Vec<Chain>, Vec<Note>)> {
-        let (mut known, mut kept, mut notes) = (BTreeMap::new(), Vec::new(), Vec::new());
-        for chain in chains {
-            // What `snek ffi` writes needs none, and may not be there yet.
-            if !self.generated([&chain]).is_empty() {
-                kept.push(chain);
-                continue;
-            }
-            let crates = self.read(&chain, &mut known)?;
-            let is_program = crates
-                .last()
-                .is_some_and(|it| it.files.contains_key("src/main.rt"));
-            match crates.last() {
-                Some(last)
-                    if is_program
-                        && self.declared(&chain).is_none()
-                        && self.need_image(&crates)? =>
+    /// Check the same snapshot the planner reads, including generated crates. A dependency's
+    /// program-only sources are absent when it is used as a library.
+    fn undeclared(&self, crates: &[Crate]) -> Result<Option<String>> {
+        let Some((last, libraries)) = crates.split_last() else {
+            return Ok(None);
+        };
+        if !last.files.contains_key("src/main.rt") {
+            return Ok(None);
+        }
+        for one in libraries.iter().chain([last]).filter(|it| it.is_foreign) {
+            for (path, digest) in &one.files {
+                if path.starts_with("src/")
+                    && (one.folder == last.folder || !one.of_program.contains(path))
+                    && needs_image(&fs::read(self.store.file(*digest)?)?)
                 {
-                    let why =
-                        "not proved: it calls foreign code, and its snek.toml has no [foreign]\n";
-                    notes.push(Note {
-                        step: last.name().to_owned(),
-                        text: why.to_owned(),
-                    });
-                }
-                _ => kept.push(chain),
-            }
-        }
-        Ok((kept, notes))
-    }
-
-    /// Whether any of these may call C or Rust. One that only declares functions of Rattle's own needs no image, as the verdict of a
-    /// program refuses each that no crate has a body for.
-    fn need_image(&self, crates: &[Crate]) -> Result<bool> {
-        for it in crates.iter().filter(|it| it.is_foreign) {
-            for (_, digest) in it.files.iter().filter(|it| it.0.starts_with("src/")) {
-                if needs_image(&fs::read(self.store.file(*digest)?)?) {
-                    return Ok(true);
+                    return Ok(Some(format!(
+                        "{} calls foreign code in {}/{path}, but its snek.toml has no [foreign] image",
+                        last.name(),
+                        one.folder
+                    )));
                 }
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// Reads a chain for steps that may run.
@@ -822,9 +952,6 @@ impl Host {
                 wanted.push((last.folder.clone(), *target, plan.newest()));
             }
         }
-        if self.runner.as_ref().is_some_and(|it| it.reuse_status) {
-            asks.status(&known, &self.logic);
-        }
         let session = Session::new(
             &plan,
             self.toolchain.clone(),
@@ -868,7 +995,7 @@ impl Host {
             };
             // Nobody tested most crates.
             if settled != Ok(Standing::Unknown) || target == Target::Mir {
-                lines.push(Line::new(folder, Some(target), settled));
+                lines.push(self.line(folder, Some(target), settled));
             }
         }
         if targets.contains(&Target::Mir) {
@@ -895,10 +1022,11 @@ impl Host {
                 repo,
                 store,
                 sandbox,
+                &self.library,
                 folders,
                 #[cfg(feature = "llvm")]
                 self.hosted.as_ref(),
-            );
+            )?;
             return Ok((session, printed, None));
         };
         let runner = Runner {
@@ -919,24 +1047,17 @@ impl Host {
         session: &mut Session<'_>,
         folders: &BTreeMap<String, String>,
     ) -> Result<drive::Printed> {
-        if self.runner.is_some() {
-            let pins = Repo::pins(self.manifest.root(), &caches()?)?;
-            ensure!(
-                hash(&pins.stdlib.join("rattle"))? == self.toolchain.compiler,
-                "the compiler in {} isn't the pinned one",
-                pins.stdlib.display()
-            );
-        }
         let (repo, store, sandbox) = (&self.repo, &self.store, &self.sandbox);
-        Ok(drive::run(
+        drive::run(
             session,
             repo,
             store,
             sandbox,
+            &self.library,
             folders,
             #[cfg(feature = "llvm")]
             self.hosted.as_ref(),
-        ))
+        )
     }
 
     /// Runs these, and writes the crates among them that Git doesn't have whole.
@@ -958,7 +1079,7 @@ impl Host {
             || match answers {
                 // The check fails if the run makes other MIR than Git has the hashes of. Without the MIR, the rest runs still.
                 Answers::Skip | Answers::Check => can_write()?,
-                Answers::Write => generated.is_empty(),
+                Answers::Write | Answers::Bootstrap => generated.is_empty(),
             };
         if is_one {
             glue::write_all(&self.repo, &self.manifest, &generated)?;
@@ -1010,14 +1131,21 @@ impl Host {
         let mut sources = (answers != Answers::Skip)
             .then(|| self.repo.sources())
             .transpose()?;
-        let mut befores = Vec::new();
+        let (mut befores, mut contracts) = (Vec::new(), Vec::new());
         let (mut asks, mut notes) = (Asks::default(), Vec::new());
+        let mut foreign_image_unchecked = false;
         for chain in chains {
             // Before the crates are read, so that an edit after this shows below.
             let printing = match (&chain.program, &mut sources) {
                 (Some(folder), Some(sources)) => {
                     let wanted = repo::wanted(&self.manifest, folder)?;
                     let cases = self.repo.cases(folder)?;
+                    let bootstrap = answers == Answers::Bootstrap;
+                    ensure!(
+                        !bootstrap || cases.is_empty(),
+                        "{} already has cases; omit --bootstrap-cases",
+                        self.repo.path(folder)
+                    );
                     let mut inputs = BTreeMap::new();
                     for (function, short) in
                         wanted.interpreted.iter().zip(cases::functions(&wanted))
@@ -1025,15 +1153,15 @@ impl Host {
                         let own = cases::inputs(&cases, short);
                         // Before a crate's first MIR, nothing can pick any.
                         ensure!(
-                            !own.is_empty() || answers == Answers::Write,
-                            "{}/{} has no input of {function}. Give it a line `{short} INPUT`, or run `snek record {}`",
+                            !own.is_empty() || bootstrap,
+                            "{}/{} has no input of {function}. Give it a line `{short} INPUT miri`, or run `snek record {}` (use --write --bootstrap-cases for the first local MIR)",
                             self.repo.path(folder),
                             cases::PATH,
                             name_of(folder)
                         );
                         // The test that replays these in Miri fails if it gets none.
                         ensure!(
-                            cases::has_miri(&cases, short) || answers == Answers::Write,
+                            cases::has_miri(&cases, short) || bootstrap,
                             "{}/{} has no Miri case of {function}. End a cheap `{short}` line with ` miri`, or run `snek record {}`",
                             self.repo.path(folder),
                             cases::PATH,
@@ -1043,7 +1171,7 @@ impl Host {
                     }
                     let printing = Printing {
                         wanted,
-                        cases: inputs,
+                        cases: Some(inputs),
                     };
                     befores.push(Before {
                         folder: folder.clone(),
@@ -1051,6 +1179,16 @@ impl Host {
                         cases,
                     });
                     Some(printing)
+                }
+                // One that keeps nothing still has to know what the translation takes as given.
+                (Some(folder), None)
+                    if matches!(mode, Mode::Prove { .. }) && self.has_contracts(folder) =>
+                {
+                    contracts.push(folder.clone());
+                    Some(Printing {
+                        wanted: repo::wanted(&self.manifest, folder)?,
+                        cases: None,
+                    })
                 }
                 _ => None,
             };
@@ -1078,12 +1216,19 @@ impl Host {
                 _ => mode.clone(),
             };
             if let (Mode::HostedLinked { .. }, Some(last)) = (&own, crates.last()) {
+                foreign_image_unchecked = true;
                 let why =
                     "its axioms aren't checked here: that takes its executable, on x86-64 Linux\n";
                 notes.push(Note {
                     step: last.name().to_owned(),
                     text: why.to_owned(),
                 });
+            }
+            if matches!(own, Mode::Prove { .. })
+                && self.declared(chain).is_none()
+                && let Some(why) = self.undeclared(&crates)?
+            {
+                return Err(Undeclared(why).into());
             }
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
@@ -1119,6 +1264,8 @@ impl Host {
             it.refuse_wrong(&plan)?;
         }
         let mut outcome = Outcome {
+            foreign_image_unchecked,
+            runner_warning: None,
             ok: true,
             dependencies: checked::Dependencies::default(),
             is_narrow: matches!(mode, Mode::Trial { only } if !only.is_empty()),
@@ -1236,7 +1383,14 @@ impl Host {
                 Ok(it) => Ok(self.named(&aim.folder, it)?),
                 Err(why) => Err(why),
             };
-            let line = Line::new(aim.folder.clone(), target, settled);
+            // It only printed the MIR, and `check_printed` says what of that is wrong.
+            if answers == Answers::Skip
+                && matches!(aim.claim, Claim::Answered { .. })
+                && settled == Ok(Standing::Answered)
+            {
+                continue;
+            }
+            let line = self.line(aim.folder.clone(), target, settled);
             let standing = &line.standing;
             // A sandbox that didn't work says nothing about the crate.
             let is_clear = !aim
@@ -1262,7 +1416,22 @@ impl Host {
                 }
             }
             outcome.ok &= standing.is_good();
-            outcome.crates.push(line);
+            // A print-only claim settles too, but no interpreter answered.
+            if *standing == Standing::Answered
+                && let Claim::Answered { ran, .. } = &aim.claim
+                && ran.is_empty()
+            {
+                let why = self
+                    .repo
+                    .inside(&aim.folder)
+                    .and_then(|folder| self.manifest.no_interp_reason(folder));
+                outcome.notes.push(Note {
+                    step: aim.folder.clone(),
+                    text: format!("MIR only, no interpreter runs. {}", why.unwrap_or_default()),
+                });
+            } else {
+                outcome.crates.push(line);
+            }
         }
         let recorded: Vec<_> = recorded.into_iter().collect();
         let remembered = parallel(&recorded, |((_, target), (_, at, aim, was))| {
@@ -1295,6 +1464,9 @@ impl Host {
         });
         copied.into_iter().collect::<Result<()>>()?;
         if answers == Answers::Skip {
+            for folder in &contracts {
+                self.check_printed(&session, folder)?;
+            }
             return Ok((outcome, folders));
         }
         let mut sources = self.repo.sources()?;
@@ -1460,6 +1632,7 @@ impl Host {
         let known = package.filter(|it| {
             answers == Answers::Check
                 && c.is_none()
+                && !self.has_contracts(&before.folder)
                 && wanted.shown.is_empty()
                 && self.mirs.is_committed(&own, *it)
         });
@@ -1469,10 +1642,8 @@ impl Host {
                 let json = read(printed)?.into_bytes();
                 let package = Package::read(&json)
                     .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
-                if let Some(c) = c {
-                    let binding = rattle_lower::binding::Binding::from(c);
-                    rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
-                        .map_err(|it| anyhow::anyhow!(it))?;
+                if c.is_some() || self.has_contracts(&before.folder) {
+                    self.check_contracts(&before.folder, package)?;
                 }
                 if !wanted.shown.is_empty() {
                     let text = pkg::text(&json, &wanted.shown).map_err(|it| anyhow::anyhow!(it))?;
@@ -1481,6 +1652,21 @@ impl Host {
                 self.mirs.add(&json)?
             }
         };
+        ensure!(
+            wanted.ran().count() == ran.len(),
+            "{folder} lacks interpreter results"
+        );
+        if wanted.calls.is_none()
+            && self.manifest.js(&before.folder).is_none()
+            && self.manifest.no_interp_reason(&before.folder).is_none()
+        {
+            let uncovered = wanted.uncalled("");
+            ensure!(
+                uncovered.is_empty(),
+                "{folder} exports {} without calls, interpreted cases or a no-interp-reason",
+                uncovered.join(", ")
+            );
+        }
         let mut answered = BTreeMap::new();
         for ((function, name), ran) in wanted.ran().zip(ran) {
             let text = read(ran)?;
@@ -1704,14 +1890,16 @@ fn fetch(words: &[String]) -> Result<()> {
 }
 
 /// Refuses programs of which Git has the MIR of other sources than these.
-fn ensure_fresh<'a>(
+pub(crate) fn ensure_fresh<'a>(
     repo: &Repo,
     manifest: &Manifest,
     folders: impl Iterator<Item = &'a String>,
 ) -> Result<()> {
     let (mut sources, mut stale) = (repo.sources()?, Vec::new());
     for folder in folders {
-        if affected::is_stale(repo, manifest, &mut sources, folder)? {
+        if affected::is_stale(repo, manifest, &mut sources, folder)
+            .with_context(|| format!("while checking freshness of {folder}"))?
+        {
             stale.extend(manifest.kept_in(folder));
         }
     }
@@ -1730,12 +1918,30 @@ fn ensure_fresh<'a>(
     Ok(())
 }
 
+/// Check the named programs before a translator or tester can consume their
+/// MIR. Callers may explicitly opt out only for local debugging.
+pub(crate) fn ensure_named_fresh(repo: &Repo, manifest: &Manifest, names: &[String]) -> Result<()> {
+    let folders: Vec<_> = names
+        .iter()
+        .map(|name| affected::named(repo, manifest, name))
+        .collect::<Result<_>>()?;
+    ensure_fresh(repo, manifest, folders.iter())
+}
+
 fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
     if is_check {
         let repo = Repo::find()?;
         let manifest = repo.manifest()?;
         let releases = Releases::of(manifest.root());
         let folders = kept(&manifest, words)?;
+        // Generated FFI crates have their Rattle source in the per-run glue
+        // staging area. Materialize that view before comparing their source
+        // ledgers, just as `fetch` does, so upload checks test the generated
+        // bytes instead of treating every generated crate as absent.
+        let chains: Vec<_> = folders.iter().filter_map(|it| manifest.chain(it)).collect();
+        let generated = glue::among(&manifest, chains.iter().flatten().map(String::as_str));
+        glue::write_all(&repo, &manifest, &generated)?;
+        ensure_fresh(&repo, &manifest, folders.iter())?;
         for kind in mir::Kind::ALL {
             let named = committed(&repo, &manifest, &folders, kind)?;
             releases.check(&named, kind)?;
@@ -1743,7 +1949,7 @@ fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let host = Host::open()?;
+    let host = Host::with(Repo::find()?, Policy::Reuse, &Selection::default(), true)?;
     let folders = kept(&host.manifest, words)?;
     let chains = folders.iter().map(|it| host.chain(it));
     let chains = chains.collect::<Result<Vec<_>>>()?;
@@ -1810,6 +2016,10 @@ struct Explained {
 
 /// Refuses calls that no other language could replay, or that leave out an export.
 fn check_calls(wanted: &answers::Wanted, folder: &str, calls: &str) -> Result<()> {
+    ensure!(
+        !calls.trim().is_empty(),
+        "{folder}/mir/calls.txt would be empty"
+    );
     if let Some(line) = answers::malformed(calls) {
         bail!(
             "a line for {folder}/mir/calls.txt isn't JSON, so its script has to name each object: {line}"
@@ -1839,6 +2049,9 @@ fn finish(
     if is_json {
         println!("{}", json(&outcome)?);
     } else if is_raw {
+        if let Some(warning) = outcome.runner_warning {
+            eprintln!("{warning}");
+        }
         print!("{}", raw_text(&outcome));
     } else {
         print!("{}", outcome.text(&folders));
@@ -1871,12 +2084,21 @@ fn raw_text(outcome: &Outcome) -> String {
 #[cfg(all(unix, feature = "rs"))]
 fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
     ensure!(words.cargo.is_empty(), "Rattle's interpreter runs no Cargo");
-    let host = Host::open()?;
+    let policy = if words.no_cache {
+        Policy::Afresh
+    } else {
+        Policy::Reuse
+    };
+    let host = Host::with(Repo::find()?, policy, &Selection::default(), false)?;
     let names = if words.crates.is_empty() {
         host.manifest.kept().map(|it| it.0.to_owned()).collect()
     } else {
         words.crates.clone()
     };
+    if !words.allow_stale_mir {
+        glue::stage_for_names(&host.repo, &host.manifest, &names)?;
+        ensure_named_fresh(&host.repo, &host.manifest, &names)?;
+    }
     let chains = host.crates().chains(&names, Folders::Each)?;
     for (name, chain) in names.iter().zip(&chains) {
         ensure!(
@@ -1885,11 +2107,6 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
             repo::TRANSLATED
         );
     }
-    let policy = if words.no_cache {
-        Policy::Afresh
-    } else {
-        Policy::Reuse
-    };
     let mode = Mode::Prove { executable: None };
     let ran = host.run(&chains, &mode, policy, Answers::Check, O3Options::default());
     tidy(&host.store, limits);
@@ -1906,6 +2123,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             no_cache,
             recheck,
             write,
+            bootstrap_cases,
             affected,
             upload,
             check,
@@ -1925,6 +2143,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             no_cache,
             recheck,
             write,
+            bootstrap_cases,
             affected,
             upload,
             check,
@@ -1957,8 +2176,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             cmd::inspect::wide(catalog, programs)
         }
         Task::List { program } => cmd::host::list(program),
-        Task::Toolchain { can_prove: true } => Ok(ExitCode::from(u8::from(!can_prove()))),
-        Task::Toolchain { can_prove: false } => cmd::host::toolchain(),
+        Task::Init(it) => cmd::init::run(&it),
+        Task::Toolchain {
+            can_prove: true, ..
+        } => Ok(ExitCode::from(u8::from(!can_prove()))),
+        Task::Toolchain {
+            can_prove: false,
+            selection,
+        } => cmd::host::toolchain(selection),
         Task::Pins { name } => cmd::host::pins(name),
         #[cfg(all(unix, feature = "rs"))]
         Task::Test(words) => {
@@ -2084,9 +2309,9 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let cli = if scale() {
-        if std::env::var_os("SNEK_RUNNER").as_deref() != Some("rust".as_ref())
+        if std::env::args().nth(3).as_deref() != Some("--unsafe-rust-runner")
             || !matches!(std::env::args().nth(2).as_deref(), Some("prove" | "status"))
-            || std::env::args_os().len() != 3
+            || std::env::args_os().len() != 4
         {
             eprintln!("invalid scale harness invocation");
             return ExitCode::from(2);
@@ -2107,7 +2332,7 @@ fn main() -> ExitCode {
         Err(error) => {
             json_error(&format!("{error:#}"));
             eprintln!("error: {error:#}");
-            ExitCode::from(2)
+            ExitCode::from(if error.is::<Undeclared>() { 1 } else { 2 })
         }
     }
 }

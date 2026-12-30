@@ -63,7 +63,8 @@ pub fn files_without(library: &crate::Library, left_out: &[&str]) -> Result<crat
 
 // Package {package} calls {crates}, which is written in Rattle, through C. CGO_LDFLAGS has to name the library.
 //
-// Rattle proved the MIR of {crates} and of the C functions under this package. What LLVM makes of it, and the Go, are only tested.
+// Rattle proved the 64-bit MIR of {crates} and its C entry points assuming the declared foreign contracts.
+// Drivers, the translation and the Go bindings are only tested.
 //
 // A `*T` owns a value that stays the library's. Free it, or leave that to the garbage collector. A `TRef` is a borrow of one, `&T`, and
 // keeps it from the collector: AsRef makes it, and functions lend others. Copy it freely. A `*T` whose value borrows from another `*T`
@@ -1031,7 +1032,7 @@ impl Writer<'_> {
             };
             let (field, declared, made) = self.slot(ty, &name);
             fields += &field;
-            if is_alone {
+            if is_alone && !has_status {
                 body.before += &format!("\t{declared} = ");
             } else {
                 body.before += &format!("\t{declared} = {{0}};\n");
@@ -1050,13 +1051,14 @@ impl Writer<'_> {
             }
         }
         fields += &body.fields;
-        if has_status {
-            body.args.push("&r.status".into());
+        if has_status && !is_alone && *sig.value() == Ty::Bool {
+            body.args.push("&r.ok".into());
         }
         let call = format!("{}({});", sig.name, body.args.join(", "));
         let shim = format!("go_{}", sig.name);
         let has_result = !fields.is_empty();
         let call = match sig.ret {
+            Ty::Status => format!("\tr.status = {call}\n\tif (r.status) return r;\n"),
             Ty::Void => format!("\t{call}\n"),
             _ if is_alone => format!("{call}\n"),
             _ => format!("\tr.ok = {call}\n"),

@@ -10,6 +10,7 @@ use crate::repo::{Repo, place};
 use crate::sandbox::Done;
 use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust, copy};
+use crate::toolchain::Library;
 #[cfg(feature = "llvm")]
 use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
@@ -33,7 +34,8 @@ use tempfile::NamedTempFile;
 #[cfg(all(test, feature = "llvm"))]
 mod test;
 
-/// How many of the heaviest steps may run at once, as in `rattle/steps.py`. The largest theorems take 8 GB.
+/// How many of the heaviest steps may run at once, as in `rattle/steps.py`. The largest theorem takes 8.1 GiB, as [`crate::heavy`]
+/// measured.
 pub const JOBS: usize = 5;
 
 /// How much of [`BUDGET`] a theorem takes.
@@ -81,15 +83,17 @@ struct ExecutionContext<'a> {
     heavy: Result<HeavySlots, String>,
 }
 
-/// Runs all that the session wants. Each step's progress goes to stderr.
+/// Runs all that the session wants. Each step's progress goes to stderr. If the library isn't the pinned one, nothing starts that
+/// others may reuse, and this ends.
 pub fn run(
     session: &mut Session<'_>,
     repo: &Repo,
     store: &Store,
     sandbox: &Sandbox,
+    library: &Library,
     folders: &BTreeMap<String, String>,
     #[cfg(feature = "llvm")] hosted: Option<&Builder>,
-) -> Printed {
+) -> Result<Printed> {
     let mut printed = Printed::default();
     let plan = session.plan();
     let (sender, events) = mpsc::channel();
@@ -112,7 +116,7 @@ pub fn run(
         policy: session.policy(),
         heavy: HeavySlots::new(store.cache_root(), JOBS).map_err(|it| format!("{it:#}")),
     };
-    thread::scope(|scope| {
+    thread::scope(|scope| -> Result<()> {
         // The threads that look steps up end when this does.
         let asker = asker;
         let lookers = crate::store::lookers();
@@ -136,8 +140,11 @@ pub fn run(
                         continue;
                     }
                     Order::Run(id, resolved) => (id, resolved),
-                    _ => return,
+                    _ => return Ok(()),
                 };
+                if plan.step(id).is_none_or(|it| it.kind.is_reusable()) {
+                    library.confirm()?;
+                }
                 let sender = sender.clone();
                 let context = context.clone();
                 scope.spawn(move || {
@@ -153,9 +160,11 @@ pub fn run(
                 });
             }
             if busy == 0 {
-                return;
+                return Ok(());
             }
-            let Ok(event) = events.recv() else { return };
+            let Ok(event) = events.recv() else {
+                return Ok(());
+            };
             busy = busy.saturating_sub(1);
             match event {
                 Event::Found(id, found) => session.found(id, found),
@@ -168,8 +177,8 @@ pub fn run(
                 }
             }
         }
-    });
-    printed
+    })?;
+    Ok(printed)
 }
 
 fn execute(
@@ -354,7 +363,7 @@ fn try_execute(
                 |digest: &Digest| Ok::<_, anyhow::Error>(fs::read(context.store.file(*digest)?)?);
             let compared =
                 |extension: &str| only(&resolved.inputs, extension)?.map(read).transpose();
-            hosted_llvm::check_proven(
+            let proof = hosted_llvm::check_proven(
                 entry,
                 compared(HOSTED_JOINED)?.as_deref(),
                 compared(HOSTED_PROVEN)?.as_deref(),
@@ -370,7 +379,7 @@ fn try_execute(
                 entry,
                 level,
                 context.policy == Policy::Afresh,
-                proven,
+                proof,
                 lto,
                 allocator,
                 count,

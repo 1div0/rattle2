@@ -35,12 +35,10 @@ Non-goals: running full Rattle proof suites on low-RAM GitHub-hosted runners (wh
 
 ## Required
 
-- [POSIX shell (`install.sh`) and Windows PowerShell (`install.ps1`) installers](/quest/m22/install-scripts.md) - exercises `install.sh` and `install.ps1`
 - [Extend `snek-kixel-me` Worker for `/apt`, `/rpm`, `/mir` and add signed repo publishing](/quest/m22/snek-kixel-me-apt-rpm-mir-worker.md) - exercises signed `apt` and `dnf` installs from `snek.kixel.me`
 - [Brew tap (`kixel-ai/homebrew-tap`) and `winget` publishing workflows](/quest/m22/brew-tap-and-winget-publish.md) - exercises `brew install kixel-ai/tap/snek`
 
 ## Related
 
-- [Standalone `snek toolchain` and `snek init` project scaffolding](/quest/m22/standalone-toolchain-and-init.md) - exercises `snek init` smoke checks on installed binaries
 - [Publish LLVM/Binaryen tool bundles and cut over `mir-url` to `snek.kixel.me/mir`](/quest/m22/publish-tools-bundles-and-mir-cutover.md) - exercises `snek toolchain --llvm` on clean runners
 - [Release `snek-v0.4.0` across all channels](/quest/m22/release-snek-v0-4-0.md) - first live release verified by `install-check.yml`

@@ -17,8 +17,8 @@ mod simulate;
 mod transcript;
 
 use crates::{
-    Subject, both, full, made_again, pick, proving, spoiled_aim, spoiled_plan, spoiled_subject,
-    subject, tells,
+    Subject, both, diagnosed, full, made_again, pick, proving, rests_on_these, spoiled_aim,
+    spoiled_plan, spoiled_subject, subject, tells,
 };
 use ledger::{Standing, settle};
 use plan::{Aim, Claim, Crate, Level, Mode, Plan};
@@ -60,8 +60,11 @@ fn plans() -> Vec<Planned> {
     ];
     let mut plans = Vec::new();
     for crates in chains.map(|it| stacked(&it)) {
-        for mode in &modes {
-            let mut plan = Plan::new();
+        let all = modes
+            .iter()
+            .flat_map(|mode| diagnosed(mode).map(move |it| (mode, it)));
+        for (mode, (notes, no_fallback)) in all {
+            let mut plan = Plan::new().o3_options(notes, no_fallback);
             let made = plan.add(
                 &crates,
                 mode,
@@ -119,7 +122,15 @@ struct Asked {
 /// How often both said `proven`, and how often only `snek` did, of each thing that was spoiled.
 type Seen = BTreeMap<&'static str, [usize; 2]>;
 
-fn compare(plan: &Plan, world: &mut World, asked: &[Asked], random: &mut Random, seen: &mut Seen) {
+/// Gives how many claims about what ran it took and refused.
+fn compare(
+    plan: &Plan,
+    world: &mut World,
+    asked: &[Asked],
+    random: &mut Random,
+    seen: &mut Seen,
+) -> [usize; 2] {
+    let mut ran = [0; 2];
     let session = world.run(plan, Policy::Afresh, 3, random);
     let mut transcript = Transcript::new(plan, &toolchain());
     for (id, _, files) in &world.told {
@@ -138,7 +149,18 @@ fn compare(plan: &Plan, world: &mut World, asked: &[Asked], random: &mut Random,
         assert_eq!(answers.byte(), 1);
     }
     for it in asked {
-        let standing = settle(&session, &it.aim).unwrap_or_else(|_| Standing::rejected());
+        let settled = settle(&session, &it.aim);
+        let is_ran = matches!(it.aim.claim, Claim::Tested { .. } | Claim::Answered { .. });
+        // Each may refuse more of these than the other, but never the plan as it is. What it takes is always of these crates.
+        if is_ran && settled.as_ref().map_or(true, Standing::is_good) {
+            let is_taken = answers.is_good();
+            assert!(is_taken || it.what != "nothing", "{:?}", it.aim);
+            let is_theirs = rests_on_these(plan, &it.aim, &it.of);
+            assert!(!is_taken || is_theirs, "{}: {:?}", it.what, it.aim);
+            ran[usize::from(!is_taken)] += 1;
+            continue;
+        }
+        let standing = settled.unwrap_or_else(|_| Standing::rejected());
         let is_proven = matches!(standing, Standing::Proven(_));
         let is_refused = is_proven && made_again(plan, &it.aim, &it.of, &proving(&it.of)).is_none();
         let names_file = matches!(
@@ -161,6 +183,7 @@ fn compare(plan: &Plan, world: &mut World, asked: &[Asked], random: &mut Random,
         }
     }
     assert!(answers.left.is_empty());
+    ran
 }
 
 #[test]
@@ -168,6 +191,7 @@ fn proven_is_said_only_of_the_plan_for_these_crates() {
     let plans = plans();
     let mut random = Random(1);
     let mut seen = Seen::new();
+    let mut ran = [0; 2];
     for it in &plans {
         let own = |plan: &Plan, what| {
             let aims = plan.aims().iter().enumerate();
@@ -197,13 +221,17 @@ fn proven_is_said_only_of_the_plan_for_these_crates() {
                 });
             }
         }
-        compare(
+        let mut count = |it: [usize; 2]| {
+            ran[0] += it[0];
+            ran[1] += it[1];
+        };
+        count(compare(
             &it.plan,
             &mut World::default(),
             &asked,
             &mut random,
             &mut seen,
-        );
+        ));
         for round in 0..40 {
             let (what, plan) = spoiled_plan(&it.plan, &mut random);
             let mut world = World::default();
@@ -211,17 +239,80 @@ fn proven_is_said_only_of_the_plan_for_these_crates() {
                 let steps: Vec<_> = plan.steps().map(|it| it.1.name()).collect();
                 world.failing = BTreeSet::from([pick(&steps, &mut random).clone()]);
             }
-            compare(&plan, &mut world, &own(&plan, what), &mut random, &mut seen);
+            count(compare(
+                &plan,
+                &mut world,
+                &own(&plan, what),
+                &mut random,
+                &mut seen,
+            ));
         }
     }
+    assert!(ran[0] > 10 && ran[1] > 10, "{ran:?}");
     let nothing = seen.remove("nothing").expect("the plans as they are");
     assert!(nothing[0] > 10 && nothing[1] == 0, "{nothing:?}");
-    // Each damaged claim that still settles as proven is rejected by the plan checker. A changed
-    // step output fails the ledger before the plan checker can make a claim about it.
+    // The ledger refuses a claim that rests on a step with another's output, before the plan checker can. The claims of the same plan
+    // that don't rest on it stay proven.
+    let others = seen.remove("another step's output").unwrap_or_default();
+    assert_eq!(others[1], 0, "{others:?}");
+    // Each other damaged claim that still settles as proven is rejected by the plan checker.
     let deciding = seen.iter().filter(|it| it.1[1] > 0);
     let deciding: BTreeSet<_> = deciding.map(|it| *it.0).collect();
     let never: Vec<_> = seen.keys().filter(|it| !deciding.contains(*it)).collect();
-    assert!(!seen.contains_key("another step's output"), "{seen:?}");
     assert!(never.is_empty(), "{seen:?}");
     assert_eq!(deciding.len(), 26, "{seen:?}");
+}
+
+/// The ledger takes the words of a proof in any order, and the plan's own check takes only those of a plan that `snek` makes.
+#[test]
+fn diagnostics_are_taken_only_as_a_plan_has_them() {
+    let crates = stacked(&[library("a"), program("b")]);
+    let fast = Mode::Prove {
+        executable: Some(Level::O3),
+    };
+    let flags = |words: &[&str]| -> Vec<String> { words.iter().map(|&it| it.into()).collect() };
+    let whole = "--whole-program";
+    let mut random = Random(1);
+    let mut asks = |made: (bool, bool), command: Option<&[&str]>| {
+        let mut plan = Plan::new().o3_options(made.0, made.1);
+        let added = plan.add(&crates, &fast, &simulate::logic(), &tools(), None);
+        added.expect("a plan");
+        if let Some(command) = command {
+            let (id, step) = plan
+                .steps()
+                .find(|it| it.1.command.iter().any(|it| it == whole))
+                .expect("the executable's step");
+            let mut step = step.clone();
+            let is_ours = |it: &String| it == whole || it == "--notes" || it == "--no-fallback";
+            let at = step.command.iter().position(is_ours).expect("a flag");
+            step.command.retain(|it| !is_ours(it));
+            step.command.splice(at..at, flags(command));
+            plan = plan.replaced(id, step);
+        }
+        let aim = plan.aims().last().expect("the program's claim").clone();
+        let of = subject(&crates, &aim);
+        let asked = [Asked {
+            what: "it",
+            aim,
+            of,
+        }];
+        let mut seen = Seen::new();
+        let mut world = World::default();
+        compare(&plan, &mut world, &asked, &mut random, &mut seen);
+        seen["it"]
+    };
+    for made in diagnosed(&fast) {
+        assert_eq!(asks(made, None), [1, 0], "{made:?}");
+    }
+    let refused: [&[&str]; 6] = [
+        &[whole, "--no-fallback", "--notes"],
+        &["--notes", whole],
+        &[whole, "--notes", "--notes"],
+        &[whole, "--no-fallback", "--no-fallback"],
+        &[whole, "--notes", "--mir"],
+        &[whole, whole],
+    ];
+    for words in refused {
+        assert_eq!(asks((false, false), Some(words)), [0, 1], "{words:?}");
+    }
 }

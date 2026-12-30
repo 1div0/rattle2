@@ -19,18 +19,6 @@ using boundary::Bytes, boundary::Bytes_ref, boundary::Journal, boundary::Journal
 
 #define BYTES(library, text) library::Bytes::view({(const uint8_t *)text, sizeof(text) - 1})
 #define SAYS(borrow, text) SAME(borrow, text, sizeof(text) - 1)
-#define THROWS(call, why) \
-	do { \
-		int thrown = 0; \
-		try { \
-			(void)(call); \
-		} catch (const snek::error &it) { \
-			thrown = it.status(); \
-			CHECK(strlen(it.what()) > 0); \
-		} \
-		CHECK(thrown == why); \
-	} while (0)
-
 // What owns a value moves and never copies, and a borrow copies. Neither is made of the other, or of anything of C++'s, unless a
 // call says so.
 static_assert(std::is_nothrow_move_constructible_v<Journal> && !std::is_copy_constructible_v<Journal>);
@@ -386,8 +374,8 @@ static void callbacks() {
 	THROWS(lent::handed(tally(), [](Tally) -> Given { throw 7; }), SNEK_STATUS_CALLBACK);
 	THROWS(lent::handed(tally(), [](Tally it) -> Given {
 		// It stays an empty shell, as C's functions leave the handle.
-		snek_status status = 0;
-		CHECK(lent_ended(it.c_raw(), &status) == 2 && status == 0);
+		size_t count = 0;
+		CHECK(lent_ended(it.c_raw(), &count) == SNEK_STATUS_OK && count == 2);
 		return it;
 	}), SNEK_STATUS_MOVED);
 	CHECK(lent::ended(std::nullopt) == 0 && lent::ended(tally()) == 2);
