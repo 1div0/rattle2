@@ -15,6 +15,8 @@ const TYPES: &[(&str, &str)] = &[
     ("Mark", "copy"),
     ("Id", "copy eq"),
     ("Own", "copy eq unhashed"),
+    // A translation can write a `Hash` for it, but its crate has none that glue could call.
+    ("Even", "copy eq unwritten"),
 ];
 
 fn interface(types: &[(&str, &str)]) -> Interface {
@@ -26,6 +28,9 @@ fn interface(types: &[(&str, &str)]) -> Interface {
             if !marks.contains("unsync") {
                 text += "sync\n";
             }
+        }
+        if marks.contains("eq") && !marks.contains("unhashed") && !marks.contains("unwritten") {
+            text += "implements \"Hash\"\n";
         }
         if marks.contains("borrows") {
             text += "lifetime \"'a\"\n";
@@ -57,6 +62,7 @@ fn fixture<'a>(
             is_copy: marks.contains("copy"),
             is_eq: marks.contains("eq"),
             is_hash: marks.contains("eq") && !marks.contains("unhashed"),
+            is_ref_unwind_safe: marks.contains("copy"),
             compared: Vec::new(),
         });
     }
@@ -122,7 +128,7 @@ fn a_struct_without_fields() {
     let mut unit = fixture(&program, &interface, &types);
     unit.exports.named[0].kind = Rc::new(Kind::Value(Value {
         variants: vec![(String::new(), Shape::Unit, Vec::new())],
-        order: None,
+        memory: None,
         traits: ValueTraits::ALL,
     }));
     let refused = convert("c", &unit, crate::Caller::C, std::iter::empty()).err();
@@ -373,7 +379,12 @@ fn what_is_compared() {
     assert!(has("Vec<Id>", "Vec_Id") && !has("Vec<Mark>", "Vec_Mark"));
     assert!(has("Vec<u8>", "Bytes") && has("String", "String"));
     assert!(!has("Vec<f32>", "Vec_f32"));
-    for (param, name) in [("Own", "Own"), ("Vec<Own>", "Vec_Own")] {
+    for (param, name) in [
+        ("Own", "Own"),
+        ("Vec<Own>", "Vec_Own"),
+        ("Even", "Even"),
+        ("Vec<Even>", "Vec_Even"),
+    ] {
         let all = added(param, name);
         assert!(all.contains(&"eq".into()) && !all.contains(&"hash".into()));
     }
@@ -578,4 +589,57 @@ fn a_value_that_stays_on_one_thread() {
         refused.is_some_and(|it| it.contains("the type Local: it isn't `Send`")),
         "no thread of its own"
     );
+}
+
+/// Why no task can run this function, or its callback.
+fn task(receiver: &str, params: &[&str], result: &str, total: bool) -> Result<Vec<Type>> {
+    let api = api_of(receiver, params, result)?;
+    let mut function = collected(receiver, params, result)?;
+    function.total = total;
+    adapter(&api, &function).map(|it| it.callback.params)
+}
+
+#[test]
+fn what_a_task_can_run() {
+    let maybe = |ty| Type::Option(Box::new(ty));
+    let (yes, u64) = (Type::Bool, Type::Int(Int::U64));
+    // A unit has no value to be there, so its slot says whether it is.
+    let given = task("", &["u64"], "()", true).unwrap();
+    assert_eq!(given, [yes.clone(), yes.clone(), yes.clone()]);
+    let given = task("", &[], "Result<u64, u64>", true).unwrap();
+    assert_eq!(given, [yes, maybe(u64.clone()), maybe(u64)]);
+
+    for (receiver, params, result, total, why) in [
+        (
+            "",
+            &["&[u8]"][..],
+            "()",
+            true,
+            "unsupported async argument `p0` of `c::f`",
+        ),
+        (
+            "",
+            &[],
+            "(Page, u64)",
+            true,
+            "unsupported async result of `c::f`",
+        ),
+        (
+            "",
+            &["u64"],
+            "u64",
+            false,
+            "unsupported async function `c::f`: expected a total",
+        ),
+    ] {
+        let error = task(receiver, params, result, total).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
+}
+
+#[test]
+fn a_task_that_no_export_has() {
+    let mut api = api_of("", &["u64"], "u64").unwrap();
+    let error = asynchronous(&mut api, &Sources::default(), &["c::gone".into()]).unwrap_err();
+    assert_eq!(error, "async-functions: no export at `c::gone`");
 }

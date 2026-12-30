@@ -1,9 +1,12 @@
 // What the tests of the C functions and of the C++ classes share.
 
 #include <inttypes.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #ifdef BOUNDARY_CONTRACT
 #ifdef __cplusplus
@@ -28,10 +31,56 @@ static snek_status status;
 		} \
 	} while (0)
 
+// Use a value only after checking the direct status. In race tests the caller
+// examines status itself and gets a zero placeholder when the call fails.
+#define VALUE(type, function, ...) \
+	__extension__ ({ type result_; CHECK(function(__VA_ARGS__, &result_) == SNEK_STATUS_OK); result_; })
+#define TRY_VALUE(type, function, ...) \
+	__extension__ ({ type result_ = {0}; status = function(__VA_ARGS__, &result_); result_; })
+
+#define FAILS(call, why) \
+	do { \
+		status = (call); \
+		CHECK(status == why); \
+		status = 0; \
+	} while (0)
+
+// Whether a call aborts, in a process of its own.
+#define ABORTS(call) \
+	do { \
+		fflush(NULL); \
+		pid_t child = fork(); \
+		CHECK(child >= 0); \
+		if (child == 0) { \
+			signal(SIGABRT, SIG_DFL); \
+			CHECK(freopen("/dev/null", "w", stderr)); \
+			(void)(call); \
+			_exit(0); \
+		} \
+		int how; \
+		CHECK(waitpid(child, &how, 0) == child); \
+		CHECK(WIFSIGNALED(how) && WTERMSIG(how) == SIGABRT); \
+	} while (0)
+
+#ifdef __cplusplus
+// Whether a call throws for this reason.
+#define THROWS(call, why) \
+	do { \
+		int thrown = 0; \
+		try { \
+			(void)(call); \
+		} catch (const snek::error &it) { \
+			thrown = it.status(); \
+			CHECK(strlen(it.what()) > 0); \
+		} \
+		CHECK(thrown == why); \
+	} while (0)
+#endif
+
 // What each library has beside the functions of its crate.
 #define RUNTIME(lib, contract) \
 	do { \
-		CHECK(lib##_contract() == contract && strlen(lib##_status_message(SNEK_STATUS_MOVED)) > 0 && !lib##_status_holder()); \
+		CHECK(lib##_contract() == contract && strlen(lib##_status_message(SNEK_STATUS_MOVED)) > 0); \
 		/* All zeros hold nothing, and nothing is there to release. */ \
 		lib##_hold held = {{0}}; \
 		CHECK(lib##_hold_release(&held) == SNEK_STATUS_OUTLIVED && !lib##_hold_ptr(&held) && lib##_hold_len(&held) == 0); \
@@ -157,7 +206,8 @@ HELPER void cases(const char *folder, const char *name, uint64_t (*answer)(const
 // `function` of a library, as `cases` calls it.
 #define ANSWERS(function, library) \
 	static uint64_t function##_of(const uint8_t *ptr, size_t len) { \
-		uint64_t it = function(library##_Bytes_view(ptr, len), &status); \
+		uint64_t it = 0; \
+		status = function(library##_Bytes_view(ptr, len), &it); \
 		CHECK(status == 0); \
 		return it; \
 	}

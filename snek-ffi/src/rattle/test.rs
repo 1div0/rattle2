@@ -64,7 +64,7 @@ fn proofs(objects: Vec<Object>, functions: Vec<Function>) -> Option<String> {
 /// The C functions, or why there are none.
 fn glue(objects: Vec<Object>, functions: Vec<Function>) -> Result<Files> {
     written(objects, functions, |abi, sources, names| {
-        files(abi, sources, names, 0, false)
+        files(abi, sources, names, 0)
     })
 }
 
@@ -113,7 +113,7 @@ fn a_handle_of_javascript_that_is_not_sync() {
         let objects = vec![object(Form::Hidden, sync, vec![new])];
         let files = written(objects, vec![], |abi, sources, names| {
             let native = crate::native::Native::new(abi.api, sources)?;
-            node::files(abi, &native, sources, names, false)
+            node::files(abi, &native, sources, names)
         })
         .expect("the addon");
         let values = files.iter().find(|it| it.0 == "c_node/src/values.rt");
@@ -131,7 +131,7 @@ fn a_handle_of_javascript_that_is_not_sync() {
 fn addon(objects: Vec<Object>, functions: Vec<Function>) -> Result<Files> {
     written(objects, functions, |abi, sources, names| {
         let native = crate::native::Native::new(abi.api, sources)?;
-        node::files(abi, &native, sources, names, false)
+        node::files(abi, &native, sources, names)
     })
 }
 
@@ -476,4 +476,18 @@ fn composite_list_items_stage_before_move() {
         .unwrap();
     assert!(types.1.contains("TakenList_tuple_"), "{}", types.1);
     assert!(types.1.contains("taken_tuple_"), "{}", types.1);
+}
+
+/// The runtime for Node has one pair of functions for a float, so glue has to call it by that name for a `MaybeNan` too.
+#[test]
+fn floats_of_javascript_that_may_be_nan() {
+    let given = [Type::MaybeNanF32, Type::MaybeNanF64];
+    let options = given.map(|it| Type::Option(Box::new(it)));
+    let run = function(&["c", "run"], &options, options[0].clone());
+    let files = addon(vec![], vec![run]).expect("the addon");
+    let text: String = files.iter().map(|it| it.1.as_str()).collect();
+    for it in ["take_f32(", "give_f32(", "take_f64("] {
+        assert!(text.contains(it), "{it}\n{text}");
+    }
+    assert!(!text.contains("take_MaybeNan_") && !text.contains("give_MaybeNan_"));
 }

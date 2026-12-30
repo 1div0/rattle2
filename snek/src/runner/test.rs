@@ -48,7 +48,12 @@ impl World {
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let disk = tempfile::tempdir().expect("a folder");
         write(disk.path(), inner);
-        let host = Host::open().expect("the toolchain");
+        let selection = crate::Selection {
+            runner: std::env::var_os("SNEK_TEST_RUNNER").map(PathBuf::from),
+            ..Default::default()
+        };
+        let host = Host::with(Repo::find().unwrap(), Policy::Reuse, &selection, false)
+            .expect("the toolchain");
         assert!(host.runner.is_some(), "{NEEDS}");
         World { host, disk, _turn }
     }
@@ -73,6 +78,33 @@ impl World {
             .expect("a plan");
         asks.note(&plan, told, mode, None).expect("its crates");
         (plan, asks)
+    }
+
+    /// The same plan with this step's input at the path that ends so, taken from the bytes that an honest run of it wrote and not from
+    /// the step. Every step then does and says the same, and only where that file came from differs.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn cut(&self, plan: &Plan, asks: &Asks, action: Action, kind: Kind, end: &str) -> Plan {
+        let session = Session::new(plan, self.host.toolchain.clone(), Policy::Reuse, 4);
+        let folders = BTreeMap::new();
+        let done = self
+            .host
+            .drive(session, action, asks, &folders, |_| Ok(None));
+        let (session, ..) = done.expect("an answer");
+        let (id, step) = plan
+            .steps()
+            .find(|it| it.1.kind == kind)
+            .expect("such a step");
+        let mut step = step.clone();
+        let (path, from) = step
+            .inputs
+            .iter_mut()
+            .find(|it| it.0.ends_with(end))
+            .expect("such an input");
+        let snek::plan::From::Step(maker) = *from else {
+            panic!("no step made {path}")
+        };
+        *from = snek::plan::From::File(session.outputs(maker).expect("outputs")[path]);
+        plan.replaced(id, step)
     }
 
     /// What the runner says of the last claim, and whether all steps of it passed.
@@ -226,6 +258,70 @@ fn a_script_that_nobody_asked_for_is_refused() {
     assert!(done.is_err());
 }
 
+/// The runner checks the library and the compiler for the step that it asks about, so no answer may start another one.
+#[test]
+#[ignore = "it needs the toolchain and the runner: rattle/test_runner.sh"]
+fn files_that_nobody_asked_for_start_no_step() {
+    let world = World::new(TWO);
+    let (plan, asks) = world.plan(&world.crates(1), &PROVE);
+    let toolchain = &world.host.toolchain;
+    let session = Session::new(&plan, toolchain.clone(), Policy::Afresh, 1);
+    let folders = BTreeMap::new();
+    let runner = Runner {
+        program: world.host.runner.as_ref().expect(NEEDS),
+        action: Action::Prove,
+        crates: world.host.crates(),
+        store: &world.host.store,
+        sandbox: &world.host.sandbox,
+        folders: &folders,
+    };
+    let request = runner.request(&session, toolchain, &asks).expect("a plan");
+    let mut child = runner.program.take().expect("the runner");
+    let to = Mutex::new(child.child.stdin.take().expect("stdin"));
+    let mut from = child.child.stdout.take().expect("stdout");
+    send(&to, &request).expect("a request");
+    let mut other = None;
+    while let Ok((tag, mut it)) = receive(&mut from) {
+        match tag {
+            LOOK => {
+                let mut out = Message::tagged(LOOK);
+                out.number(it.number().expect("a step"));
+                out.flag(false);
+                out.text("");
+                send(&to, &out).expect("an answer");
+            }
+            WANT => {
+                let asked = it.number().expect("a step");
+                assert!(other.is_none(), "the budget is for one step");
+                // One that reads just files, so that nothing else keeps it from starting.
+                let ready = |step: &Step| {
+                    let mut inputs = step.inputs.values();
+                    inputs.all(|it| matches!(it, snek::plan::From::File(_)))
+                };
+                let at = plan.steps().enumerate();
+                let mut ready = at.filter(|(at, it)| *at != asked && ready(it.1));
+                let (at, (_, step)) = ready.next().expect("another step");
+                for it in step.inputs.values() {
+                    if let snek::plan::From::File(it) = it {
+                        world.host.store.file(*it).expect("a file");
+                    }
+                }
+                other = Some(at);
+                let mut out = Message::tagged(WANT);
+                out.number(at);
+                out.text("");
+                out.text("");
+                send(&to, &out).expect("an answer");
+            }
+            MADE | ENDED => panic!("it ran step {other:?}, which it never asked about"),
+            _ => {}
+        }
+    }
+    assert!(other.is_some(), "it asked for no step");
+    assert!(!child.child.wait().expect("its end").success());
+    child.group.reaped();
+}
+
 #[test]
 #[ignore = "it needs the toolchain and the runner: rattle/test_runner.sh"]
 fn a_trial_is_no_proof() {
@@ -270,6 +366,52 @@ fn confirmation_checks_the_saved_states_and_the_pin() {
     // Corrupt the last hint, leaving both the compiler and its expected hash alone.
     *runner.host.0.last_mut().unwrap() ^= 1;
     assert!(runner.confirm(&world.host.toolchain).is_err());
+}
+
+/// The answers and the report of a test are only worth what made the program that gave them.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+#[ignore = "it needs the toolchain and the runner: rattle/test_runner.sh"]
+fn what_ran_has_to_come_from_a_verdict() {
+    // `top` returns what this does, and nothing prints a program that ends badly.
+    let world = World::new("pub fn two() -> u8 { 0 }\n\n#[test]\nfn is_two() { let _ = two(); }\n");
+    let told = world.crates(2);
+    let printing = snek::plan::Printing {
+        wanted: snek::answers::Wanted {
+            shown: vec!["top::main".to_owned()],
+            exports: Vec::new(),
+            interpreted: Vec::new(),
+            calls: None,
+        },
+        cases: Some(BTreeMap::new()),
+    };
+    let (mut plan, mut asks) = (Plan::new(), Asks::default());
+    let (logic, tools) = (&world.host.logic, &world.host.tools);
+    plan.add(&told, &PROVE, logic, tools, Some(&printing))
+        .expect("a plan");
+    asks.note(&plan, &told, &PROVE, None).expect("its crates");
+    let (said, has_passed) = world.says(&plan, &asks, Action::Prove);
+    assert!(has_passed);
+    assert_eq!(said, Verdict::Answered);
+    let cut = world.cut(&plan, &asks, Action::Prove, Kind::Print, "top.mir");
+    let (said, has_passed) = world.says(&cut, &asks, Action::Prove);
+    assert!(has_passed);
+    assert_eq!(said, Verdict::Wrong);
+
+    let told = world.crates(1);
+    let (plan, asks) = world.plan(&told, &Mode::Tests);
+    let (said, has_passed) = world.says(&plan, &asks, Action::Tests);
+    assert!(has_passed);
+    assert!(matches!(said, Verdict::Tested(_)), "{said:?}");
+    let Claim::Tested { .. } = &plan.aims().last().expect("a claim").claim else {
+        panic!("no test")
+    };
+    let test = plan.steps().find(|it| it.1.kind == Kind::Test);
+    let program = test.expect("a test").1.command[1].clone();
+    let cut = world.cut(&plan, &asks, Action::Tests, Kind::Test, &program);
+    let (said, has_passed) = world.says(&cut, &asks, Action::Tests);
+    assert!(has_passed);
+    assert_eq!(said, Verdict::Wrong);
 }
 
 #[test]
