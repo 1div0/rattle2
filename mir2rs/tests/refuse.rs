@@ -1823,7 +1823,7 @@ fn what_is_lent_cannot_escape() {
         ),
         (
             "by the result, from the receiver and with a name",
-            format!("on \"T\" \"c::T\"\nlifetime 'a\nreceiver \"&self\"\nparameter data \"&'a [u8]\"\nresult \"&'a [u8]\""),
+            "on \"T\" \"c::T\"\nlifetime 'a\nreceiver \"&self\"\nparameter data \"&'a [u8]\"\nresult \"&'a [u8]\"".to_string(),
             "_0: non_null, _1: t4",
             "t4",
             HELD,
@@ -1876,6 +1876,55 @@ fn what_is_lent_cannot_escape() {
     ] {
         let error = lends(&lines, mir, result).expect_err(name);
         assert!(error.contains(message), "{name}: {error}");
+    }
+}
+
+/// What a `&` to an `Option` can lead to: only what MIR can have a second one of, without a copy of any element.
+#[test]
+fn an_option_behind_a_reference() {
+    let takes = |ty: &str, paths: &str| {
+        lends(
+            &format!("parameter x \"{ty}\" {paths}"),
+            "_0: non_null",
+            "unit",
+        )
+    };
+    for (ty, paths, value) in [
+        ("&Option<T>", "\"c::T\"", "T__ref_into_mir(it)"),
+        (
+            "&Option<Vec<u8>>",
+            "\"alloc::vec::Vec\"",
+            "rt::vec_ref_parts::<u8>(it)",
+        ),
+        ("&Option<bool>", "", "match (*a0)"),
+    ] {
+        let api = takes(ty, paths).unwrap_or_else(|error| panic!("{ty}: {error}"));
+        assert!(api.contains(&format!("x: {ty})")), "{ty}: {api}");
+        assert!(
+            api.contains(value) && !api.contains("ptr::read"),
+            "{ty}: {api}"
+        );
+    }
+    let second = "of which MIR can't have a second one";
+    let leads = "no rule for what its reference leads to";
+    for (ty, paths, message) in [
+        ("&mut Option<T>", "\"c::T\"", leads),
+        ("&Option<Holder<'_>>", "\"c::Holder\"", second),
+        (
+            "&Option<&mut u8>",
+            "",
+            "no rule for a reference to `&mut u8`",
+        ),
+        ("&Option<&mut [u8]>", "", second),
+        (
+            "&Option<Vec<T>>",
+            "\"alloc::vec::Vec\" \"c::T\"",
+            "would convert every element",
+        ),
+        ("&'static Option<bool>", "", KEPT),
+    ] {
+        let error = takes(ty, paths).expect_err(ty);
+        assert!(error.contains(message), "{ty}: {error}");
     }
 }
 
