@@ -49,6 +49,9 @@ pub const RUNTIME: &str = include_str!("native/native.mjs");
 /// What JavaScript calls to end what a handle has, as [`ours`].
 pub const FREE: &str = "free";
 
+/// What JavaScript calls to cancel the task of an async function.
+pub const CANCEL: &str = "cancel";
+
 /// What JavaScript calls one of the addon's own functions, which no function of a crate's can be called.
 pub fn ours(name: &str) -> String {
     format!("::{name}")
@@ -158,6 +161,8 @@ pub struct Call {
     pub call: String,
     pub parameters: Vec<Parameter>,
     pub result: usize,
+    /// Whether it gives a promise.
+    pub is_async: bool,
 }
 
 /// One type, whose number is its place among all.
@@ -238,6 +243,21 @@ impl<'a> Native<'a> {
                 )),
             }
         }
+        for adapter in &api.async_functions {
+            match native.call(None, &adapter.function) {
+                Ok(it) => native.calls.push(Call {
+                    export: format!("{}_async", it.export),
+                    native: format!("{}_async", it.native),
+                    call: format!("{}_async", it.call),
+                    is_async: true,
+                    ..it
+                }),
+                Err(error) => refused.push(format!(
+                    "no async native binding for {}: {error}",
+                    adapter.function.path.join("::")
+                )),
+            }
+        }
         match refused.is_empty() {
             true => Ok(native),
             false => Err(refused.join("\n")),
@@ -281,6 +301,7 @@ impl<'a> Native<'a> {
             call,
             parameters,
             result: self.number(&result)?,
+            is_async: false,
         })
     }
 
@@ -639,6 +660,7 @@ impl<'a> Native<'a> {
                 })
                 .collect(),
             result: it.result,
+            is_async: it.is_async,
         });
         let (text, bindings) = ts::generate(&names, &types, functions)?;
         Ok((

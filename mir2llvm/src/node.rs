@@ -46,7 +46,7 @@ impl Host {
     }
 }
 
-pub use snek_manifest::Addon;
+pub use snek_manifest::{Addon, Tasks};
 
 /// More would need room that isn't on the stack.
 const MOST: usize = 64;
@@ -181,6 +181,52 @@ impl Writer<'_> {
         symbol.map(String::as_str).ok_or_else(wrong)
     }
 
+    /// The symbols of what queued work goes through. Its types have to be that of what `queue` takes, and one of the answer.
+    fn tasks(&self, tasks: &Tasks) -> Result<[&str; 3]> {
+        let wrong = |path: &str| format!("unsupported Node-API task signature for {path}");
+        let of = |path: &str| {
+            let function = self.interface.functions.get(path).filter(|it| {
+                !it.is_unsafe
+                    && it.receiver.is_none()
+                    && it.generics.is_empty()
+                    && !it.clauses.iter().any(|it| it == "requires")
+            });
+            let symbol = self.binding.exports.get(path);
+            function.zip(symbol).ok_or_else(|| wrong(path))
+        };
+        let (run, run_symbol) = of(&tasks.run)?;
+        let (work, answer) = match &run.parameters[..] {
+            [it] => boxed(&it.ty).zip(boxed(&run.result)),
+            _ => None,
+        }
+        .ok_or_else(|| wrong(&tasks.run))?;
+        let (deliver, deliver_symbol) = of(&tasks.deliver)?;
+        let is_delivery = match &deliver.parameters[..] {
+            [env, it] => scope(&env.ty).is_some_and(|scope| {
+                boxed(&it.ty) == Some(answer)
+                    && matches!(arguments(&deliver.result, RESULT), [ok, error] if is_js(ok, scope) && is_raised(error))
+            }),
+            _ => false,
+        };
+        if !is_delivery {
+            return Err(wrong(&tasks.deliver));
+        }
+        let (lose, lose_symbol) = of(&tasks.lose)?;
+        let is_loss = matches!(&lose.parameters[..], [it] if boxed(&it.ty) == Some(answer));
+        if !is_loss || lose.result != Type::Unit {
+            return Err(wrong(&tasks.lose));
+        }
+        let symbol = format!("{PREFIX}queue");
+        let queued = (self.binding.imports.iter()).find(|it| *it.1 == symbol);
+        let (path, _) = queued.ok_or("nothing queues the work of the addon's tasks")?;
+        let import = self.interface.imports.get(path);
+        let takes = import.and_then(|it| boxed(&it.parameters.last()?.ty));
+        if takes != Some(work) {
+            return Err(format!("{path} has another type than {}", tasks.run));
+        }
+        Ok([run_symbol, deliver_symbol, lose_symbol])
+    }
+
     fn imports(&self, name: &str) -> bool {
         self.binding.imports.values().any(|it| it == name)
     }
@@ -259,6 +305,16 @@ pub fn add(
         let end = own.end(end)?;
         let text = VALUES.replace("END", end);
         own.out += &text;
+    }
+    if let Some(tasks) = &addon.tasks {
+        let [run, deliver, lose] = own.tasks(tasks)?;
+        let text = TASKS
+            .replace("RUN", run)
+            .replace("DELIVER", deliver)
+            .replace("LOSE", lose);
+        own.out += &text;
+    } else if own.imports(&format!("{PREFIX}queue")) {
+        return Err("nothing runs the work that the addon queues".into());
     }
     for (name, _) in OWN {
         if own.imports(&format!("{PREFIX}{name}")) {
@@ -417,6 +473,100 @@ define internal void @node.tag(ptr %to) alwaysinline {
 }
 ";
 
+/// Queues the work of a call, and gives its answer to a function of JavaScript's once.
+///
+/// The work runs on the host's pool for `napi_async_work`, and the answer goes through a thread-safe function. Node frees such a
+/// function as the environment ends, though a thread still has it. So a hook that is newer than the function, and which Node therefore
+/// calls first, waits until the pool is done with it. What is in its queue then comes back without an environment, and is dropped.
+/// That wait also keeps the library loaded for as long as the pool runs its code.
+///
+/// Whatever fails here, the work still runs, as only that ends what it owes.
+const TASKS: &str = "\
+%node.task = type { ptr, ptr, ptr, i32 }
+@node.text.task = private unnamed_addr constant [7 x i8] c\"rattle\\00\"
+define internal void @node.task.give(ptr %env, ptr %callback, ptr %context, ptr %answer) {
+  %args = alloca [2 x ptr], align 8
+  %out = alloca ptr, align 8
+  %second = getelementptr ptr, ptr %args, i64 1
+  %is_ended = icmp eq ptr %env, null
+  %is_unset = icmp eq ptr %callback, null
+  %is_gone = or i1 %is_ended, %is_unset
+  br i1 %is_gone, label %gone, label %make
+gone:
+  call void @LOSE(ptr %answer)
+  ret void
+make:
+  %js = call ptr @DELIVER(ptr %env, ptr %answer)
+  store ptr %js, ptr %args, align 8
+  %is_raised = icmp eq ptr %js, null
+  br i1 %is_raised, label %raised, label %give
+raised:
+  %empty = call i32 @napi_get_null(ptr %env, ptr %args)
+  %caught = call i32 @napi_get_and_clear_last_exception(ptr %env, ptr %second)
+  br label %give
+give:
+  %count = phi i64 [ 1, %make ], [ 2, %raised ]
+  %called = call i32 @napi_call_function(ptr %env, ptr %callback, ptr %callback, i64 %count, ptr %args, ptr %out)
+  ret void
+}
+define internal void @node.task.execute(ptr %env, ptr %task) {
+  %function = load ptr, ptr %task, align 8
+  %work.at = getelementptr %node.task, ptr %task, i64 0, i32 2
+  %work = load ptr, ptr %work.at, align 8
+  %answer = call ptr @RUN(ptr %work)
+  %sent = call i32 @napi_call_threadsafe_function(ptr %function, ptr %answer, i32 0)
+  %is_sent = icmp eq i32 %sent, 0
+  br i1 %is_sent, label %release, label %lost
+lost:
+  call void @LOSE(ptr %answer)
+  ; `napi_closing` says that this thread gave the function up by asking.
+  %is_closing = icmp eq i32 %sent, 16
+  br i1 %is_closing, label %done, label %release
+release:
+  %released = call i32 @napi_release_threadsafe_function(ptr %function, i32 0)
+  br label %done
+done:
+  %state = getelementptr %node.task, ptr %task, i64 0, i32 3
+  store atomic i32 1, ptr %state release, align 4
+  call void @mir2llvm_wake(ptr %state, i32 1)
+  ret void
+}
+define internal void @node.task.lose(ptr %work) {
+  %answer = call ptr @RUN(ptr %work)
+  call void @LOSE(ptr %answer)
+  ret void
+}
+define internal void @node.task.wait(ptr %task) {
+  %state = getelementptr %node.task, ptr %task, i64 0, i32 3
+  br label %look
+look:
+  %it = load atomic i32, ptr %state acquire, align 4
+  %is_done = icmp ne i32 %it, 0
+  br i1 %is_done, label %end, label %sleep
+sleep:
+  call void @mir2llvm_wait(ptr %state, i32 0, i64 0, i1 zeroext false)
+  br label %look
+end:
+  ret void
+}
+define internal void @node.task.complete(ptr %env, i32 %status, ptr %task) {
+  %state = getelementptr %node.task, ptr %task, i64 0, i32 3
+  %it = load atomic i32, ptr %state acquire, align 4
+  %is_done = icmp ne i32 %it, 0
+  br i1 %is_done, label %end, label %skipped
+skipped:
+  call void @node.task.execute(ptr %env, ptr %task)
+  br label %end
+end:
+  %unhooked = call i32 @napi_remove_env_cleanup_hook(ptr %env, ptr @node.task.wait, ptr %task)
+  %own.at = getelementptr %node.task, ptr %task, i64 0, i32 1
+  %own = load ptr, ptr %own.at, align 8
+  %deleted = call i32 @napi_delete_async_work(ptr %env, ptr %own)
+  call void @mir2llvm_deallocate(ptr %task, i64 32, i64 8)
+  ret void
+}
+";
+
 /// What the crates can import, by its name after [`PREFIX`]. `value` and `store` are in the addon's own crate, as only that knows the
 /// type, and the rest in `napi_raw`.
 const OWN: &[(&str, &str)] = &[
@@ -474,6 +624,64 @@ yes:
 no:
   call void @node.failed(ptr %env)
   ret ptr null
+}
+",
+    ),
+    (
+        "queue",
+        "\
+define i32 @mir2llvm_node_queue(ptr %env, ptr %callback, ptr %work) {
+  %name = alloca ptr, align 8
+  %task = call ptr @mir2llvm_allocate(i64 32, i64 8)
+  %is_none = icmp eq ptr %task, null
+  br i1 %is_none, label %lost, label %room
+room:
+  %own = getelementptr %node.task, ptr %task, i64 0, i32 1
+  %work.at = getelementptr %node.task, ptr %task, i64 0, i32 2
+  store ptr %work, ptr %work.at, align 8
+  %state = getelementptr %node.task, ptr %task, i64 0, i32 3
+  store i32 0, ptr %state, align 8
+  %named = call i32 @napi_create_string_utf8(ptr %env, ptr @node.text.task, i64 6, ptr %name)
+  %is_named = icmp eq i32 %named, 0
+  br i1 %is_named, label %function, label %free
+function:
+  %text = load ptr, ptr %name, align 8
+  %made = call i32 @napi_create_threadsafe_function(ptr %env, ptr %callback, ptr null, ptr %text, i64 0, i64 1, ptr null, ptr null, ptr null, ptr @node.task.give, ptr %task)
+  %is_made = icmp eq i32 %made, 0
+  br i1 %is_made, label %async, label %free
+async:
+  %created = call i32 @napi_create_async_work(ptr %env, ptr null, ptr %text, ptr @node.task.execute, ptr @node.task.complete, ptr %task, ptr %own)
+  %is_created = icmp eq i32 %created, 0
+  br i1 %is_created, label %hook, label %release
+hook:
+  %hooked = call i32 @napi_add_env_cleanup_hook(ptr %env, ptr @node.task.wait, ptr %task)
+  %is_hooked = icmp eq i32 %hooked, 0
+  br i1 %is_hooked, label %queue, label %delete
+queue:
+  %it = load ptr, ptr %own, align 8
+  %queued = call i32 @napi_queue_async_work(ptr %env, ptr %it)
+  %is_queued = icmp eq i32 %queued, 0
+  br i1 %is_queued, label %yes, label %unhook
+yes:
+  ret i32 0
+unhook:
+  %unhooked = call i32 @napi_remove_env_cleanup_hook(ptr %env, ptr @node.task.wait, ptr %task)
+  br label %delete
+delete:
+  %unused = load ptr, ptr %own, align 8
+  %deleted = call i32 @napi_delete_async_work(ptr %env, ptr %unused)
+  br label %release
+release:
+  %unsent = load ptr, ptr %task, align 8
+  %released = call i32 @napi_release_threadsafe_function(ptr %unsent, i32 0)
+  br label %free
+free:
+  call void @mir2llvm_deallocate(ptr %task, i64 32, i64 8)
+  br label %lost
+lost:
+  call void @node.task.lose(ptr %work)
+  call void @node.failed(ptr %env)
+  ret i32 1
 }
 ",
     ),
@@ -810,17 +1018,30 @@ end:
 
 /// What the text above calls of Node-API.
 const API: &[(&str, &str)] = &[
+    ("napi_add_env_cleanup_hook", "(ptr, ptr, ptr)"),
+    ("napi_call_function", "(ptr, ptr, ptr, i64, ptr, ptr)"),
+    ("napi_call_threadsafe_function", "(ptr, ptr, i32)"),
     ("napi_check_object_type_tag", "(ptr, ptr, ptr, ptr)"),
     ("napi_create_array_with_length", "(ptr, i64, ptr)"),
     ("napi_create_arraybuffer", "(ptr, i64, ptr, ptr)"),
+    (
+        "napi_create_async_work",
+        "(ptr, ptr, ptr, ptr, ptr, ptr, ptr)",
+    ),
     ("napi_create_bigint_words", "(ptr, i32, i64, ptr, ptr)"),
     ("napi_create_double", "(ptr, double, ptr)"),
     ("napi_create_external", "(ptr, ptr, ptr, ptr, ptr)"),
     ("napi_create_function", "(ptr, ptr, i64, ptr, ptr, ptr)"),
     ("napi_create_range_error", "(ptr, ptr, ptr, ptr)"),
     ("napi_create_string_utf8", "(ptr, ptr, i64, ptr)"),
+    (
+        "napi_create_threadsafe_function",
+        "(ptr, ptr, ptr, ptr, i64, i64, ptr, ptr, ptr, ptr, ptr)",
+    ),
     ("napi_create_type_error", "(ptr, ptr, ptr, ptr)"),
     ("napi_create_typedarray", "(ptr, i32, i64, ptr, i64, ptr)"),
+    ("napi_delete_async_work", "(ptr, ptr)"),
+    ("napi_get_and_clear_last_exception", "(ptr, ptr)"),
     ("napi_get_array_length", "(ptr, ptr, ptr)"),
     ("napi_get_boolean", "(ptr, i1 zeroext, ptr)"),
     ("napi_get_cb_info", "(ptr, ptr, ptr, ptr, ptr, ptr)"),
@@ -839,6 +1060,9 @@ const API: &[(&str, &str)] = &[
     ("napi_is_arraybuffer", "(ptr, ptr, ptr)"),
     ("napi_is_detached_arraybuffer", "(ptr, ptr, ptr)"),
     ("napi_is_exception_pending", "(ptr, ptr)"),
+    ("napi_queue_async_work", "(ptr, ptr)"),
+    ("napi_release_threadsafe_function", "(ptr, i32)"),
+    ("napi_remove_env_cleanup_hook", "(ptr, ptr, ptr)"),
     ("napi_set_element", "(ptr, ptr, i32, ptr)"),
     ("napi_set_named_property", "(ptr, ptr, ptr, ptr)"),
     ("napi_throw", "(ptr, ptr)"),

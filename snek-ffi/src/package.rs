@@ -136,7 +136,7 @@ pub fn from_source(
             };
             (all.parts, panicking, all.async_functions)
         };
-        if caller == Caller::C {
+        if caller != Caller::Python {
             crate::collect::asynchronous(&mut api, &sources, &tasks)?;
         }
         sources.parts = parts;
