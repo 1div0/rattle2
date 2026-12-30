@@ -36,6 +36,54 @@ pub struct Binding {
     pub values: BTreeMap<String, String>,
 }
 
+impl From<&snek_manifest::C> for Binding {
+    fn from(c: &snek_manifest::C) -> Self {
+        Self {
+            jni: c.jni,
+            exports: c.exports.clone(),
+            imports: c.imports.clone(),
+            opaque: c.opaque.clone(),
+            handles: c.handles.clone(),
+            pointers: c.pointers.clone(),
+            borrows: c.borrows.clone(),
+            values: c.values.clone(),
+        }
+    }
+}
+
+/// A binding after all name, type and axiom checks have passed.
+///
+/// Backends should accept this wrapper when they rely on the binding's
+/// invariants. The original [`Binding`] remains available to schema readers
+/// and test fixtures that are constructing deliberately invalid inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedBinding {
+    binding: Binding,
+}
+
+impl std::ops::Deref for CheckedBinding {
+    type Target = Binding;
+
+    fn deref(&self) -> &Binding {
+        &self.binding
+    }
+}
+
+impl CheckedBinding {
+    /// Both in one library. Each was checked against its own crate, so only what they share is left.
+    pub(crate) fn join(mut self, more: Self) -> Result<Self> {
+        let more = more.binding;
+        for (path, symbol) in more.imports {
+            if self.imports.values().any(|it| *it == symbol) || self.imports.contains_key(&path) {
+                return Err(format!("two drivers for {path} or {symbol}"));
+            }
+            self.binding.imports.insert(path, symbol);
+        }
+        self.binding.opaque.extend(more.opaque);
+        Ok(self)
+    }
+}
+
 /// In the place of a name: the function that an import's first argument leads to, as C passes a callback. Its type is on the list of
 /// what only C knows.
 pub const CALLED: &str = "*";
@@ -93,6 +141,34 @@ impl Binding {
             }
         }
         Ok(())
+    }
+
+    /// Validate every invariant needed by a backend and seal this binding.
+    pub fn verify(
+        self,
+        folder: &Path,
+        program: &Program,
+        interface: &Interface,
+    ) -> Result<CheckedBinding> {
+        check_axioms(folder, &self, interface)?;
+        self.seal(program, interface)
+    }
+
+    /// The same for imports whose axioms are in no crate's folder, as those of a host. This is the text of that file.
+    pub fn verify_text(
+        self,
+        axioms: &str,
+        program: &Program,
+        interface: &Interface,
+    ) -> Result<CheckedBinding> {
+        self.check_axioms(interface, axioms)?;
+        self.seal(program, interface)
+    }
+
+    fn seal(self, program: &Program, interface: &Interface) -> Result<CheckedBinding> {
+        self.check(Some(interface))?;
+        self.check_types(program, Some(interface))?;
+        Ok(CheckedBinding { binding: self })
     }
 
     /// Refuses a name that C can't have, or has already, and a path of the wrong kind.
@@ -174,35 +250,46 @@ impl Binding {
                 ),
                 false => write!(text, "\naxiom {path}, of the symbol `{name}`\n"),
             };
-            if import.is_total {
-                text += "    // Each call of it ends.\n";
-            }
-            for line in &import.source {
-                let _ = writeln!(text, "    {line}");
-            }
+            add_contract(&mut text, import.is_total, &import.source);
         }
         Ok(text)
     }
 
     /// Compares that file of the crate with the contracts of the MIR, and looks for a reason for each.
     pub fn check_axioms(&self, interface: &Interface, committed: &str) -> Result<()> {
-        let expected = self.axioms(interface)?;
-        let own: Vec<&str> = committed
-            .lines()
-            .filter(|it| !it.starts_with(WHY))
-            .collect();
-        if own != expected.lines().collect::<Vec<_>>() {
-            return Err(format!(
-                "the proof takes other contracts as given than the file has. Read each that is new, say in a line `{}` why C keeps it, and test it. These are all:\n{expected}",
-                WHY.trim()
-            ));
-        }
-        let mut lines = committed.lines();
-        while let Some(line) = lines.next() {
-            if line.starts_with("axiom ") && !lines.next().is_some_and(|it| it.starts_with(WHY)) {
-                return Err(format!("no line `{}` comes after `{line}`", WHY.trim()));
-            }
-        }
-        Ok(())
+        check_contract_axioms(&self.axioms(interface)?, committed, "C")
     }
+}
+
+/// The lines of one axiom after its first: whether each call ends, and the declaration with its clauses.
+pub(crate) fn add_contract(text: &mut String, is_total: bool, source: &[String]) {
+    if is_total {
+        *text += "    // Each call of it ends.\n";
+    }
+    for line in source {
+        let _ = writeln!(text, "    {line}");
+    }
+}
+
+/// Compares a crate's file of axioms with all that its translation takes as given, and looks for a reason for each. Both the
+/// imports of C and the crates that Rust [stands in](crate::stand_ins) for are checked by this. `keeper` keeps the contracts.
+pub(crate) fn check_contract_axioms(expected: &str, committed: &str, keeper: &str) -> Result<()> {
+    let own: Vec<&str> = committed
+        .lines()
+        .filter(|it| !it.starts_with(WHY))
+        .collect();
+    if own != expected.lines().collect::<Vec<_>>() {
+        return Err(format!(
+            "the proof takes other contracts as given than the file has. Read each that is new, say in a line `{}` why {keeper} keeps it, and test it. These are all:\n{expected}",
+            WHY.trim()
+        ));
+    }
+    let mut lines = committed.lines();
+    while let Some(line) = lines.next() {
+        let why = |it: &str| it.strip_prefix(WHY).is_some_and(|it| !it.trim().is_empty());
+        if line.starts_with("axiom ") && !lines.next().is_some_and(why) {
+            return Err(format!("no line `{}` comes after `{line}`", WHY.trim()));
+        }
+    }
+    Ok(())
 }

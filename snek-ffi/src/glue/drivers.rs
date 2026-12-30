@@ -1,69 +1,46 @@
 //! Carry the same models and reviewed contracts into every program that calls a facade.
 
 use crate::Files;
-use rattle_lower::binding::{AXIOMS, Binding};
+use rattle_lower::binding::AXIOMS;
 use rattle_lower::library::Library;
-use serde::Deserialize;
+use snek_manifest::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Default, Debug, Clone, Deserialize)]
-#[serde(default)]
+#[derive(Default, Debug, Clone)]
 pub(crate) struct Drivers {
     drivers: BTreeSet<String>,
     imports: BTreeMap<String, String>,
     opaque: BTreeSet<String>,
-    #[serde(skip)]
     models: BTreeMap<String, String>,
-    #[serde(skip)]
     axioms: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct Manifest {
-    c: Option<Drivers>,
 }
 
 impl Drivers {
     pub fn read(source: &Library) -> Result<Self> {
-        if source.interface.imports.is_empty() {
+        // The library was only read with every contract audited, and every import named.
+        let Some(binding) = source.drivers() else {
             return Ok(Self::default());
-        }
-        let mut all = Self::default();
-        for name in &source.crates {
-            let folder = &source.crate_folders[name];
+        };
+        let mut all = Self {
+            imports: binding.imports.clone(),
+            opaque: binding.opaque.clone(),
+            ..Self::default()
+        };
+        for name in source.crates() {
+            let folder = &source.crate_folders()[name];
             let read = |file: &str| rattle_ir::proof::read(&folder.join(file));
-            let config: Manifest =
-                toml::from_str(&read("snek.toml")?).map_err(|it| it.to_string())?;
+            let config: Entry =
+                toml::from_str(&read("snek.toml")?).map_err(|it| format!("{name}: {it}"))?;
             let Some(own) = config.c.filter(|it| !it.drivers.is_empty()) else {
                 continue;
             };
-            let binding = Binding {
-                imports: own.imports,
-                ..Binding::default()
-            };
-            let text = read(AXIOMS)?;
-            binding
-                .check_axioms(&source.interface, &text)
-                .map_err(|it| format!("{name}/{AXIOMS}: {it}"))?;
-            all.axioms.push(text);
+            all.axioms.push(read(AXIOMS)?);
             all.models.insert(name.clone(), read("src/driver.rt")?);
             all.drivers.extend(own.drivers);
-            all.opaque.extend(own.opaque);
-            for (path, symbol) in binding.imports {
-                if all.imports.insert(path.clone(), symbol).is_some() {
-                    return Err(format!("two drivers for {path}"));
-                }
-            }
         }
-        let binding = Binding {
-            imports: all.imports.clone(),
-            ..Binding::default()
-        };
-        binding.check_facade(&source.interface)?;
-        binding.check(Some(&source.interface))?;
         Ok(all)
     }
 
@@ -77,7 +54,7 @@ impl Drivers {
         let axioms = find(AXIOMS);
         // Keep the generators' formatting, including the width of string arrays.
         let text = &mut files[manifest].1;
-        let table: Manifest = toml::from_str(text).map_err(|it| it.to_string())?;
+        let table: Entry = toml::from_str(text).map_err(|it| it.to_string())?;
         let glue = table.c.ok_or("missing [c]")?;
         let mut insert = crate::rattle::list("drivers", self.drivers.iter().cloned());
         let opaque = glue.opaque.union(&self.opaque).cloned();

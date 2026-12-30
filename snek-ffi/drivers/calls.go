@@ -22,15 +22,15 @@ func main() {
 		}
 	}
 	send()
-	view := must(q.AsRef().View())
+	view := must(must(q.AsRef()).View())
 	fmt.Printf("%x\n", must(view.Copy()))
 	owned := must(q.Take())
 	fmt.Printf("%x\n", must(must(owned.AsRef()).Copy()))
-	fmt.Printf("%x\n", must(must(q.AsRef().View()).Copy()))
+	fmt.Printf("%x\n", must(must(must(q.AsRef()).View()).Copy()))
 	owned.Free()
 
 	send()
-	view = must(q.AsRef().View())
+	view = must(must(q.AsRef()).View())
 	if err := view.Read(func(held []byte) {
 		if _, err := q.Take(); err != courier.ErrBorrowed {
 			panic("moved a borrowed value")

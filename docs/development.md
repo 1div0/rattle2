@@ -2,7 +2,7 @@
 
 ## Toolchain and staging
 
-- **Pinned compiler and stdlib:** Rattle is [pinned](../snek.toml) to one commit. `just toolchain` downloads the prebuilt compiler and proven standard library bundle into `~/.cache/snek/rattle` (building from source took 2h 10m on 24 cores; [others reproduced it byte for byte](https://github.com/anthropics/rattle/issues/13)). On ARM64 Linux, [`mir2llvm` builds the compiler](proving.md#the-arm64-bundle).
+- **Pinned compiler and stdlib:** Rattle is [pinned](../snek.toml) to one commit. `just toolchain` downloads the prebuilt compiler and proven standard library bundle into `~/.cache/snek/rattle` (building from source took 2h 10m on 24 cores; [others reproduced it byte for byte](https://github.com/anthropics/rattle/issues/13)). On ARM64 Linux and ARM64 macOS, [`mir2llvm` builds the compiler](proving.md#the-arm64-bundle).
 - **Staging:** For trusted proof steps, [`snek`](../snek/src/sandbox.rs) runs the pinned compiler in a fresh relative staging directory with read-only declared inputs and a cleared environment. This catches missing relative dependencies and prevents store mutation; it is not an OS mount namespace (deliberate absolute host reads and network access stay outside this boundary). [`rattle/sandbox.sh`](../rattle/sandbox.sh) keeps networkless `bwrap` for untrusted third-party corpora and a separate Nix root for compiler/stdlib builds.
 - **Lowering:** `mirtext` extracts MIR plus compiler-resolved signatures into a `.rpkg.zst` package, [`rattle-lower`](../rattle-lower) monomorphizes generics and tables once, and `mir2rs`, `mir2llvm`, and `snek ffi` emit target code from that lowered IR.
 
@@ -13,12 +13,12 @@ Run `just` with no arguments to list all recipes with full descriptions (defined
 ### Core and proving
 
 ```bash
-nix develop --command just ci   # run all gate checks in quest.toml (proves changed crates on x86-64/ARM64 Linux)
+nix develop --command just ci   # run all gate checks in quest.toml (proves changed crates on x86-64/ARM64 Linux and ARM64 macOS)
 just fix                        # format all files checked by `just ci`
 just fmt-check                  # check formatting without modifying files
-just docs                       # regenerate docs/catalog.md and root README index, check all links
+just docs                       # regenerate docs/catalog.md and root README index, check all links; `just ci` also compares proven rows with `snek status`
 just site                       # serve the website in site/public, which has no build step
-just deploy-site                # check its links, and publish it to snek.kixel.me (needs CLOUDFLARE_API_TOKEN). Nothing else does, so run it once a change to site/ is merged
+just deploy-site                # check its links, and publish it to snek.kixel.me (needs CLOUDFLARE_API_TOKEN). site.yml does this when site/ changes on `main`
 just toolchain                  # download pinned Rattle + stdlib and bootstrap the native runner on x86-64 Linux
 just check moq_wire             # fast trial of proofs in seconds (`--only fn1,fn2` for specific functions; proves nothing)
 just check-changed              # trial crates changed relative to origin/main
@@ -30,8 +30,8 @@ just explain moq_wire           # explain why each step of a crate ran or was re
 just prune --dry-run            # inspect or prune old entries in ~/.cache/snek
 just migrate FROM TO            # mechanically migrate Rust crate FROM to native Rattle TO (`--rust` for Rust dialect)
 just mir [CRATE]                # prove translated programs, update mir/ hashes and answers (`--upload` also uploads)
-just lines c_abi_models         # generate source line maps for `just c --debug` (x86-64/ARM64 Linux)
-just upload [CRATE]             # upload proved MIR and line maps to mir_url (`SNEK_R2_*`)
+just lines c_abi_models         # generate source line maps for `just c --debug` (x86-64/ARM64 Linux and ARM64 macOS)
+just upload [CRATE]             # upload proved MIR and line maps to mir-url (`SNEK_R2_*`)
 just fetch [CRATE]              # download missing MIR for hosts without Rattle (proves nothing)
 just on azure-x64 bootstrap     # run any recipe on a synced copy on another host
 ```
@@ -45,12 +45,12 @@ nix develop --command cargo build -p snek --features tv
 nix develop .#tv --command target/debug/snek tv spike --target linux-x64,wasm32 --report report.tsv
 just snek-tv spike --target linux-arm64
 just tv --fast
-just tv --heavy
+just tv --check-coverage --all-targets
 ```
 
 In a downstream checkout, run that binary from within the repository that owns `snek.toml`. Use `snek fetch CRATE` to populate the package cache, then `snek tv CRATE`. This checks the recorded package hashes and validates the pre-optimization LLVM for the `[rs]` exports. `--coverage FILE` enforces [exact per-target exceptions](mir2llvm.md#each-function-against-its-mir). `--dump-smt DIR` saves unsolved and refuted questions in a new or empty directory.
 
-Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 53,446 functions on Linux x64 and 52,450 on wasm32 across 16 crates and four MIR fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
+Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 123,131 items on Linux x64 across 47 crates and four MIR fixtures, and 79,627 on wasm32 across 33 of those crates and the same fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
 
 ### Rust and LLVM backends
 
@@ -93,6 +93,7 @@ just third-party-tests          # run the third-party programs' own test suites 
 just snek-ffi-c [NAME...]       # test C, C++, Go, and Swift bindings (`boundary`, `moq_wire`, `slab`, `go`, `swift`, ...)
 just snek-ffi-libraries [NAME]  # test multi-crate libraries (`moq`, `sessions`)
 just snek-ffi-python [NAME...]  # test generated CPython abi3/abi3t extensions
+just snek-ffi-python-tsan [NAME...] # race their asynchronous calls under ThreadSanitizer
 just snek-ffi-kotlin [NAME...]  # test direct JNI bindings on HotSpot
 just snek-ffi-kotlin-android    # run JNI tests on Android API 36 emulator with KVM
 just snek-ffi-javascript [PART] # test Node, Bun, and Deno bindings (`replay`, `misuse`, `kept`, `consumer`)
@@ -114,8 +115,6 @@ just stand-ins                  # regenerate and differentially test kio and ran
 just kuic-packets [ARGS]        # run kuic_conn packet scripts in unproved binary and Rattle's interpreter
 just crypto-check               # compare proven third-party crypto with Wycheproof, rind, aws-lc, and rustls
 just relay-test                 # test multi-frame groups in moq-relay with worker/fanout designs
-just comb MODE                  # test (`debug`, `release`, `asan`) or time (`sim`, `bench`) comb inside kodecs-opus
-just opus-range MODE            # test (`debug`, `release`, `asan`) or count (`sim`) opus_range inside kodecs-opus
 just web-cores                  # run full differential web corpus across Node, Bun, and Chromium
 just track-js [COUNT]           # compare track scripts against moq's TypeScript (needs network)
 just msf-js [COUNT]             # compare Rust and TypeScript MSF catalog parsing (needs network)

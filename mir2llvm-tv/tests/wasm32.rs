@@ -289,6 +289,28 @@ fn an_array_that_a_loop_fills() {
     catches(mir, ", 400\n", ", 396\n", "LLVM never wrote byte 396");
 }
 
+/// `mir2llvm-fuzz` found it: 0 - 1 traps, but no round starts with the 0 that the loop does.
+#[test]
+fn a_loop_that_would_trap_with_its_first_number() {
+    let mir = "fn t::f() -> u32 {
+           let _0: u32 let _1: bool
+           _0 = 0:u32
+           block { loop {
+             _1 = eq u32 _0, 0:u32
+             cond _1 { exit 1 }
+             _0 = sub.strict u32 _0, 1:u32
+           } }
+           return _0
+         }";
+    validates(mir);
+    catches(
+        mir,
+        "store i32 0, ptr %v1",
+        "store i32 1, ptr %v1",
+        "LLVM's memory for _0",
+    );
+}
+
 /// WebAssembly has one thread here, so what is a thread's own is a plain global.
 #[test]
 fn a_thread_local() {

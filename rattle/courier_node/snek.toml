@@ -13,12 +13,14 @@ deps = [
 [c]
 drivers = ["rattle/courier/Cargo.toml"]
 opaque = ["courier_raw::Worker", "napi_raw::Env", "napi_raw::Js"]
+no-interp-reason = "These generated ABI entry points require a foreign caller."
 handles = ["courier_node_raw::Value"]
 
 [c.node]
 end = "courier_node::types::end"
 
 [c.node.functions]
+"::contract" = "courier_node::values::contract"
 "::free" = "courier_node::values::free"
 "::make_Bytes" = "courier_node::values::make_Bytes"
 "::read_Bytes" = "courier_node::values::read_Bytes"
@@ -34,6 +36,7 @@ end = "courier_node::types::end"
 "courier_node::of_queue::f2_view" = "courier_node_of_queue_f2_view"
 "courier_node::of_queue::f3_take" = "courier_node_of_queue_f3_take"
 "courier_node::types::end" = "courier_node_types_end"
+"courier_node::values::contract" = "courier_node_values_contract"
 "courier_node::values::free" = "courier_node_values_free"
 "courier_node::values::make_Bytes" = "courier_node_values_make_Bytes"
 "courier_node::values::read_Bytes" = "courier_node_values_read_Bytes"

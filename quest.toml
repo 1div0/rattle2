@@ -11,6 +11,7 @@
 task_cache = "public"
 # The gate checks the same things on a developer's host and in CI.
 ci = false
+decisions = "orchestrator"
 # mkFlake builds the dev shell's toolchain from it.
 shell = [
   "rust-toolchain.toml",
@@ -40,6 +41,7 @@ inputs = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/corpus/join/**",
   "rattle/cpython/**",
   "rattle/cpython_glue/**",
@@ -105,6 +107,14 @@ phase = "fast"
 paths = ["**/*.sh", ".githooks/*", "**/.shellcheckrc"]
 run = "git ls-files -z -- '*.sh' '.githooks/*' | xargs -0 -r shellcheck"
 
+# What `curl https://snek.kixel.me/install.sh | sh` does, with releases and a network that the test makes up.
+# `install.test.ps1` beside it is the same for Windows. Our dev shell has no PowerShell, so that one runs by hand.
+[tests.install]
+tier = "gate"
+phase = "fast"
+paths = ["site/public/install.sh", "packaging/tests/install.test.sh"]
+run = "packaging/tests/install.test.sh"
+
 # That `just fix` would change nothing. It runs the same `treefmt` on a copy, as the other tests read these files.
 [tests.format]
 tier = "gate"
@@ -164,7 +174,7 @@ paths = [
 cache = false
 run = 'SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh upload --check'
 
-# What proves our crates, on x86-64 and ARM64 Linux. A step whose inputs passed on this host, in any checkout, doesn't run again.
+# What proves our crates, on x86-64 Linux, ARM64 Linux and ARM64 macOS. A step whose inputs passed on this host, in any checkout, doesn't run again.
 # Other hosts can only check that these files belong together.
 [tests.prove]
 tier = "gate"
@@ -175,6 +185,10 @@ paths = [
   "Cargo.*",
   # The library of several crates whose glue `snek ffi` writes for this, as Git only has its hashes.
   "ffi/library.toml",
+  # What compares the claims of the pages with the proofs.
+  "docs/*.md",
+  "docs/catalog.py",
+  "mir2llvm-tv/coverage.toml",
   "flake.lock",
   "generated/*/Cargo.toml",
   "generated/moq_relay/tests/handoff.txt",
@@ -185,6 +199,7 @@ paths = [
   "rattle-ir/fixtures/Cargo.toml",
   "rattle-ir/src/**",
   "rattle-lower/src/**",
+  "snek-manifest/src/**",
   "rattle/**",
   "rust-toolchain.toml",
   # What writes that glue.
@@ -206,9 +221,14 @@ if rattle/snek.sh toolchain --can-prove; then
   # Elsewhere, an edit of one of our tools has `mir2llvm` compile it again, with the LLVM of its shell.
   if [ "$(uname -m)" = x86_64 ]; then
     rattle/snek.sh prove --check
+    rattle/snek.sh prove --tests klaw
   else
     nix/with-llvm.sh rattle/snek.sh prove --check
+    nix/with-llvm.sh rattle/snek.sh prove --tests klaw
   fi
+  # Each `**Proven**` row has to be about a crate that this proved, with exactly the axioms that it took.
+  rattle/snek.sh status --json > .tmp/status.json
+  python3 docs/catalog.py --check --status .tmp/status.json
   # Compare the native search with the same transcript as moq_relay/tests/handoff.rs.
   handoff() {
     .tmp/proofs/native_klaw_handoff > .tmp/handoff.txt
@@ -221,6 +241,10 @@ if rattle/snek.sh toolchain --can-prove; then
     grep -Fx 'locked worker: 896 states, fair pass, unfair timer lasso' .tmp/lifecycle.txt
     # After it, as both write the same files. What proves, it tests: the lies of a plan, and that both ways to decide say the same.
     rattle/test_runner.sh
+  elif [ "$(uname -s)" = Darwin ]; then
+    # The hosted Darwin target deliberately refuses Linux's `pipe2`; the runner equivalence is checked on ARM64 Linux.
+    nix/with-llvm.sh rattle/snek.sh prove --executable native_klaw_handoff
+    handoff
   else
     # `mir2llvm` makes the executables here, with the LLVM of its shell. It has no Linux calls for the lockdown of native_klaw_lifecycle.
     nix/with-llvm.sh rattle/snek.sh prove --executable native_klaw_handoff snek_runner
@@ -229,11 +253,11 @@ if rattle/snek.sh toolchain --can-prove; then
     # verdict is about their x86-64 executables here.
     own=$(git ls-files 'rattle/**/snek.toml' ':!rattle/corpus' | xargs grep -L '^\\[foreign\\]' | xargs -n1 dirname)
     rattle/snek.sh status --json $own > .tmp/rust.json
-    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json $own | diff .tmp/rust.json -
+    rattle/snek.sh status --runner "$PWD/.tmp/proofs/snek_runner-unproved" --json $own | diff .tmp/rust.json -
     # The runner also has to refuse the plans of a planner that lies.
-    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" SNEK_WORKER="$SNEK_BIN" cargo test -q --target-dir .tmp/targets/setup -p snek --bin snek runner:: -- --ignored
+    SNEK_TEST_RUNNER="$PWD/.tmp/proofs/snek_runner-unproved" SNEK_WORKER="$SNEK_BIN" cargo test -q --target-dir .tmp/targets/setup -p snek --bin snek runner:: -- --ignored
     # One that fails must fail this too, or the Rust was compared with itself.
-    if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
+    if rattle/snek.sh status --runner "$(type -P false)" snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
   fi
   rm -f .tmp/proofs/native_klaw_handoff.mir .tmp/proofs/native_klaw_lifecycle.mir
 else
@@ -343,6 +367,80 @@ paths = [
 after = ["mir"]
 run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/clippy" cargo clippy --workspace --all-targets -- -D warnings'
 
+# Random MIR through all that runs it, on any host. Fixed seeds, so that a failure is of the change. `mir2llvm-tv` has to validate each function of the first program, so its seed is one that the solvers get done with, and the second also has functions that it can't take. `just fuzz-mir` runs others.
+[tests.mir2llvm-fuzz]
+tier = "gate"
+phase = "fast"
+paths = [
+  "Cargo.*",
+  "flake.lock",
+  "mir2llvm-fuzz/**",
+  "mir2llvm-tv/**",
+  "mir2llvm/src/**",
+  "mir2rs-rt/**",
+  "mir2rs/**",
+  "nix/shells/llvm.nix",
+  "nix/shells/tv.nix",
+  "nix/with-llvm.sh",
+  "quest.toml",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "snek-manifest/**",
+]
+run = '''
+export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-fuzz"
+cargo test -q -p mir2llvm-fuzz --no-run
+cargo build -q -p mir2llvm-fuzz
+nix develop .#tv --command nix/with-llvm.sh bash -ec '
+  cargo test -q -p mir2llvm-fuzz
+  "$CARGO_TARGET_DIR/debug/mir2llvm-fuzz" --tier1 --validated --start 2 --functions 24
+  "$CARGO_TARGET_DIR/debug/mir2llvm-fuzz" --tier1 --start 1 --functions 12
+'
+'''
+
+# Random Rattle through its own compiler and interpreter too. ARM64 macOS proves, but only Linux has the `bwrap` that this stages with.
+[tests.mir2llvm-fuzz-rt]
+tier = "gate"
+phase = "fast"
+after = ["snek"]
+paths = [
+  "Cargo.*",
+  "flake.lock",
+  "mir2llvm-fuzz/**",
+  "mir2llvm-tv/**",
+  "mir2llvm/src/**",
+  "mir2rs-rt/**",
+  "mir2rs/**",
+  "nix/shells/llvm.nix",
+  "nix/shells/tv.nix",
+  "nix/with-llvm.sh",
+  "quest.toml",
+  "rattle-ir/**",
+  "rattle-lower/**",
+  "snek-manifest/**",
+  "rattle/corpus/helpers.py",
+  "rattle/corpus/join/**",
+  "rattle/corpus/stage.sh",
+  # `stage.sh` hashes these to see whether an ARM64 bundle has the same tools.
+  "rattle/helpers.sh",
+  "rattle/interpret.sh",
+  "rattle/interpret/**",
+  "rattle/mirtext/**",
+  "rattle/sandbox.sh",
+  "rattle/snek.sh",
+  "rattle/steps.py",
+  "snek.toml",
+]
+run = '''
+export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-fuzz-rt"
+export SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek"
+if [ "$(uname -s)" = Linux ] && rattle/snek.sh toolchain --can-prove; then
+  mir2llvm-fuzz/run.sh --tier2 --validated --functions 24 -- --tier2 --start 1 --functions 12
+else
+  echo "Skipped: --tier2 needs x86-64 or ARM64 Linux"
+fi
+'''
+
 # The crates that no generated one is below, with `role = "tool"` in package metadata, and `crates` tests all others.
 [tests.tools]
 tier = "gate"
@@ -370,6 +468,7 @@ paths = [
   "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/boundary/mir/**",
   "rattle/c_abi_models/mir/**",
@@ -435,13 +534,14 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-release -p snek-semver -p snek-ts'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-manifest -p snek-release -p snek-semver -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
 tier = "gate"
 paths = ["migrate/**", "rust-toolchain.toml"]
 run = """
+export CARGO_TARGET_DIR="$PWD/.tmp/targets/migrate"
 cargo clippy --manifest-path migrate/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path migrate/Cargo.toml
 """
@@ -465,6 +565,7 @@ paths = [
   "parity/tests/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/snek_ledger/mir/**",
   "rattle/snek_ledger/snek.toml",
   "rattle/snek_plan/mir/**",
@@ -538,6 +639,7 @@ paths = [
   "parity/tests/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/lemmas/**",
   "rattle/**/proofs/**",
   "rattle/**/snek.toml",
@@ -627,6 +729,7 @@ paths = [
   "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
@@ -665,12 +768,15 @@ paths = [
   "rattle/moq_wire/mir/**",
   "rattle/moq_wire/snek.toml",
   "rattle/moq_wire/src/calls.rt",
+  "rattle/slab/mir/**",
+  "rattle/slab/snek.toml",
   "rattle/slab_node/mir/**",
   "rattle/slab_node/snek.toml",
   "rattle/spike/lines.sha256",
   "rattle/spike/mir/**",
   "rattle/spike/snek.toml",
   "rattle/spike/src/**",
+  "rattle/steps.py",
   "rattle/varint/mir/**",
   "rattle/varint/snek.toml",
   "rattle/wire_simd/mir/**",
@@ -718,13 +824,14 @@ paths = [
   "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
-  "rattle/comb/mir/**",
-  "rattle/comb/snek.toml",
   "rattle/collections/mir/**",
   "rattle/collections/snek.toml",
+  "rattle/fir/mir/**",
+  "rattle/fir/snek.toml",
   "rattle/mir2llvm_wasm_rt/mir/**",
   "rattle/mir2llvm_wasm_rt/snek.toml",
   "rattle/mir2llvm_wide/mir/**",
@@ -764,7 +871,7 @@ nix/with-llvm.sh cargo test -p mir2llvm --test web
 """
 
 # That every function that `mir2llvm` writes for these crates means what its MIR does, by Z3 and Bitwuzla, but for those that
-# `coverage.toml` lists. The three large cores and the solver controls have their own key below.
+# `coverage.toml` lists. This is the quick part, for the usual targets without the three largest crates.
 [tests.mir2llvm-tv]
 tier = "gate"
 paths = [
@@ -782,33 +889,11 @@ paths = [
   "mir2llvm/web.mjs",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
-  "rattle/boundary/mir/**",
-  "rattle/boundary/snek.toml",
-  "rattle/flate/mir/**",
-  "rattle/flate/snek.toml",
-  "rattle/h264_transform/mir/**",
-  "rattle/h264_transform/snek.toml",
-  "rattle/kodecs_h264/mir/**",
-  "rattle/kodecs_h264/snek.toml",
-  "rattle/kuic_wire/mir/**",
-  "rattle/kuic_wire/snek.toml",
-  "rattle/moq_auth/mir/**",
-  "rattle/moq_auth/snek.toml",
-  "rattle/moq_track/mir/**",
-  "rattle/moq_track/snek.toml",
-  "rattle/moq_wire/mir/**",
-  "rattle/moq_wire/snek.toml",
-  "rattle/spike/mir/**",
-  "rattle/spike/snek.toml",
-  "rattle/mir2llvm_wasm_rt/mir/**",
-  "rattle/mir2llvm_wasm_rt/snek.toml",
-  "rattle/mir2llvm_wide/mir/**",
-  "rattle/mir2llvm_wide/snek.toml",
-  "rattle/varint/mir/**",
-  "rattle/varint/snek.toml",
-  "rattle/wire_simd/mir/**",
-  "rattle/wire_simd/snek.toml",
+  "rattle/**/imports.axioms",
+  "rattle/**/mir/**",
+  "rattle/**/snek.toml",
   "rust-toolchain.toml",
 ]
 after = ["mir"]
@@ -818,8 +903,8 @@ cargo build -p mir2llvm-tv
 nix develop .#tv --command "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --fast
 """
 
-# The bit-operation controls alone took 31s on Azure x64. Run all validator tests
-# here so a change to a small crate's MIR need only run the fast walk above.
+# All of it: that `coverage.toml` has every crate with a binding, and each of those for every target, feature and unit configuration,
+# which share their solver queries. The validator's own tests and negative controls run first.
 [tests.mir2llvm-tv-heavy]
 tier = "gate"
 paths = [
@@ -831,23 +916,25 @@ paths = [
   "mir2llvm-tv/**",
   "mir2llvm/src/**",
   "mir2llvm/tests/bits.mir",
+  "mir2llvm/tests/local.mir",
+  "mir2llvm/tests/pointers.mir",
+  "mir2llvm/tests/small.mir",
+  "mir2llvm/tests/wide.mir",
   "mir2llvm/web.mjs",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
-  "rattle/kuic_connection/mir/**",
-  "rattle/kuic_connection/snek.toml",
-  "rattle/moq_model/mir/**",
-  "rattle/moq_model/snek.toml",
-  "rattle/moq_route/mir/**",
-  "rattle/moq_route/snek.toml",
+  "rattle/**/imports.axioms",
+  "rattle/**/mir/**",
+  "rattle/**/snek.toml",
   "rust-toolchain.toml",
 ]
 after = ["mir"]
 run = """
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-tv"
 cargo test -p mir2llvm-tv --no-run
-nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --heavy'
+nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --check-coverage --all-targets'
 """
 
 # Exercise the optional CLI in an isolated consumer with spike's committed MIR.
@@ -887,6 +974,7 @@ paths = [
   "generated/*/Cargo.toml",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/api.json",
   "rattle/**/snek.toml",
   "rattle/*/mir/**",
@@ -899,6 +987,7 @@ paths = [
   "rattle/*_py/**",
   "rattle/*_pyraw/**",
   "rattle/*_raw/**",
+  "rattle/steps.py",
   "rust-toolchain.toml",
   "snek-ffi/**",
   "snek-ts/**",
@@ -963,6 +1052,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/boundary/src/**",
   "rattle/clock/src/**",
@@ -1046,6 +1136,7 @@ export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/ffi/debug/examples/bind"
 snek-ffi/test.sh
+snek-ffi/async.sh
 '''
 
 # Two libraries of several crates each: `ffi`'s, of which it calls every function from C, C++ and Go, and one whose crates share a type.
@@ -1063,6 +1154,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/flate/flate_blocks/src/**",
   "rattle/flate/flate_deflate/src/**",
@@ -1203,6 +1295,7 @@ paths = [
   "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/mir/**",
   "rattle/**/snek.toml",
   "rattle/sha256/**",
@@ -1311,6 +1404,7 @@ paths = [
   "priority/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/calls.rt",
   "rattle/**/cases.rt",
   "rattle/**/leases.rt",
@@ -1370,13 +1464,14 @@ run = '''
 if [ "$(uname -s)" = Darwin ]; then
   # Darwin 27's clang 21 AddressSanitizer can stall before main. Keep the default shell's clang for mbx sharing, and run the
   # sanitizer target with the repository's LLVM 23 shell instead.
-  nix develop .#llvm --command env SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh test
+  nix develop .#llvm --command env SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh test --strict-targets
 else
-  SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh test
+  SNEK_BIN="$PWD/.tmp/targets/setup/debug/snek" rattle/snek.sh test --strict-targets
 fi
 '''
 
-# What three proven crates export, called from three versions of CPython with AddressSanitizer.
+# What three proven crates export, called from three versions of CPython with AddressSanitizer, and the
+# asynchronous calls of a fourth also with ThreadSanitizer.
 [tests.snek-ffi-python]
 tier = "gate"
 paths = [
@@ -1396,6 +1491,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/boundary/src/**",
   "rattle/clock/src/**",
@@ -1441,6 +1537,7 @@ paths = [
   "snek-ffi/**",
   "snek-ts/**",
   "nix/pythons.nix",
+  "nix/python-tsan.nix",
   "snek.toml",
   "snek/**",
   "stand-ins/**",
@@ -1477,6 +1574,7 @@ export SNEK_FFI_TEST=snek-ffi-python
 export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 snek-ffi/python/test.sh
+snek-ffi/python/tsan.sh
 '''
 
 [tests.snek-ffi-kotlin]
@@ -1497,9 +1595,11 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/kio/src/**",
   "rattle/kixel_net/src/**",
+  "rattle/lent/src/**",
   "rattle/moq_auth/src/**",
   "rattle/moq_coding/src/**",
   "rattle/moq_framing/src/**",
@@ -1524,6 +1624,7 @@ paths = [
   "rattle/slab/api.json",
   "ffi/api.json",
   "rattle/*_kt/**",
+  "rattle/lent/mir/**",
   "rattle/moq_auth/mir/**",
   "ffi/library.toml",
   "rattle/moq_mux_core/mir/**",
@@ -1599,6 +1700,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/kept/src/**",
   "rattle/kio/src/**",
@@ -1688,6 +1790,7 @@ paths = [
   "nix/shells/llvm.nix",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/slab/src/**",
   "rattle/slab_store/src/**",
@@ -1761,6 +1864,7 @@ paths = [
   "nix/shells/llvm.nix",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/kio/src/**",
   "rattle/kixel_net/src/**",
@@ -1841,6 +1945,7 @@ paths = [
   "mir2llvm/**",
   "mir2rs/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/kio/src/**",
   "rattle/kixel_net/src/**",
   "rattle/moq_auth/src/**",

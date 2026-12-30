@@ -20,6 +20,7 @@ opaque = [
   "cpython_raw::Object",
   "cpython_raw::ThreadState",
 ]
+no-interp-reason = "These generated ABI entry points require a foreign caller."
 handles = ["courier_pyraw::Value"]
 # What only CPython has.
 host = [

@@ -21,24 +21,19 @@ use serde::Serialize;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// The names of foundation crates as their public JavaScript packages expose them.
-fn public_name(name: &str) -> String {
-    name.replace("slab_store::store::", "slab::store::")
-        .replace("kuic_varint::coding::", "kuic_base::coding::")
-        .replace("kuic_varint::varint::", "kuic_base::varint::")
-}
-
 /// The crates of Rattle with the functions of a Node-API addon, for the folder of all crates.
 pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
     let abi = Abi::for_names(&library.api, &library.name)?;
     let native = Native::new(&library.api, &library.sources)?;
-    crate::rattle::node::files(&abi, &native, &library.sources, names, library.may_panic)
+    crate::rattle::node::files(&abi, &native, &library.sources, names)
 }
 
 /// The JavaScript package around that addon, which finds it beside itself as `NAME.node`.
 pub fn node(library: &Library) -> Result<Files> {
     let load = NODE.replace("NAME", &library.name);
-    Native::new(&library.api, &library.sources)?.files(&load)
+    let abi = Abi::for_names(&library.api, &library.name)?;
+    Native::new(&library.api, &library.sources)?
+        .files(&load, crate::header::native_contract_hash(&abi))
 }
 
 const NODE: &str = include_str!("native/node.mjs");
@@ -56,7 +51,7 @@ pub fn ours(name: &str) -> String {
 const LOAD: &str = "
 export interface NativeApi extends Api {
   /** The caller's bytes as a region, without a copy. A call reads them where they lie. */
-  view(bytes: Uint8Array): Region;
+  borrowBytes(bytes: Uint8Array): Region;
 }
 /** Loads the native code of this package. A package of the same crates has the same `Api`, native or WebAssembly. */
 export declare function load(): Promise<NativeApi>;
@@ -244,7 +239,10 @@ impl<'a> Native<'a> {
 
     fn call(&mut self, owner: Option<&Type>, function: &Function) -> Result<Call> {
         let source = self.sources.functions.get(&function.path);
-        let export = public_name(source.ok_or("no source has it")?);
+        let export = self
+            .sources
+            .aliases
+            .apply(source.ok_or("no source has it")?);
         let call = match (export.rsplit_once("::impl-"), owner) {
             // Rattle names the lifetimes of an `impl` too, and JavaScript has its type without any.
             (Some((_, it)), Some(owner)) if self.keeps(owner) => {
@@ -381,8 +379,10 @@ impl<'a> Native<'a> {
             Type::Int(it) => it.rust().into(),
             Type::U128 => "u128".into(),
             Type::I128 => "i128".into(),
-            Type::F32 | Type::MaybeNanF32 => "f32".into(),
-            Type::F64 | Type::MaybeNanF64 => "f64".into(),
+            Type::F32 => "f32".into(),
+            Type::F64 => "f64".into(),
+            Type::MaybeNanF32 => "MaybeNan<f32>".into(),
+            Type::MaybeNanF64 => "MaybeNan<f64>".into(),
             Type::Option(it) => format!("Option<{}>", one(it)?),
             Type::Result(ok, err) => format!("Result<{}, {}>", one(ok)?, one(err)?),
             Type::Tuple(all) => format!("({})", list(all)?),
@@ -408,9 +408,8 @@ impl<'a> Native<'a> {
     fn path(&self, ty: &Type) -> Result<String> {
         let path = self.api.path(ty).ok_or("it has no name")?;
         let source = self.sources.types.get(path);
-        Ok(public_name(source.ok_or_else(|| {
-            format!("no source has the type {}", path.join("::"))
-        })?))
+        let source = source.ok_or_else(|| format!("no source has the type {}", path.join("::")))?;
+        Ok(self.sources.aliases.apply(source))
     }
 
     fn shape(&mut self, name: &str, fields: &[Field]) -> Result<Shape> {
@@ -646,8 +645,8 @@ impl<'a> Native<'a> {
     }
 
     /// The package of Node, whose `index.mjs` is `load`.
-    fn files(&self, load: &str) -> Result<Files> {
-        let [table, declarations] = self.described()?;
+    fn files(&self, load: &str, contract: u64) -> Result<Files> {
+        let [table, declarations] = self.described(contract)?;
         Ok(vec![
             ("index.mjs".into(), load.into()),
             ("index.json".into(), table),
@@ -659,7 +658,7 @@ impl<'a> Native<'a> {
     }
 
     /// `index.json`, which has all that only this library needs, and its declarations.
-    fn described(&self) -> Result<[String; 2]> {
+    fn described(&self, contract: u64) -> Result<[String; 2]> {
         #[derive(Serialize)]
         struct One<'a> {
             is: &'a Is,
@@ -672,6 +671,7 @@ impl<'a> Native<'a> {
         }
         #[derive(Serialize)]
         struct Table<'a> {
+            contract: String,
             names: Vec<&'a str>,
             functions: &'a [Call],
             types: Vec<One<'a>>,
@@ -688,6 +688,7 @@ impl<'a> Native<'a> {
             is_kept: self.keeps(&it.ty),
         });
         let table = Table {
+            contract: contract.to_string(),
             names: self.types.iter().map(|it| &*it.name).collect(),
             functions: &self.calls,
             types: types.collect(),
