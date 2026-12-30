@@ -361,9 +361,6 @@ impl Library<'_> {
                     "-Wl,--gc-sections",
                 ])
                 .arg(format!("-Wl,-soname,{file}"));
-            if self.host.is_empty() && self.may_take.is_empty() && !options.is_sanitized {
-                link.arg("-Wl,-z,defs");
-            }
             if target.is_android() {
                 // An emulated TLS destructor may outlive dlclose.
                 link.args(["-Wl,-z,max-page-size=16384", "-Wl,-z,nodelete"]);
@@ -379,10 +376,32 @@ impl Library<'_> {
             file
         };
         run_within(link.args(&drivers.flags), self.limit)?;
+        // The sanitizer's names are only in the program that loads it, and nobody ships such a library.
+        if !target.is_windows() && !target.is_apple() && !options.is_sanitized {
+            self.check_resolved(target, folder, link)?;
+        }
         // Consumers of the static archive need the same system libraries in
         // the same order. Keep this beside the target's other build outputs.
         save(folder.join("native-libs"), &drivers.flags.join(" "))?;
         Ok(folder.join(file))
+    }
+
+    /// ELF linkers can't be told which names the process has. So this repeats the link with an object that defines only those, where
+    /// any other that a driver lacks is an error, and nothing takes what comes of it.
+    fn check_resolved(&self, target: Target, folder: &Path, mut link: Command) -> Result<()> {
+        let names = self.host.iter().chain(&self.may_take);
+        let text: String = names
+            .map(|it| format!("__asm__(\".globl {it}\\n{it}:\");\n"))
+            .collect();
+        let source = save(folder.join("work/host.c"), &text)?;
+        let object = folder.join("work/host.o");
+        run_within(
+            &mut tools::compile(&source, target, false, &object),
+            self.limit,
+        )?;
+        link.args(["work/host.o", "-Wl,-z,defs", "-o", "work/resolved.so"]);
+        run_within(&mut link, self.limit)?;
+        Ok(())
     }
 
     pub(super) fn check_shared(&self, target: Target, path: &Path) -> Result<()> {

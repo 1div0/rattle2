@@ -47,6 +47,20 @@ git clone -q --shared --no-checkout . "$work/repo"
 	"$work/calls" | diff -u - "$work/node/actual"
 	# Links the JNI library and checks its exports. Nothing calls it.
 	rattle/snek.sh c courier_kt >/dev/null
+
+	# A driver may not leave a name to the process, not even where that has others, as Python's and Node's do.
+	sed -i 's/^    drop(send);$/&\n    unsafe extern "C" { fn courier_missing(); }\n    unsafe { courier_missing() };/' rattle/courier/driver.rs
+	git -c user.name=test -c user.email=test@example.com commit -qam "a driver that lacks a symbol"
+	for lang in c python node; do
+		if rattle/snek.sh ffi pack courier --lang "$lang" --target "$host" --out "$work/missing" >"$work/missing.log" 2>&1; then
+			echo "accepted an unresolved driver symbol for $lang" >&2
+			exit 1
+		fi
+		grep -i 'undefined.*courier_missing' "$work/missing.log" || {
+			cat "$work/missing.log" >&2; exit 1
+		}
+	done
+	git checkout -q --detach "$commit"
 	[ "$host" = linux-x64 ] || exit 0
 
 	# Simulate a platform linker which exposed a driver symbol despite our allowlist.

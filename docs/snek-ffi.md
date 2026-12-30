@@ -221,7 +221,7 @@ The runtime's part is **proven**: [who has the value and its lender](../rattle/f
 
 ## Foreign drivers
 
-Use a [facade like courier](../rattle/courier/README.md) to keep an OS resource behind a linear Rattle handle. Its [manifest](../rattle/courier/snek.toml) supplies the public methods in `[ffi].exports`, repository-relative Cargo manifests in `[c].drivers`, opaque handle types in `[c].opaque` and Rust C ABI symbols in `[c.imports]`. Only the facade and generated glue MIR are proven, conditional on the declared foreign contracts. The driver, its thread and the linked code are tested only.
+Use a [facade like courier](../rattle/courier/README.md) to keep an OS resource behind a linear Rattle handle. Its [manifest](../rattle/courier/snek.toml) supplies the public methods in `[ffi].exports`, repository-relative Cargo manifests in `[c].drivers`, opaque handle types in `[c].opaque` and Rust C ABI symbols in `[c.imports]`. Only the facade and generated glue MIR are proven, conditional on the declared foreign contracts. The driver, its thread and the linked code are tested only, by [consumers on Linux](../snek-ffi/drivers/test.sh). Nobody has linked a driver for Apple, Windows or Android yet, which [a quest](../quest/m18/ffi-foreign-drivers.md) tracks.
 
 Without drivers the same LLVM tools can link all targets on one host without an SDK. With drivers, install the Rust target and its SDK for each requested `--target`. Cargo builds each locked static library in release mode. Linux uses Clang with a target sysroot, Android the NDK's API 26 Clang, Apple the corresponding Xcode SDK through `xcrun`, and Windows `lld-link` with the MSVC and Windows SDK libraries on `LIB`. Linux, Android and Windows honor Cargo's `CARGO_TARGET_<TRIPLE>_LINKER`. Windows also needs rustc's bitcode to match the LLVM tools. Each archive hides the driver definitions, and the shared library's actual exports must match the generated list. Static consumers inherit the SDK libraries Cargo reports. For reproducible releases use identical Rust toolchains, SDKs and Cargo home paths, since dependencies can include paths in panic messages. Linux Python wheel tags account for the versions of glibc the resulting extension imports.
 
@@ -260,7 +260,7 @@ For Kotlin, provide a JDK (`javac`, `jar`) and `kotlinc`. The packer looks for `
 | Node | The npm package `NAME` | Linux, macOS and Android. Windows needs a list of Node-API's exports, which `snek c` doesn't write |
 | The web, by `--lang web` | The npm package `NAME-web`, of what `snek js` writes | Any with WebAssembly |
 
-- **What each says of itself:** a `snek-ffi.json` has the version, the commit, the hash of each crate's MIR, the commit of Rattle that proved it, the targets, and the hash of each file.
+- **What each says of itself:** a `snek-ffi.json` has the version, the commit, the hash of each crate's MIR, the foreign contracts that its proof assumes, the commit of Rattle that proved it, the targets, and the hash of each file.
 - **What it refuses:** a checkout with changes, a crate without committed MIR, bindings of other MIR, and a library that isn't the one it built of this commit and MIR. For C, C++, Go and Swift, it also refuses a library that lacks a function of the header.
 - **A break needs an incompatible version.** It compares what the crate exports to C with the `api.json` of the last release: the highest `NAME-ffi-vVERSION` tag below this commit, or `--baseline COMMIT`. Without either, there is nothing to break. If that release has no `api.json`, it counts as a break. This is so whichever native languages are packed.
 - **The license and the repository** in the metadata for npm, PyPI and Maven are those of the crate's `Cargo.toml`, or else of its workspace. Without them it packs nothing.
@@ -268,7 +268,7 @@ For Kotlin, provide a JDK (`javac`, `jar`) and `kotlinc`. The packer looks for `
 - **Go 1.24** is the oldest that takes the module, as its cgo is the first with `noescape` and `nocallback`.
 - **The web's package of [several crates](#a-library-of-several-crates)** exports what `library.toml` picks of each, as `snek js FOLDER` does.
 - **A pack that fails** leaves the output folder as it was.
-- **Any host packs all of it**, also the XCFramework, as no step needs Xcode.
+- **Any host packs all of a library without [drivers](#foreign-drivers)**, also the XCFramework, as no step needs Xcode.
 
 | Claim | How we know |
 |---|---|
