@@ -2,7 +2,7 @@
 //! Keep both out of the SDK-free linker's system tables.
 use super::{Library, Result, import};
 use crate::tools::{self, run_within, save};
-use crate::{Options, Target};
+use crate::{NativeOptions, NativeTarget};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,18 +15,17 @@ pub(super) struct Drivers {
     search: Vec<String>,
 }
 
-impl Target {
-    fn rust(self) -> Result<&'static str> {
-        Ok(match self {
+impl NativeTarget {
+    fn rust(self) -> &'static str {
+        match self {
             Self::MacX64 => "x86_64-apple-darwin",
             Self::MacArm64 => "aarch64-apple-darwin",
             Self::IosArm64 => "aarch64-apple-ios",
             Self::IosSimulatorArm64 => "aarch64-apple-ios-sim",
             Self::AndroidX64 => "x86_64-linux-android",
             Self::AndroidArm64 => "aarch64-linux-android",
-            Self::Wasm32 => return Err("native drivers require a 64-bit target".into()),
             _ => self.triple(),
-        })
+        }
     }
 
     fn apple_tool(self, tool: &str) -> Command {
@@ -40,8 +39,8 @@ impl Target {
         command
     }
 
-    fn sdk_linker(self) -> Result<Command> {
-        let triple = self.rust()?;
+    fn sdk_linker(self) -> Command {
+        let triple = self.rust();
         let key = format!(
             "CARGO_TARGET_{}_LINKER",
             triple.to_uppercase().replace('-', "_")
@@ -49,7 +48,7 @@ impl Target {
         if self.is_apple() {
             let mut clang = self.apple_tool("clang");
             clang.args(["-target", self.triple()]);
-            return Ok(clang);
+            return clang;
         }
         let mut link = match std::env::var_os(&key) {
             Some(linker) => Command::new(linker),
@@ -69,12 +68,12 @@ impl Target {
                 "/machine:x64"
             });
         }
-        Ok(link)
+        link
     }
 }
 
 impl Library<'_> {
-    pub(super) fn compile_drivers(&self, target: Target) -> Result<Drivers> {
+    pub(super) fn compile_drivers(&self, target: NativeTarget) -> Result<Drivers> {
         let mut drivers = Drivers::default();
         for relative in &self.drivers {
             let manifest = self
@@ -107,7 +106,7 @@ impl Library<'_> {
                 .arg(&dir)
                 .args([
                     "--target",
-                    target.rust()?,
+                    target.rust(),
                     "--",
                     "--print=native-static-libs",
                 ])
@@ -117,7 +116,7 @@ impl Library<'_> {
                 // emit the single LTO unit of its staticlib for the COFF archive.
                 // Cargo can reuse a fresh build after the caller has removed
                 // its output folder. Keep the side output with the Cargo cache.
-                let bc = dir.join(target.rust()?).join("driver.bc");
+                let bc = dir.join(target.rust()).join("driver.bc");
                 cargo
                     .env("CARGO_PROFILE_RELEASE_LTO", "fat")
                     .env("CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1")
@@ -186,11 +185,11 @@ impl Library<'_> {
     /// symbols from another static library in the same executable.
     pub(super) fn combine(
         &self,
-        options: &Options,
+        options: &NativeOptions,
         work: &Path,
         drivers: &Drivers,
     ) -> Result<PathBuf> {
-        let target = options.target;
+        let target = options.target();
         let output = work.join("filtered.o");
         let run = |tool: &mut Command| run_within(tool.current_dir(work), self.limit);
         let prefix = if target.is_apple() { "_" } else { "" };
@@ -305,12 +304,12 @@ impl Library<'_> {
 
     pub(super) fn link_sdk(
         &self,
-        options: &Options,
+        options: &NativeOptions,
         folder: &Path,
         drivers: &Drivers,
     ) -> Result<PathBuf> {
-        let (target, name) = (options.target, self.name);
-        let mut link = target.sdk_linker()?;
+        let (target, name) = (options.target(), self.name);
+        let mut link = target.sdk_linker();
         link.current_dir(folder).args(&drivers.search);
         let file = if target.is_windows() {
             let file = format!("{name}.dll");
@@ -388,7 +387,7 @@ impl Library<'_> {
 
     /// ELF linkers can't be told which names the process has. So this repeats the link with an object that defines only those, where
     /// any other that a driver lacks is an error, and nothing takes what comes of it.
-    fn check_resolved(&self, target: Target, folder: &Path, mut link: Command) -> Result<()> {
+    fn check_resolved(&self, target: NativeTarget, folder: &Path, mut link: Command) -> Result<()> {
         let names = self.host.iter().chain(&self.may_take);
         let text: String = names
             .map(|it| format!("__asm__(\".globl {it}\\n{it}:\");\n"))
@@ -404,7 +403,7 @@ impl Library<'_> {
         Ok(())
     }
 
-    pub(super) fn check_shared(&self, target: Target, path: &Path) -> Result<()> {
+    pub(super) fn check_shared(&self, target: NativeTarget, path: &Path) -> Result<()> {
         let mut inspect = if target.is_windows() {
             let mut command = Command::new("llvm-readobj");
             command.arg("--coff-exports");
