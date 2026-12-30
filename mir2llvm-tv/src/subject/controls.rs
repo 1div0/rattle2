@@ -533,3 +533,69 @@ fn only_padding_may_be_undefined() {
         c_fails(&subject, &wrong, &name[1..], why);
     }
 }
+
+/// Exports with fixed-size arrays in public fields and by value, and one with private fields.
+fn array_web_subject() -> Subject {
+    let folder = root().join("rattle/boundary");
+    let exports = [
+        "values::scaled",
+        "values::impl-Message::new",
+        "values::impl-Code::gap",
+    ]
+    .map(|it| format!("boundary::{it}"));
+    let untranslated = ["boundary::aliases::asked".to_string()];
+    let package = rattle_ir::proof::package(&folder).unwrap();
+    let mut subject = Subject::of_web_crate(&folder, package, &untranslated, &exports).unwrap();
+    // Only the wrappers of JavaScript's have a description.
+    subject.plain.clear();
+    subject
+}
+
+#[test]
+fn catches_a_wrong_web_array() {
+    use mir2llvm::web::Is;
+    let subject = array_web_subject();
+    let right = web_parts(&subject);
+    description::validate(&subject, &right.description).unwrap();
+    let named = |name: &str| {
+        let all = &right.description.names;
+        all.iter().position(|it| it == name).unwrap()
+    };
+    let (parts, key, code) = (
+        named("[u16; 3]"),
+        named("[u8; 4]"),
+        named("boundary::values::Code"),
+    );
+    let (short, byte) = (named("u16"), named("u8"));
+    let fails = |change: &dyn Fn(&mut Description), reason: &str| {
+        let mut web = web_parts(&subject);
+        change(&mut web.description);
+        let error = description::validate(&subject, &web.description).unwrap_err();
+        assert!(error.contains(reason), "{error} instead of {reason}");
+    };
+    let array = |at: usize, of: usize, len: u64| {
+        move |it: &mut Description| it.types[at] = Is::Array(mir2llvm::web::Array { of, len })
+    };
+    fails(&array(parts, short, 4), "another kind");
+    fails(&array(key, byte, 3), "another kind");
+    // As many bytes, but of other elements.
+    fails(&array(parts, byte, 6), "another kind");
+    // Another element of as many, which is one that its own signature has.
+    fails(&array(parts, byte, 3), "references");
+    fails(&array(key, short, 4), "references");
+    fails(&|it| it.layouts[parts].size += 2, "differs from MIR");
+    fails(&|it| it.types[parts] = Is::Hidden, "another kind");
+    // A type with private fields says nothing of them, and one without any hides nothing.
+    assert!(matches!(right.description.types[code], Is::Hidden));
+    let empty = |name: &str| mir2llvm::web::Variant {
+        name: name.into(),
+        members: Vec::new(),
+        tag: None,
+    };
+    fails(
+        &|it| it.types[code] = Is::Struct(empty("")),
+        "private fields",
+    );
+    let scale = named("boundary::values::Scale");
+    fails(&|it| it.types[scale] = Is::Hidden, "another kind");
+}

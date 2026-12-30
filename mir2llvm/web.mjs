@@ -24,9 +24,24 @@ export async function load() {
 }
 
 const isFloat = (t) => t === "single" || t === "double" || t === "maybe_single" || t === "maybe_double";
-const isPlain = (t) => t === "unit" || t === "boolean" || isFloat(t) || t.integer !== undefined;
-// What a call takes and gives as it is. A number of 128 bits goes by its address.
-const isDirect = (t) => isPlain(t) && t.integer?.[0] !== 128;
+const isPlain = (t) => t === "unit" || t === "boolean" || isFloat(t) || t.integer !== undefined || t.array !== undefined;
+// What a call takes and gives as it is. A number of 128 bits goes by its address, and so does an array.
+const isDirect = (t) => isPlain(t) && t.integer?.[0] !== 128 && !t.array;
+
+// The typed array whose elements are of this type.
+function arrayOf(t) {
+	if (isFloat(t)) return t.endsWith("single") ? Float32Array : Float64Array;
+	const [bits, isSigned] = t.integer;
+	switch (bits) {
+		case 8: return isSigned ? Int8Array : Uint8Array;
+		case 16: return isSigned ? Int16Array : Uint16Array;
+		case 32: return isSigned ? Int32Array : Uint32Array;
+		default: return isSigned ? BigInt64Array : BigUint64Array;
+	}
+}
+
+// What kind of typed array a value is, which neither a subclass nor a prototype can change.
+const kindOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
 
 export async function instantiate(wasm, json) {
 	if (typeof json !== "string") throw new TypeError("expected index.json as text");
@@ -307,9 +322,21 @@ export async function instantiate(wasm, json) {
 
 	// ---- Values
 
-	/** The argument for a number, a `bool` or a unit, which has no argument. */
+	/** A copy of a typed array, which nobody else changes and which stays when the memory grows. */
+	function snapshot({ of: element, len }, value) {
+		const t = types[element];
+		const Kind = arrayOf(t);
+		if (kindOf.call(value) !== Kind.name) throw new TypeError(`expected ${Kind.name}`);
+		const own = new Kind(value);
+		if (own.length !== len) throw new RangeError(`expected ${len} elements, not ${own.length}`);
+		if (isFloat(t)) own.forEach((it) => check(t, it));
+		return own;
+	}
+
+	/** What `writePlain` or a call takes for a number, a `bool`, an array or a unit, which has no argument. */
 	function plain(of, value) {
 		const t = types[of];
+		if (t.array) return snapshot(t.array, value);
 		check(t, value);
 		if (t === "boolean") return Number(value);
 		if (!layouts[of].word) return value;
@@ -334,6 +361,12 @@ export async function instantiate(wasm, json) {
 		if (t === "unit") return null;
 		if (t === "boolean") return view.getUint8(at) !== 0;
 		if (isFloat(t)) return t.endsWith("single") ? view.getFloat32(at, true) : view.getFloat64(at, true);
+		if (t.array) {
+			const { of: element, len } = t.array;
+			if (isBytes(element)) return bytes.slice(at, at + len);
+			const { size } = layouts[element];
+			return arrayOf(types[element]).from({ length: len }, (_, i) => readPlain(element, at + i * size));
+		}
 		const [bits, isSigned] = t.integer;
 		if (layouts[of].word) return BigInt(isSigned ? view.getInt32(at, true) : view.getUint32(at, true));
 		switch (bits) {
@@ -348,10 +381,16 @@ export async function instantiate(wasm, json) {
 		}
 	}
 
-	function writePlain(of, at, value) {
-		const it = plain(of, value);
+	/** Puts what `plain` gave at an address. */
+	function writePlain(of, at, it) {
 		const t = types[of];
 		if (t === "unit") return;
+		if (t.array) {
+			const { of: element } = t.array;
+			if (isBytes(element)) bytes.set(it, at);
+			else it.forEach((each, i) => writePlain(element, at + i * layouts[element].size, each));
+			return;
+		}
 		if (t === "boolean") view.setUint8(at, it);
 		else if (isFloat(t)) t.endsWith("single") ? view.setFloat32(at, it, true) : view.setFloat64(at, it, true);
 		else if (layouts[of].word) view.setInt32(at, it, true);
@@ -399,8 +438,8 @@ export async function instantiate(wasm, json) {
 		/** Checks a value that moves, and gives what puts it at an address. */
 		function move(of, value) {
 			if (isPlain(types[of])) {
-				plain(of, value);
-				return (to) => writePlain(of, to, value);
+				const it = plain(of, value);
+				return (to) => writePlain(of, to, it);
 			}
 			// The elements of a slice stay with its handle, so that what has the slice now only borrows it.
 			const isSlice = types[of].slice || types[of].text;
@@ -478,8 +517,7 @@ export async function instantiate(wasm, json) {
 			const input = inputs();
 			const numbers = [];
 			const number = (of, value) => {
-				plain(of, value);
-				numbers.push([given.push(0) - 1, of, value]);
+				numbers.push([given.push(0) - 1, of, plain(of, value)]);
 			};
 			fn.parameters.forEach((parameter, i) => {
 				const { of, lent, is_changed } = parameter;

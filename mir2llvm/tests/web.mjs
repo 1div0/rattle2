@@ -5,6 +5,7 @@
 // The harness is the web backend's, as both bindings have the same calls. JSON says which part to `run`, and what that needs.
 import { Values, replay } from "./replay.mjs";
 import { Web, main as checks } from "./shared.mjs";
+import { arrays } from "./web/arrays.mjs";
 import { binding, borrows, exhausted, kept, lends, rounds, started, trapped, words } from "./web/binding.mjs";
 import { operators } from "./web/operators.mjs";
 import { runtime } from "./web/runtime.mjs";
@@ -86,10 +87,17 @@ export class Linear extends Web {
 	}
 }
 
-async function replays({ folder, crate, cases, hasCalls, makesOpaque }, host) {
+async function replays({ folder, crate, cases, hasCalls, makesWeights }, host) {
 	const description = JSON.parse(await host.text(folder + "/index.json"));
-	// A recording can have a value that only its crate makes, and that no export gives.
-	const json = JSON.stringify({ ...description, ...(makesOpaque && { opaque: [] }) });
+	if (makesWeights) {
+		// Its recording has a `Weights`, which only its crate makes, so nothing says that it is a slice like the one of samples.
+		const taken = (call) => description.functions.find((it) => it.call === call).parameters[0].of;
+		const weights = description.types[taken("fir")].enum[1].members[0].of;
+		if (description.types[weights] !== "hidden") throw new Error("a description of private fields");
+		description.types[weights] = { struct: { name: "", members: [{ name: "all", of: taken("filter_into"), at: 0 }] } };
+		description.opaque = [];
+	}
+	const json = JSON.stringify(description);
 	const { api, live } = await started(folder, json, host);
 	// The window of `region` stays.
 	api.region(0, 0);
@@ -99,6 +107,23 @@ async function replays({ folder, crate, cases, hasCalls, makesOpaque }, host) {
 	const seen = await replay(values, description.functions, read, cases);
 	values.dispose();
 	return { ...seen, uncalled: seen.uncalled.length, left: live() - before };
+}
+
+/** The recorded calls of these exports alone, whose values have fixed-size arrays. */
+async function recorded({ folder, crate }, host) {
+	const json = await host.text(folder + "/index.json");
+	const description = JSON.parse(json);
+	const { api, live } = await started(folder, json, host);
+	// The window of `region` stays.
+	api.region(0, 0);
+	const before = live();
+	const values = new Linear(api, description);
+	const calls = new Set(description.functions.map((it) => it.call));
+	const lines = (await host.text(crate + "/mir/calls.txt")).split("\n").filter((it) => it && calls.has(JSON.parse(it).call));
+	const read = async (file) => (file === "calls.txt" ? lines.join("\n") + "\n" : undefined);
+	const seen = await replay(values, description.functions, read, []);
+	values.dispose();
+	return { ...seen, left: live() - before };
 }
 
 /** The checks of the web backend's own harness, for which each variant needs the number that its own description has. */
@@ -116,5 +141,5 @@ function shared(given, host) {
 
 export function main([input], host) {
 	const { run, ...given } = JSON.parse(input);
-	return { replay: replays, operators, runtime, binding, borrows, lends, exhausted, kept, trapped, rounds, words, shared }[run](given, host);
+	return { replay: replays, recorded, arrays, operators, runtime, binding, borrows, lends, exhausted, kept, trapped, rounds, words, shared }[run](given, host);
 }
