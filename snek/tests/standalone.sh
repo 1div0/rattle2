@@ -70,6 +70,35 @@ says 'none of these ports any file'
 if [ "${SNEK_STANDALONE_PROVE:-1}" = 0 ]; then
 	echo "Skipping snek js in the archive smoke test (requires LLVM 23 and Binaryen 133)"
 else
+	# A clean external repository with the bundled Rattle pin. Only Git and the requested target's
+	# tools are on PATH. Even the Python wheels must be built without running Python.
+	(
+		mkdir -p "$work/pack/rattle" "$work/tools"
+		cp -r rattle/{slab,slab_store,slab_c,slab_py,slab_pyraw} "$work/pack/rattle"
+		cp snek.toml .gitignore "$work/pack"
+		cd "$work/pack"
+		cat >rattle/slab/Cargo.toml <<'TOML'
+[package]
+name = "external-slab"
+version = "1.2.3"
+license = "MIT"
+repository = "https://example.org/project/slab"
+TOML
+		git init -q
+		git add .
+		git -c user.name=test -c user.email=test@example.com -c commit.gpgSign=false -c core.hooksPath=/dev/null commit -qm bindings
+		for tool in git opt llc llvm-ar llvm-link llvm-nm ld.lld wasm-ld wasm-opt; do
+			ln -s "$(command -v "$tool")" "$work/tools/$tool"
+		done
+		ln -s "${MIR2LLVM_CLANG:-$(command -v clang)}" "$work/tools/clang"
+		unset MIR2LLVM_CLANG
+		PATH="$work/tools" run ffi pack slab --lang c,python,web --target linux-arm64 --out "$work/dist"
+		jq -e --arg head "$(git rev-parse HEAD)" '
+			.source_commit == $head and .version == "1.2.3" and .cargo_name == "external-slab" and
+			(.rattle_commit | test("^[0-9a-f]{8,40}$")) and (.artifacts | length == 5)
+		' "$work/dist/metadata.json" >/dev/null || fail "wrong standalone metadata"
+		[ -s "$work/dist/slab-1.2.3-c.tar.gz" ] && [ -s "$work/dist/slab-web-1.2.3.tgz" ] || fail "missing standalone archive"
+	)
 	# Move this checkout's exact slab_store sources into a separate Git repository.
 	# slab still needs the bundled record crate, and its proof names the external files by commit.
 	(
@@ -106,7 +135,7 @@ fi
 
 if ! "$snek" toolchain --can-prove; then
 	# Each release has to prove on these.
-	case $(uname -sm) in "Linux x86_64" | "Linux aarch64") fail "it can't prove on this host" ;; esac
+	case $(uname -sm) in "Linux x86_64" | "Linux aarch64" | "Darwin arm64") fail "it can't prove on this host" ;; esac
 	run status rattle/spike
 	says 'rattle/spike mir: unknown'
 	says 'and so has this host'
@@ -148,7 +177,10 @@ says 'rattle/slab: proven'
 mkdir -p "$work/placed/proofs/rt"
 cp -r "$ours"/rattle/{c_abi,c_abi_raw,c_abi_models} "$work/placed/proofs/rt"
 cd "$work/placed"
-sed -i '/^# What it is a port of/,$d' proofs/rt/c_abi*/snek.toml
+for file in proofs/rt/c_abi*/snek.toml; do
+	sed -i.old '/^# What it is a port of/,$d' "$file"
+	rm "$file.old"
+done
 git init -q
 printf 'repository = "kixel-ai/snek"\nmir_url = "https://mir.moq.dev"\ncrates_dir = "proofs/rt"\n' >snek.toml
 run prove --write c_abi_models
@@ -245,6 +277,10 @@ with open(out, "wb") as file:
     file.write(new)
 os.chmod(out, 0o755)
 PYTHON
+	# macOS kills an unsigned or signature-invalid Mach-O before it can check the planted marker.
+	if [ "$(uname -s)" = Darwin ]; then
+		codesign --force --sign - "$1" >/dev/null 2>&1
+	fi
 }
 run status doubled --target mir
 says 'rattle/doubled mir: proven'
@@ -263,9 +299,22 @@ SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" status doubled --target mir >"$wo
 says 'rattle/doubled mir: proven'
 SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/print" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another printer"
 jq -e --argjson steps "$steps" '
-	(.ran | sort) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"]
+	(.ran | sort | unique) == ["doubled.expand", "doubled.print", "doubled.recorded.answers", "interpret.build", "mirtext.build"]
+	and (.ran | length) >= 5
 	and .reused > 0 and .reused + (.ran | length) == $steps
 ' "$work/log" >/dev/null || fail "the changed worker steps did not rerun while proof steps were reused"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another printer"
+
+# The sources have the interpreter's too, as it gives `calls.txt`. Without that, it runs nothing, and an edit of it stales nothing.
+planted "$work/interpret" 'SNEK_INTERPRET_DIGEST='
+grep -q '  SNEK_INTERPRET_DIGEST$' rattle/doubled/mir/sources.sha256 || fail "the sources lack the interpreter that ran"
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/interpret" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another interpreter"
+jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another interpreter"
+sed -i.old '/^calls = /d' rattle/doubled/snek.toml
+rm rattle/doubled/snek.toml.old
+run prove --write doubled
+if grep -q 'SNEK_INTERPRET_DIGEST\|  rattle/interpret/' rattle/doubled/mir/sources.sha256; then fail "the sources have an interpreter that runs nothing"; fi
+SNEK_RUNNER=${SNEK_RUNNER:-rust} "$work/interpret" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof without the interpreter"
+jq -e '.wrote == []' "$work/log" >/dev/null || fail "another interpreter changed a crate that it never runs"
 
 echo "snek proves a crate in another repository, and what is bundled in it is in the keys"

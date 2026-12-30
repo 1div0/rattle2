@@ -168,7 +168,6 @@ impl<'m, 'p> Walk<'m, 'p> {
             scopes: Vec::new(),
             exclusive: Vec::new(),
             accesses: Vec::new(),
-            poison: HashMap::new(),
             filling: None,
             lanes: None,
         })
@@ -218,7 +217,7 @@ impl<'m, 'p> Walk<'m, 'p> {
                 ));
             }
             if own.noalias {
-                let Reg::Term(it) = it else {
+                let Reg::Pointer(it, _) = it else {
                     return Err("`noalias` on what isn't a pointer of MIR's".into());
                 };
                 walk.exclusive.push(it);
@@ -512,7 +511,12 @@ impl<'m, 'p> Walk<'m, 'p> {
                 });
             }
             self.interval += 1;
-            self.given(state, condition)?;
+            match self.given(state, condition) {
+                // A loop's memory still has what it had on the way in, with which a round may be sure to trap. The rest has to be seen
+                // too, or the second pass meets writes that this one didn't note.
+                Err(Stop::Dead) if self.is_learning => {}
+                it => it?,
+            }
             self.goes_to(state, on)?;
         }
         self.must(state, holds, &|| {
@@ -1409,6 +1413,7 @@ impl<'m, 'p> Walk<'m, 'p> {
             result: ty,
             callee: own,
             arguments,
+            ..
         } = &line.does
         else {
             return self.differs(line, "a call");
@@ -1729,6 +1734,18 @@ impl<'m, 'p> Walk<'m, 'p> {
             });
         }
         state.at.1 += 1;
+        if matches!(intrinsic, Intrinsic::Fetch(..))
+            && let [ty] = types
+            && {
+                let ty = self.resolve(*ty)?;
+                self.m.types.get(ty) == &Type::RawPointer
+            }
+        {
+            let Some(Value::Scalar(old)) = result else {
+                return failed("a pointer fetch without an old address");
+            };
+            self.pointer_cast(state, crate::llvm::Cast::IntToPtr, old)?;
+        }
         state.regions.clear();
         self.changes(state);
         Ok(result.unwrap_or(unit))

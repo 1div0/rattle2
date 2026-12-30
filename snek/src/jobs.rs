@@ -14,7 +14,7 @@ pub fn configure(value: Option<NonZeroUsize>) -> Result<()> {
     Ok(())
 }
 
-fn explicit() -> Result<Option<NonZeroUsize>> {
+pub fn explicit() -> Result<Option<NonZeroUsize>> {
     if let Some(value) = CLI.get().copied().flatten() {
         return Ok(Some(value));
     }

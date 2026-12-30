@@ -49,11 +49,11 @@ Steps once `Waiting` clears (if `[rattle].commit` in [`snek.toml`](/snek.toml) d
 
 ## Closes
 
-- https://github.com/kixel-ai/rattle2/issues/595
+- [#595](https://github.com/kixel-ai/rattle2/issues/595)
 
 ## Related
 
-- [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; the remaining cross-host measurements are tracked separately in [`mir2llvm-thinlto-and-hosted-allocator`](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md)
+- [ThinLTO and standalone hosted allocator implementation](https://github.com/kixel-ai/snek/pull/631) - landed; its follow-up measurements and remaining lanes are tracked in [`mir2llvm-thinlto-and-hosted-allocator`](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md)
 - [`kixel-ai/rattle#27`](https://github.com/kixel-ai/rattle/pull/27) - Rust-repo roadmap and LLVM-first backend reconciliation
 
 ## Hosts

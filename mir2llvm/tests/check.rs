@@ -446,6 +446,10 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
         name: "helpers".into(),
         run: Box::new(helpers),
     });
+    jobs.push(Job {
+        name: "shifts".into(),
+        run: Box::new(shifts),
+    });
     for variant in [
         tested(),
         Variant::new("all", 2, Facts::ALL),
@@ -1361,7 +1365,13 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
         has_debug,
         ..Options::default()
     };
-    let exports = ["small::exclusive", "small::steps", "small::through"].map(String::from);
+    let exports = [
+        "small::exclusive",
+        "small::saturated",
+        "small::steps",
+        "small::through",
+    ]
+    .map(String::from);
     // The table that this function gets last has it written twice, and with debug information its parameters too.
     let steps = Written {
         file: "small.rt".into(),
@@ -1383,11 +1393,16 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
     std::fs::write(&module, text).map_err(|it| it.to_string())?;
     let (source, program) = (folder.join("small.c"), folder.join("small"));
     std::fs::write(&source, include_str!("small.c")).map_err(|it| it.to_string())?;
-    let mut clang = tools::clang(options.target);
-    clang.arg(&source).arg(tools::object(&module, 3, &options)?);
-    clang.arg(runtimes.get(options.target, false)?);
-    tools::run(clang.arg("-o").arg(&program))?;
-    tools::run(&mut Command::new(&program)).map(|_| ())
+    for level in [0, 3] {
+        let mut clang = tools::clang(options.target);
+        clang
+            .arg(&source)
+            .arg(tools::object(&module, level, &options)?);
+        clang.arg(runtimes.get(options.target, false)?);
+        tools::run(clang.arg("-o").arg(&program))?;
+        tools::run(&mut Command::new(&program))?;
+    }
+    Ok(())
 }
 
 /// Has this do something with what C can call of `stops.mir`.
@@ -1583,6 +1598,50 @@ fn shuffles(folder: &Path) -> Result<String> {
         let module = folder.join(format!("module{index}.ll"));
         std::fs::write(&module, text).map_err(|it| it.to_string())?;
         tools::object(&module, 3, &options)?;
+    }
+    Ok(" (only compiled)".into())
+}
+
+/// No target's shifts of 128 bits call a function, which would be the host's `libgcc` or nobody's.
+fn shifts(folder: &Path) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let mut mir = String::new();
+    let mut exports = Vec::new();
+    for (name, ty, operator) in [
+        ("shl", "u128", "shl"),
+        ("lshr", "u128", "shr"),
+        ("ashr", "i128", "shr"),
+    ] {
+        mir += &format!(
+            "fn t::{name}(_0: {ty}, _1: u32) -> {ty} {{ let _2: {ty} _2 = {operator}.wrapping {ty} _0, _1 return _2 }}\n"
+        );
+        exports.push(format!("t::{name}"));
+    }
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    for target in Target::ALL {
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let text = kit::translate(&mir, &request, &options)?;
+        for it in [" = shl i128 ", " = lshr i128 ", " = ashr i128 "] {
+            if !text.contains(it) {
+                return Err(format!("no `{it}` for {}: {text}", target.name()));
+            }
+        }
+        for level in [0, 3] {
+            let module = tools::save(folder.join(format!("{}-{level}.ll", target.name())), &text)?;
+            let object = tools::object(&module, level, &options)?;
+            let mut nm = Command::new("llvm-nm");
+            nm.args(["--undefined-only", "--format=just-symbols"]);
+            let called = tools::run(nm.arg(&object))?;
+            if !called.trim().is_empty() {
+                return Err(format!("{} calls {called}", module.display()));
+            }
+        }
     }
     Ok(" (only compiled)".into())
 }

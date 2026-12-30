@@ -11,7 +11,7 @@ static snek_moq_Bytes_ref view(const char *text) {
 }
 
 static void comes_back(snek_moq_wire_Kind kind, snek_moq_wire_Message *message) {
-	snek_moq_wire_Message *same = snek_moq_wire_Message_clone(snek_moq_wire_Message_as_ref(message), &status);
+	snek_moq_wire_Message *same = snek_moq_wire_Message_clone(snek_moq_wire_Message_as_ref(message, &status), &status);
 	snek_moq_Bytes *bytes;
 	snek_moq_wire_EncodeError write_error;
 	CHECK(snek_moq_wire_write(version, message, &bytes, &write_error, &status) && status == 0);
@@ -22,8 +22,8 @@ static void comes_back(snek_moq_wire_Kind kind, snek_moq_wire_Message *message) 
 	CHECK(snek_moq_wire_read(version, kind, lent, &read, &read_error, &status) && status == 0);
 	size_t consumed;
 	snek_moq_wire_Read_into_fields(read, &message, &consumed, &status);
-	CHECK(status == 0 && consumed == lent.len);
-	CHECK(snek_moq_wire_Message_eq(snek_moq_wire_Message_as_ref(message), snek_moq_wire_Message_as_ref(same), &status));
+	CHECK(status == 0 && consumed == LEN(lent));
+	CHECK(snek_moq_wire_Message_eq(snek_moq_wire_Message_as_ref(message, &status), snek_moq_wire_Message_as_ref(same, &status), &status));
 	CHECK(status == 0);
 	snek_moq_wire_Message_free(same);
 	snek_moq_wire_Read_free(read);
@@ -74,15 +74,33 @@ static void between_crates(void) {
 	snek_moq_mux_NalError nal_error;
 	CHECK(snek_moq_mux_to_length_prefixed(snek_moq_Bytes_view(unit, sizeof unit), &prefixed, &nal_error, &status));
 	const snek_moq_Bytes_ref made = snek_moq_Bytes_as_ref(prefixed, &status);
-	CHECK(status == 0 && made.len == sizeof unit + 1);
+	CHECK(status == 0 && LEN(made) == sizeof unit + 1);
 
 	// It moves into a message of `wire`, and stays where it is.
 	count_allocations(LARGE);
 	snek_moq_wire_Message *message = datagram(prefixed);
 	const snek_moq_wire_Datagram_ref inside =
-		snek_moq_wire_Message_get_datagram(snek_moq_wire_Message_as_ref(message), &status);
+		snek_moq_wire_Message_get_datagram(snek_moq_wire_Message_as_ref(message, &status), &status);
 	const snek_moq_Bytes_ref payload = snek_moq_wire_Datagram_get_payload(inside, &status);
-	CHECK(status == 0 && payload.ptr == made.ptr && payload.len == made.len && larges == 0);
+	CHECK(status == 0 && AT(payload) == AT(made) && LEN(payload) == LEN(made) && larges == 0);
+
+	// The holder of a `&mut` writes in place, and its lender waits for that.
+	snek_moq_Bytes *own = snek_moq_Bytes_clone(view("frame"), &status);
+	CHECK(status == 0);
+	snek_moq_hold held = {0};
+	CHECK(snek_moq_Bytes_mut_hold(snek_moq_Bytes_as_mut(own, &status), &held) == 0 && snek_moq_hold_len(&held) == 5);
+	memcpy((uint8_t *)snek_moq_hold_ptr(&held), "F", 1);
+	const snek_moq_Bytes_ref early = snek_moq_Bytes_as_ref(own, &status);
+	CHECK(status == SNEK_STATUS_EXCLUSIVE && !snek_moq_Bytes_ref_is_some(early));
+	status = 0;
+	CHECK(snek_moq_hold_release(&held) == 0);
+	CHECK(HELD(snek_moq, snek_moq_Bytes_ref_hold, snek_moq_Bytes_as_ref(own, &status), "Frame", 5) && status == 0);
+	snek_moq_Bytes_free(own);
+
+	// No function takes this one, which is lent all the same until its value moves or changes.
+	snek_moq_mux_Splitter *splitter = snek_moq_mux_Splitter_new();
+	CHECK(snek_moq_mux_Splitter_ref_is_some(snek_moq_mux_Splitter_as_ref(splitter, &status)) && status == 0);
+	snek_moq_mux_Splitter_free(splitter);
 
 	// What `wire` writes, `slab` takes as it is, and only copies into its slab. That is all of the bytes, so nothing more was
 	// allocated for them.
@@ -100,8 +118,8 @@ static void between_crates(void) {
 	CHECK(snek_moq_slab_Cache_push(cache, group.value, snek_moq_Bytes_as_ref(bytes, &status), &status) && status == 0);
 	CHECK(larges == 0);
 
-	const snek_moq_slab_Cache_ref lent = snek_moq_slab_Cache_as_ref(cache);
-	CHECK(SAME(snek_moq_slab_Cache_chunk(lent, group.value, 0, &status), "frame", 5) && status == 0);
+	const snek_moq_slab_Cache_ref lent = snek_moq_slab_Cache_as_ref(cache, &status);
+	CHECK(HELD(snek_moq, snek_moq_Bytes_ref_hold, snek_moq_slab_Cache_chunk(lent, group.value, 0, &status), "frame", 5) && status == 0);
 	// `wire` reads the message where the cache has it. Only the payload is copied, into the message.
 	const snek_moq_option_slab_Frame frame = snek_moq_slab_Cache_frame(lent, group.value, 1, &status);
 	CHECK(frame.some && snek_moq_slab_Frame_end(frame.value) == snek_moq_slab_Frame_first(frame.value) + 1);

@@ -140,18 +140,45 @@ impl Drop for Guard {
 
 fn host_slots(fallback: usize) -> usize {
     let cpus = std::thread::available_parallelism().map_or(1, |it| it.get());
-    let memory = fs::read_to_string("/proc/meminfo").ok().and_then(|it| {
-        it.lines()
-            .find(|line| line.starts_with("MemTotal:"))
-            .and_then(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok())
-            .map(|kib| kib / (8 * 1024 * 1024))
-    });
+    let memory = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|it| {
+            it.lines()
+                .find(|line| line.starts_with("MemTotal:"))
+                .and_then(|line| line.split_whitespace().nth(1)?.parse::<u64>().ok())
+                .map(|kib| kib / (8 * 1024 * 1024))
+        })
+        .or_else(host_memory_gib);
     memory.map_or(fallback.max(1), |gib| {
         usize::try_from(gib)
             .unwrap_or(usize::MAX)
             .min(cpus / 7)
             .max(1)
     })
+}
+
+#[cfg(target_os = "macos")]
+fn host_memory_gib() -> Option<u64> {
+    let name = std::ffi::CString::new("hw.memsize").ok()?;
+    let mut bytes = 0u64;
+    let mut size = std::mem::size_of_val(&bytes);
+    // SAFETY: sysctlbyname writes exactly the requested scalar into our valid buffer.
+    let result = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&mut bytes as *mut u64).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (result == 0 && size == std::mem::size_of_val(&bytes))
+        .then_some(bytes / (8 * 1024 * 1024 * 1024))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn host_memory_gib() -> Option<u64> {
+    None
 }
 
 #[cfg(unix)]

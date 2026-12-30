@@ -46,13 +46,13 @@ pub struct Emitter<'t, 'p> {
     seen_types: HashSet<Id>,
     addressed: BTreeSet<MonoFuncId>,
     calls: Vec<Item>,
+    callback_dispatches: BTreeSet<DispatchId>,
     roots: BTreeSet<Item>,
     /// The exports at which to start looking for SIMD leaves, grouped by module.
     leaf_exports: BTreeMap<usize, BTreeSet<Item>>,
     /// The callees at which the current ordinary body picks a set.
     picks: BTreeSet<Item>,
     clones: BTreeSet<Item>,
-    pub crates: BTreeSet<String>,
     definitions: Vec<Written>,
     goal: Goal,
 }
@@ -109,11 +109,11 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
         seen_types: HashSet::new(),
         addressed: BTreeSet::new(),
         calls: Vec::new(),
+        callback_dispatches: unit.callback_dispatches()?,
         roots: BTreeSet::new(),
         leaf_exports: BTreeMap::new(),
         picks: BTreeSet::new(),
         clones: BTreeSet::new(),
-        crates: BTreeSet::new(),
         definitions: Vec::new(),
         goal: request.goal,
     };
@@ -182,11 +182,7 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
             "no export that could use AVX2 or FMA, so `avx2 = {mode}` does nothing. Vector users without an eligible export: {names}"
         ));
     }
-    let check = if request.modules.is_empty() {
-        String::new()
-    } else {
-        emitter.target_check()?
-    };
+    let check = emitter.target_check()?;
     let library = emitter.modules_text();
     let (mir, map) = fold::write(
         check,
@@ -498,9 +494,6 @@ impl Emitter<'_, '_> {
     ) -> Result<(String, Vec<Option<usize>>)> {
         let it = &self.unit.program[id];
         let path = it.path;
-        if let Some((first, _)) = path.split_once("::") {
-            self.crates.insert(first.to_owned());
-        }
         let text = match &it.kind {
             FuncKind::Body => return body::text(self, name, it),
             FuncKind::Heap(op) => self.allocator_text(name, path, op.name())?,
@@ -587,7 +580,11 @@ impl Emitter<'_, '_> {
     fn dispatch_text(&mut self, id: DispatchId) -> Result<Written> {
         let it = &self.unit.program[id];
         let dispatch = &it.dispatch;
-        let mut arms = self.external_arms(dispatch)?;
+        let mut arms = if self.callback_dispatches.contains(&id) {
+            self.external_arms(dispatch)?
+        } else {
+            String::new()
+        };
         for &(table, target) in it.arms.as_ref().map_err(Clone::clone)? {
             let value = match (&dispatch.purpose, target) {
                 (Purpose::Constant(_, ty), DispatchArm::Constant(target)) => {

@@ -1809,7 +1809,7 @@ fn bits_in<R: Register, T: Lane, const N: usize>(lanes: &[T; N]) -> Option<u64> 
 #[cfg(all(
     target_arch = "x86_64",
     target_feature = "sse2",
-    not(target_feature = "avx2"),
+    not(all(target_feature = "avx2", target_feature = "fma")),
     not(mir2rs_scalar)
 ))]
 pub mod choice {
@@ -1851,11 +1851,13 @@ pub mod choice {
         }
     }
 
+    #[cfg(any(test, mir2rs_test_sets))]
     pub(crate) fn set_allowed(chosen: &AtomicU8, is_allowed: bool) {
         let use_avx2 = is_allowed && detect();
         chosen.store(if use_avx2 { AVX2 } else { BUILD }, Relaxed);
     }
 
+    #[cfg(any(test, mir2rs_test_sets))]
     pub fn allow(is_allowed: bool) -> bool {
         set_allowed(&CHOSEN, is_allowed);
         has_avx2()
@@ -1864,18 +1866,19 @@ pub mod choice {
 
 /// Has this crate run only the build's own set, or again what the CPU has, for the tests to run both. Says whether it runs
 /// the copies for AVX2.
+#[cfg(any(test, mir2rs_test_sets))]
 pub fn allow_avx2(is_allowed: bool) -> bool {
     #[cfg(all(
         target_arch = "x86_64",
         target_feature = "sse2",
-        not(target_feature = "avx2"),
+        not(all(target_feature = "avx2", target_feature = "fma")),
         not(mir2rs_scalar)
     ))]
     return choice::allow(is_allowed);
     #[cfg(not(all(
         target_arch = "x86_64",
         target_feature = "sse2",
-        not(target_feature = "avx2"),
+        not(all(target_feature = "avx2", target_feature = "fma")),
         not(mir2rs_scalar)
     )))]
     {

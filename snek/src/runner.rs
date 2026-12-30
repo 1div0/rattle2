@@ -981,10 +981,10 @@ impl Runner<'_> {
         let number = |id: &StepId| numbers.get(id).copied().context("a step that isn't there");
         let mut names = HashMap::new();
         out.number(numbers.len());
-        for (_, step) in plan.steps() {
+        for (id, step) in plan.steps() {
             let next = names.len();
             let about = *names.entry(&step.crate_name).or_insert(next);
-            write_step(&mut out, step, about, &number)?;
+            write_step(&mut out, step, about, &number, session.is_reusable(id))?;
         }
         out.number(asks.crates.len());
         for (folder, below) in &asks.crates {
@@ -1063,6 +1063,7 @@ fn write_step(
     step: &Step,
     about: usize,
     number: &impl Fn(&StepId) -> Result<usize>,
+    reusable: bool,
 ) -> Result<()> {
     out.text(step.name());
     out.number(about);
@@ -1089,7 +1090,7 @@ fn write_step(
     out.flag(step.kind == Kind::Trial);
     out.number(step.kind as usize);
     out.number(drive::weight(step));
-    out.flag(step.kind.is_reusable());
+    out.flag(reusable);
     out.flag(step.kind == Kind::Answers);
     let links = (step.kind == Kind::Image).then_some(&step.crate_name);
     out.maybe(links, |out, it| out.text(it));

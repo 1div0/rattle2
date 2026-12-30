@@ -46,7 +46,6 @@ Implementation steps:
 
 ## Related
 
-- [Make mir2rs fail closed on 32-bit targets and eliminate global allow_avx2 feature leakage](/quest/m9/mir2rs-32bit-soundness-and-simd-isolation.md) - sibling 32-bit `mir2rs` safety quest
 - [Unify strict snek.toml parsing and seal rattle-ir, rattle-lower, and mir2rs typestates](/quest/m9/shared-strict-manifest-and-typestate-ir.md) - sibling manifest validation
 
 ## Hosts

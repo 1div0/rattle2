@@ -43,7 +43,11 @@ if [ -z "${PACKED:-}" ]; then
 		if [ -n "$status" ] || [ -z "${QUEST_TIER:-}" ]; then
 			rattle/snek.sh fetch moq_wire moq_wire_c moq_wire_kt moq_wire_node moq_wire_py
 		fi
-		rattle/snek.sh ffi pack moq_wire --lang "$(IFS=, && echo "${names[*]}")" --target "$target" --out "$packed" >/dev/null
+		pack=(rattle/snek.sh ffi pack moq_wire)
+		if [[ " ${names[*]} " = *" kotlin "* ]]; then
+			pack=(nix develop .#kotlin --command "${pack[@]}")
+		fi
+		"${pack[@]}" --lang "$(IFS=, && echo "${names[*]}")" --target "$target" --out "$packed" >/dev/null
 	)
 fi
 packed=$(realpath "$packed")

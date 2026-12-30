@@ -1473,6 +1473,65 @@ fn a_binding_names_what_there_is() {
     }
 }
 
+/// A hand-written binding exercises the direct path before any generated glue exists. Methods
+/// that only borrow an existing `Cache` translate, while construction still needs the wrapper's
+/// `Handle::new` operation.
+#[test]
+fn direct_slab_exports_stop_at_hidden_constructor() {
+    let folder = folder("slab");
+    let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
+    let translate = |path: &str, mut binding: Binding| {
+        binding.exports.insert(path.into(), mir2llvm::symbol(path));
+        let exports = [path.to_string()];
+        let request = Request {
+            exports: &exports,
+            binding: Some(&binding),
+            interface: Some(&interface),
+            ..Request::default()
+        };
+        mir2llvm::translate(&program, &request, &Options::default())
+    };
+    let handle = || Binding {
+        handles: ["slab::cache::Cache".into()].into_iter().collect(),
+        ..Binding::default()
+    };
+    let new = "slab::cache::impl-Cache::new";
+    let error = translate(new, handle()).expect_err("a hidden constructor has no C layout");
+    assert!(
+        error.contains("a struct needs `repr(C)`, and nothing else in it"),
+        "{error}"
+    );
+    let mut pointer = Binding::default();
+    pointer.pointers.insert("slab::cache::Cache".into());
+    let error = translate(new, pointer).expect_err("a hidden constructor is not one address");
+    assert!(
+        error.contains("it isn't one address, and nothing more"),
+        "{error}"
+    );
+    let allocated = "slab::cache::impl-Cache::allocated";
+    let module = translate(allocated, handle()).expect("a receiver method has a handle ABI");
+    assert!(
+        module
+            .text
+            .contains(&format!("@{}", mir2llvm::symbol(allocated))),
+        "{}",
+        module.text
+    );
+    let mut push = handle();
+    push.values
+        .insert("slab::arena::GroupId".into(), "[u64; 2]".into());
+    let module = translate("slab::cache::impl-Cache::push", push)
+        .expect("a receiver method can instantiate a slice borrow");
+    assert!(
+        module.text.contains(&format!(
+            "@{}",
+            mir2llvm::symbol("slab::cache::impl-Cache::push")
+        )),
+        "{}",
+        module.text
+    );
+}
+
 /// C may write to a struct that it gets by its address, which our caller may use again. LLVM copies it only for `byval`.
 #[test]
 fn c_gets_a_copy_of_a_large_struct() {
@@ -1681,6 +1740,40 @@ fn only_some_of_128_bits_calls_wide() {
     }
 }
 
+/// LLVM calls a function for a shift of 128 bits in a small function, and native helpers have none. `shifts` in `check.rs` looks at
+/// the objects.
+#[test]
+fn only_wasm32_can_be_small() {
+    let request = Request {
+        exports: &["t::f".to_string()],
+        ..Request::default()
+    };
+    let small = |target| {
+        let options = Options {
+            target,
+            is_small: true,
+            ..Options::default()
+        };
+        let mir = "fn t::f(_0: u32) -> u32 { return _0 }";
+        let own = kit::translate(mir, &request, &options);
+        let wide = mir2llvm::wide(&options).map(|it| it.text);
+        [own, wide]
+    };
+    for target in Target::ALL {
+        for made in small(target) {
+            let error = made.expect_err(target.name());
+            assert!(
+                error.contains(&format!("{} takes no `is_small`", target.name()))
+                    && error.contains("only wasm32"),
+                "{error}"
+            );
+        }
+    }
+    for made in small(Target::Wasm32) {
+        made.expect("wasm32 can be small");
+    }
+}
+
 /// `rint` rounds as the thread does. Where a processor lacks the instruction, a library brings what LLVM calls.
 #[test]
 fn a_half_goes_to_the_even_one() {
@@ -1846,17 +1939,27 @@ fn a_lookup_is_one_instruction_where_there_is_one() {
 }
 
 #[test]
-fn shipped_wide_package_matches_proven_hash() {
-    let hashes = include_str!("../../rattle/mir2llvm_wide/mir/rpkg.sha256");
-    let expected = hashes
-        .lines()
-        .find_map(|line| line.strip_suffix("  rpkg.json"))
-        .expect("the proven wide package hash names rpkg.json");
-    let actual = proof::hash_of(include_bytes!("../src/mir2llvm_wide.rpkg.json"));
-    assert_eq!(
-        actual, expected,
-        "mir2llvm's embedded wide package drifted from the proven package"
-    );
+fn shipped_runtime_packages_match_proven_hashes() {
+    for (hashes, package) in [
+        (
+            include_str!("../../rattle/mir2llvm_wide/mir/rpkg.sha256"),
+            include_bytes!("../src/mir2llvm_wide.rpkg.json").as_slice(),
+        ),
+        (
+            include_str!("../../rattle/mir2llvm_wasm_rt/mir/rpkg.sha256"),
+            include_bytes!("../src/mir2llvm_wasm_rt.rpkg.json").as_slice(),
+        ),
+    ] {
+        let expected = hashes
+            .lines()
+            .find_map(|line| line.strip_suffix("  rpkg.json"))
+            .expect("the proven package hash names rpkg.json");
+        assert_eq!(
+            proof::hash_of(package),
+            expected,
+            "embedded runtime package drifted"
+        );
+    }
 }
 
 #[test]
@@ -2007,7 +2110,7 @@ fn wide_helpers_are_what_llvm_calls() {
                 let by_address = target == Target::WindowsX64 && name.starts_with("__");
                 assert_eq!(it.contains("(ptr %a0"), by_address, "{it}");
             }
-            // Six take one number by its address, and four take two.
+            // Four conversions take one wide integer by address, and four divisions or remainders take two.
             let loads = text.matches("load i128, ptr %a").count();
             assert_eq!(loads, if target == Target::WindowsX64 { 12 } else { 0 });
             let aligned = text.lines().filter(|it| it.contains("load i128, ptr %a"));
