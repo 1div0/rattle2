@@ -646,6 +646,45 @@ fn only_what_does_the_same_is_there_once() {
     assert_eq!(run(mir, &["f"], r#"println!("{}", mir::f(5));"#), "60408\n");
 }
 
+/// Only one of these checks for zero on 32 bits, though they are laid out alike and do the same otherwise.
+#[test]
+fn what_makes_a_nonzero_is_not_shared_with_what_makes_another_type() {
+    let types = r#"
+        type core::num::nonzero::NonZero<t0, t1> { term t2 = part t1.1 variant(t2) }
+        type core::num::nonzero::InnerUsize { variant(usize) valid 1 18446744073709551615 }
+        type c::Outer { term t0 = c::Inner variant(t0) } type c::Inner { variant(usize) }
+        impl "core::num::nonzero::impl-Integer-for-usize" { trait core::num::nonzero::Integer
+            term t0 = usize term t1 = core::num::nonzero::InnerUsize part t0 part t1 }"#;
+    let terms = r#"term t0 = usize term t1 = impl "core::num::nonzero::impl-Integer-for-usize""#;
+    for body in [
+        "_1 = construct t2.0(_0) _2 = construct t3.0(_1)",
+        "_2 = intrinsic transmute<t0, t3>(_0)",
+    ] {
+        let one = format!(
+            "fn a(_0: usize) -> t3 {{ {terms} term t2 = core::num::nonzero::InnerUsize
+                term t3 = core::num::nonzero::NonZero<t0, t1> let _1: t2 let _2: t3 {body} return _2 }}"
+        );
+        let other = format!(
+            "fn b(_0: usize) -> t3 {{ {terms} term t2 = c::Inner term t3 = c::Outer let _1: t2 let _2: t3 {body} return _2 }}"
+        );
+        for functions in [format!("{one}\n{other}"), format!("{other}\n{one}")] {
+            for calls in [
+                "_1 = call a(_0) _2 = call b(_0)",
+                "_2 = call b(_0) _1 = call a(_0)",
+            ] {
+                let mir = format!(
+                    "fn f(_0: usize) -> usize {{ {terms} term t2 = core::num::nonzero::NonZero<t0, t1> term t3 = c::Outer
+                        let _1: t2 let _2: t3 {calls} return _0 }}
+                     {functions} {types}"
+                );
+                let text = translate(&mir, &["f".to_string()]).expect("a translation");
+                assert_eq!(items(&text).0, 3, "{text}");
+                assert_eq!(text.matches("rt::non_zero(").count(), 1, "{text}");
+            }
+        }
+    }
+}
+
 /// `size` of a pointer and of a word do the same on each target, so what calls them does too. Only 32 bits share either.
 #[test]
 fn functions_that_ask_for_equal_sizes_are_there_once_on_32_bits() {
