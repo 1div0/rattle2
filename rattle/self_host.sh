@@ -22,7 +22,7 @@ toolchain=$(dirname "$(command -v rustc)")
 	echo "error: no cargo beside $toolchain/rustc" >&2; exit 1
 }
 
-rm -rf "$output"/{packages,packages.sha256,first,second}
+rm -rf "$output"/{packages,packages.sha256,first,second,first.log,second.log}
 rattle/packages.sh "$output/packages" >&2
 (cd "$output/packages" && sha256sum ./*) >"$output/packages.sha256"
 cat "$output/packages.sha256"
@@ -35,8 +35,19 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/first" "$work/in-a-longer-folder/second"
-TMPDIR=$work/first rattle/bootstrap-arm64.sh "$output/packages" "$output/first"
-PATH=$toolchain:$PATH TMPDIR=$work/in-a-longer-folder/second rattle/bootstrap-arm64.sh "$output/packages" "$output/second"
+# At once, as most of a build is one thread of rustc. Each has a log, which it shows if it fails.
+build() {
+	rattle/bootstrap-arm64.sh "$output/packages" "$output/$1" >"$output/$1.log" 2>&1 || {
+		cat "$output/$1.log" >&2; return 1
+	}
+	grep -E '^[0-9a-f]{64} ' "$output/$1.log"
+}
+TMPDIR=$work/first build first &
+first=$!
+status=0
+PATH=$toolchain:$PATH TMPDIR=$work/in-a-longer-folder/second build second || status=$?
+wait "$first" || status=$?
+[ "$status" = 0 ] || exit "$status"
 cmp "$output/first" "$output/second" || {
 	echo "error: two builds of the compiler from the same packages differ" >&2; exit 1
 }
