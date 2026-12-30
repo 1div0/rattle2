@@ -221,8 +221,10 @@ if rattle/snek.sh toolchain --can-prove; then
   # Elsewhere, an edit of one of our tools has `mir2llvm` compile it again, with the LLVM of its shell.
   if [ "$(uname -m)" = x86_64 ]; then
     rattle/snek.sh prove --check
+    rattle/snek.sh prove --tests klaw
   else
     nix/with-llvm.sh rattle/snek.sh prove --check
+    nix/with-llvm.sh rattle/snek.sh prove --tests klaw
   fi
   # Each `**Proven**` row has to be about a crate that this proved, with exactly the axioms that it took.
   rattle/snek.sh status --json > .tmp/status.json
