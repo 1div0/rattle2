@@ -5,7 +5,8 @@
 #
 # It writes the packages to OUTPUT/packages, and compares them with REFERENCE, the `packages.sha256` that this wrote on another host
 # from the same commit. Then it builds the compiler from them twice, as OUTPUT/first and OUTPUT/second, which have to be the same file.
-# The second build has a longer temporary folder and the toolchain's own Cargo, so it takes nothing from a build cache.
+# The second build has a longer temporary folder, a Cargo home and a target folder of its own, and the toolchain's own Cargo without
+# a wrapper. So it takes nothing from a build cache.
 # Run it in the shell that `bootstrap-arm64.sh` needs. Two hosts of different systems never give the same compiler, only the same packages.
 set -euo pipefail
 
@@ -15,7 +16,13 @@ set -euo pipefail
 mkdir -p "$1"
 output=$(realpath "$1")
 reference=
-[ $# = 1 ] || reference=$(realpath "$2")
+# Read now, as it may be the file that this run replaces.
+if [ $# = 2 ]; then
+	reference=$(<"$2")
+	[ -n "$reference" ] || {
+		echo "error: $2 is empty" >&2; exit 1
+	}
+fi
 cd "$(dirname "$0")/.."
 toolchain=$(dirname "$(command -v rustc)")
 [ -x "$toolchain/cargo" ] || {
@@ -27,8 +34,8 @@ rattle/packages.sh "$output/packages" >&2
 (cd "$output/packages" && sha256sum ./*) >"$output/packages.sha256"
 cat "$output/packages.sha256"
 if [ -n "$reference" ]; then
-	diff "$reference" "$output/packages.sha256" || {
-		echo "error: the packages differ from those of $reference" >&2; exit 1
+	diff - "$output/packages.sha256" <<<"$reference" || {
+		echo "error: the packages differ from those of $2" >&2; exit 1
 	}
 fi
 
@@ -45,7 +52,12 @@ build() {
 TMPDIR=$work/first build first &
 first=$!
 status=0
-PATH=$toolchain:$PATH TMPDIR=$work/in-a-longer-folder/second build second || status=$?
+(
+	unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
+	export PATH=$toolchain:$PATH TMPDIR=$work/in-a-longer-folder/second
+	export CARGO_HOME=$TMPDIR/cargo CARGO_TARGET_DIR=$TMPDIR/target
+	build second
+) || status=$?
 wait "$first" || status=$?
 [ "$status" = 0 ] || exit "$status"
 cmp "$output/first" "$output/second" || {

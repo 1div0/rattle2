@@ -23,8 +23,6 @@ case "$(uname -s)" in
 Darwin)
 	target=$(rustc --print host-tuple)
 	link_args=()
-	sysroot=$(rustc --print sysroot)
-	cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
 	;;
 Linux)
 	target=aarch64-unknown-linux-musl
@@ -55,15 +53,14 @@ git init -q "$work/source"
 git -C "$work/source" fetch -q --depth 1 https://github.com/kixel-ai/rattle "$commit"
 git -C "$work/source" checkout -q FETCH_HEAD
 
-if [ "$(uname -s)" = Darwin ]; then
-	# Rust's messages have fixed names for these folders, so that a compiler made in another one has the same bytes. AnTT keeps
-	# a hash of the flags that Cargo has, and the paths of this run would change it. So only rustc gets these.
-	mkdir "$work/bin"
-	printf '#!/bin/bash\nexec %q "$@" %q %q %q\n' "$(command -v rustc)" \
-		"--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$sysroot=/rust" \
-		"--remap-path-prefix=$(realpath "$work/source")=/rattle" >"$work/bin/rustc"
-	chmod +x "$work/bin/rustc"
-fi
+# Rust's messages have fixed names for these folders, so that a compiler made in another one has the same bytes. AnTT keeps a hash
+# of the flags that Cargo has, and the paths of this run would change it. So only rustc gets these.
+mkdir "$work/bin"
+printf '#!%s\nexec %q "$@" %q %q %q\n' "$BASH" "$(command -v rustc)" \
+	"--remap-path-prefix=$(realpath -m "${CARGO_HOME:-$HOME/.cargo}")=/cargo" \
+	"--remap-path-prefix=$(rustc --print sysroot)=/rust" \
+	"--remap-path-prefix=$(realpath "$work/source")=/rattle" >"$work/bin/rustc"
+chmod +x "$work/bin/rustc"
 (cd "$work/source/rattle" && PATH=$work/bin:$PATH TARGET=$target bootstrap/build-static.sh "$bootstrap/antt.shims" "$work/libantt.a") >&2
 # The first of what may differ between two builds.
 sha256sum "$work/libantt.a" >&2
