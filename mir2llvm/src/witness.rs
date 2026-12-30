@@ -12,7 +12,7 @@ impl<'p> UnprovedProgram<'p> {
         Self(program)
     }
 
-    /// Takes the word of a test or a measurement, whose answers something else checks. Nothing that ships may call this: a fact that
+    /// Takes the word of a test or a measurement, whose answers something else checks. Clippy refuses it in `snek`: a fact that
     /// doesn't hold is undefined behaviour.
     pub fn assume_proven_for_testing(self) -> ProvenProgram<'p> {
         ProvenProgram(self.0)

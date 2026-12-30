@@ -38,9 +38,9 @@ fn drifted(folder: &Path) -> Result<(), String> {
             "conflicting types for 'mir2llvm_sys_read'",
         ),
         (
-            "mir2llvm_sys_bind(",
-            "mir2llvm_sys_bound(",
-            "no previous prototype for function 'mir2llvm_sys_bind'",
+            "mir2llvm_sys_close(",
+            "mir2llvm_sys_closed(",
+            "no previous prototype for function 'mir2llvm_sys_close'",
         ),
     ] {
         let header = hosted::HEADER.replace(before, after);
