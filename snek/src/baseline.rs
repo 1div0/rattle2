@@ -59,21 +59,6 @@ pub fn load(
     load_hash(&output.stdout, cache, mir_url)
 }
 
-/// Load a baseline from an unpacked crate archive directory.
-pub fn load_from_archive(
-    archive: &Path,
-    crate_path: &Path,
-    cache: &Path,
-    mir_url: Option<&str>,
-) -> Result<Baseline> {
-    let path = archive.join(crate_path).join("mir/rpkg.sha256");
-    match fs::read(&path) {
-        Ok(bytes) => load_hash(&bytes, cache, mir_url),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Baseline::Missing),
-        Err(error) => Err(error).with_context(|| format!("can't read {}", path.display())),
-    }
-}
-
 fn is_hash(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|it| it.is_ascii_hexdigit())
 }
@@ -131,7 +116,7 @@ fn load_hash(hash_file: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Ba
 }
 
 /// The same loader for an already available package object.
-pub fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
+fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
     let version = schema_version(bytes)?;
     if version == 1 {
         return Ok(Baseline::First(
@@ -173,18 +158,5 @@ mod test {
     fn schema_1_is_read_by_its_own_reader() {
         let error = load_bytes(br#"{"schema_version":1}"#).expect_err("it has no program");
         assert!(!error.to_string().contains("only reads"), "{error}");
-    }
-
-    #[test]
-    fn missing_archive_baseline_is_reported() {
-        let archive = tempfile::tempdir().expect("temporary archive");
-        let result = load_from_archive(
-            archive.path(),
-            Path::new("missing-crate"),
-            archive.path(),
-            None,
-        )
-        .expect("missing baseline is not an error");
-        assert!(matches!(result, Baseline::Missing));
     }
 }

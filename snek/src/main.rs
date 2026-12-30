@@ -12,7 +12,8 @@
 )]
 
 mod affected;
-pub mod baseline;
+#[cfg(feature = "ffi")]
+mod baseline;
 mod bundle;
 #[cfg(feature = "llvm")]
 mod c;

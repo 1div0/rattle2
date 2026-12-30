@@ -1,4 +1,5 @@
 //! Offline publication checks with platform commands replaced by deterministic stubs.
+#![cfg(feature = "ffi")]
 
 use base64::Engine as _;
 use flate2::{Compression, write::GzEncoder};
