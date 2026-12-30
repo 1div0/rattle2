@@ -4,7 +4,7 @@
 
 **Why it went:** it was good for small code and bad for MoQ's cores.
 
-- **Small code was small, and fast enough.** `varint` and `comb` took 37% and 18% of the bytes of `mir2rs`'s WebAssembly. Reading a varint was no slower than handwritten JavaScript, though three times slower than WebAssembly.
+- **Small code was small, and fast enough.** `varint` and [`comb`](https://github.com/kixel-ai/snek/tree/11b69a72d/rattle/comb), Opus's pitch filter, took 37% and 18% of the bytes of `mir2rs`'s WebAssembly. Reading a varint was no slower than handwritten JavaScript, though three times slower than WebAssembly.
 - **Large crates were neither.** `moq_wire` and `moq_auth` were twice as large as from the WebAssembly GC backend or more, and took 17 times as long or more, [as measured](https://github.com/kixel-ai/snek/blob/7788aba7d/docs/mir2wasmgc.md#sizes-and-times). `moq_route` was [14.7 MB of TypeScript](https://github.com/kixel-ai/snek/issues/390) before a bundler had it.
 - **Loops over samples were far off:** `comb` took 5 times as long as WebAssembly in V8, and [a filterbank of AAC](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/aac_bits_spike/README.md#on-the-web) 240 times.
 - **Its boundary had holes.** An export trusted what it got: [a slice could overlap a `&mut`, and a `&str` could be no UTF-8](https://github.com/kixel-ai/snek/issues/370). The proof takes both for granted. The [wasm32 binding](mir2llvm.md#for-the-web) checks both.
