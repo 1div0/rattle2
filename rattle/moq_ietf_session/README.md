@@ -95,5 +95,7 @@ As with [`moq_session`](../moq_session/README.md#sessions), the two sides do not
 - **Fetches and TRACK_STATUS** are refused as NOT_SUPPORTED. The stream of a fill is reset after its header, so a subscriber that asks `moq-net`'s way for the group under way gets the next one.
 - **Range filters** are refused as INVALID_FILTER.
 - **Subgroups:** it sends each group whole, as subgroup 0. It stops a stream with another subgroup, or one that lacks the group's first object, and that group is lost.
-- **Datagrams, timestamps and compression:** the properties of an object, which have its timestamp, are read past.
+- **Datagrams, timestamps and compression:** a track that has a timescale or is compressed is refused. The properties of single objects are read past.
+- **Tokens:** it sends none and ignores a peer's, so it doesn't check what a peer may do.
+- **Groups that won't come:** the draft has no message for one, so a reader waits for it until the track ends.
 - **Drafts before 23.**
