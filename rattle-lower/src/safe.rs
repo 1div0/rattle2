@@ -85,6 +85,7 @@ pub struct Named<'p> {
     pub ty: Id,
     pub path: String,
     pub module: Option<String>,
+    /// What each language calls it: the end of its path, or what `[rs.types]` says. No other type of the module has it.
     pub name: String,
     pub shape: &'p Shape,
     pub kind: Rc<Kind>,
@@ -274,12 +275,60 @@ pub(crate) fn prepare<'p>(
             .map_err(|error| format!("can't export the type {name}: {error}"))?;
         exports.named.push(named);
     }
+    check_types(source, &exports.named)?;
     for (id, it) in exports.functions() {
         exports
             .check_boundary(id, true)
             .map_err(|error| format!("can't export {}: {error}", it.path))?;
     }
     Ok(builder.entries)
+}
+
+/// Checks the names of the types, of which each module has one namespace.
+fn check_types(source: &Library, named: &[Named]) -> Result<()> {
+    let aliases = source.types();
+    if source.is_whole()
+        && let Some(path) = aliases
+            .keys()
+            .find(|path| !named.iter().any(|it| it.path == **path))
+    {
+        return Err(format!(
+            "`[rs.types]` has {path}, which none of the crate's exports uses"
+        ));
+    }
+    let of = |it: &Named| match &it.module {
+        Some(name) => format!(" of the module `{name}`"),
+        None => String::new(),
+    };
+    let mut names: HashMap<(&Option<String>, &str), &Named> = HashMap::new();
+    for it in named {
+        if let Some(other) = names.insert((&it.module, &it.name), it) {
+            return Err(format!(
+                "can't export {} and {}, which have one name in Rust{}. `[rs.types]` can give each its own",
+                other.path,
+                it.path,
+                of(it)
+            ));
+        }
+    }
+    // Rust and the foreign bindings call a borrow of `T` a `TRef`. Whether they write one of this type, only they know.
+    for it in named {
+        let lender = it.name.strip_suffix("Ref");
+        if let Some(lender) = lender.and_then(|name| names.get(&(&it.module, name)))
+            && [&it.path, &lender.path]
+                .iter()
+                .any(|it| aliases.contains_key(*it))
+        {
+            return Err(format!(
+                "can't export {} as `{}`{}, which is what a borrow of {} is called",
+                it.path,
+                it.name,
+                of(it),
+                lender.path
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl<'p> Builder<'_, 'p> {
@@ -388,10 +437,11 @@ impl<'p> Builder<'_, 'p> {
         } else {
             Vec::new()
         };
+        let alias = self.source.types().get(&path);
         Ok(Named {
             ty: id,
+            name: alias.map_or(name, String::as_str).to_owned(),
             path,
-            name: name.into(),
             module: self.source.modules().name(at).map(str::to_owned),
             shape,
             kind,

@@ -28,6 +28,7 @@ role = "tool"
 inputs = [
   "rattle/boundary/mir/rpkg.sha256",
   "rattle/boundary/snek.toml",
+  "rattle/boundary/stand-ins.axioms",
   "rattle/kodecs_h264/mir/rpkg.sha256",
   "rattle/kodecs_h264/snek.toml",
   "rattle/loudness/mir/rpkg.sha256",
@@ -38,4 +39,5 @@ inputs = [
   "rattle/slab/snek.toml",
   "rattle/wire_simd/mir/rpkg.sha256",
   "rattle/wire_simd/snek.toml",
+  "stand-ins/src/codec.rs",
 ]

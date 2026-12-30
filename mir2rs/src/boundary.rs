@@ -9,16 +9,11 @@ use rattle_lower::library::LIBRARY;
 use rattle_lower::mono::{Dispatch, Purpose};
 use rattle_lower::safe::{Conversion, Inspect, Kind, Part, Value};
 use rattle_lower::stand_ins::CONDITIONAL;
+use snek_manifest::TAKEN_TYPES;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
-
-/// What the wrappers' own code uses.
-const TAKEN: [&str; 16] = [
-    "Option", "Some", "None", "Result", "Ok", "Err", "TryFrom", "From", "Drop", "Send", "Sync",
-    "Copy", "Clone", "Self", "Vec", "String",
-];
 
 const LINEAR: &str = "it is linear, and safe Rust can forget a value. Give it `Copy` or `Drop`";
 
@@ -83,17 +78,10 @@ impl Emitter<'_, '_> {
                 .map_err(|error| format!("can't export {path}: {error}"))?;
             self.modules.texts[at] += &text;
         }
-        let named = &self.unit.exports.named;
-        for (index, it) in named.iter().enumerate() {
+        for it in &self.unit.exports.named {
             let (name, id, at) = (&it.name, it.ty, self.modules.index(&it.module)?);
             self.modules.at = at;
-            if let Some(other) = named[..index]
-                .iter()
-                .find(|other| other.module == it.module && other.name == it.name)
-            {
-                return Err(self.one_name(other.ty, id, at)?);
-            }
-            if TAKEN.contains(&name.as_str()) || !names[at].insert(name.clone()) {
+            if TAKEN_TYPES.contains(&name.as_str()) || !names[at].insert(name.clone()) {
                 let of = self.modules.of(at);
                 return Err(format!("can't export a type{of} that is called {name}"));
             }
@@ -115,15 +103,6 @@ impl Emitter<'_, '_> {
             self.modules.texts[at] += &text;
         }
         Ok(())
-    }
-
-    /// Why a module can't have both of these types.
-    pub fn one_name(&self, one: Id, two: Id, module: usize) -> Result<String> {
-        let [one, two] = [self.path_of(one)?, self.path_of(two)?];
-        let of = self.modules.of(module);
-        Ok(format!(
-            "can't export {one} and {two}, which have one name in Rust{of}"
-        ))
     }
 
     /// A closure in MIR must agree with the identities printed from the compiler’s ItemIds.

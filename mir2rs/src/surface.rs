@@ -227,10 +227,9 @@ impl Emitter<'_, '_> {
                 let err = self.incoming(err, own_err, "it")?;
                 format!("match {place} {{ Ok(it) => {ty}::v0({ok}), Err(it) => {ty}::v1({err}) }}")
             }
-            Surface::Named { name, .. } => {
+            Surface::Named { .. } => {
                 if self.is_value(id) {
-                    let name = self.converter(name, "into_mir");
-                    let name = self.modules.named(&name, &self.path_of(id)?);
+                    let name = self.converter_of(id, "into_mir")?;
                     return Ok(format!("{name}({place})"));
                 }
                 match self.unit.is_copy(id)? {
@@ -355,12 +354,11 @@ impl Emitter<'_, '_> {
                 let err = self.incoming_shared(err, own_err, "it")?;
                 format!("match {place} {{ Ok(it) => {ty}::v0({ok}), Err(it) => {ty}::v1({err}) }}")
             }
-            Surface::Named { name, .. } if self.is_value(id) => {
+            Surface::Named { .. } if self.is_value(id) => {
                 if !self.shared.contains(&id) {
                     self.shared.push(id);
                 }
-                let name = self.converter(name, "ref_into_mir");
-                let name = self.modules.named(&name, &self.path_of(id)?);
+                let name = self.converter_of(id, "ref_into_mir")?;
                 format!("{name}({place})")
             }
             _ => return Err(only_a_parameter(surface)),
@@ -440,13 +438,12 @@ impl Emitter<'_, '_> {
                     "{{ let it: {ty} = {value}; match rt::Enum::variant_of(&it) {{ 0 => Ok({ok}), _ => Err({err}) }} }}"
                 )
             }
-            Surface::Named { name, .. } => {
+            Surface::Named { .. } => {
                 if self.is_value(id) {
-                    let name = self.converter(name, "from_mir");
-                    let name = self.modules.named(&name, &self.path_of(id)?);
+                    let name = self.converter_of(id, "from_mir")?;
                     return Ok(format!("{name}({value})"));
                 }
-                let name = self.modules.named(name, &self.path_of(id)?);
+                let name = self.modules.named(&self.path_of(id)?);
                 let value = match self.unit.is_copy(id)? {
                     true => value.to_string(),
                     false => format!("core::cell::UnsafeCell::new({value})"),
@@ -460,7 +457,7 @@ impl Emitter<'_, '_> {
                 }
                 // rustc has the lifetimes of a type of the crate from where the reference goes.
                 let name = match &**target {
-                    Surface::Named { name, .. } => self.modules.named(name, &self.path_of(own)?),
+                    Surface::Named { .. } => self.modules.named(&self.path_of(own)?),
                     _ => self.modules.rust(target),
                 };
                 match is_mut {

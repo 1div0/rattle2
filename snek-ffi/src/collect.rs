@@ -322,6 +322,13 @@ impl<'a> Collector<'a> {
         self.unit.exports.named.iter().find(|it| it.path == path)
     }
 
+    /// What the type at this path is called, which `[rs.types]` may say.
+    fn name(&self, path: &str) -> Result<&'a str> {
+        let made = self.made(path);
+        let made = made.ok_or_else(|| format!("{path} isn't one of the crate's types"))?;
+        Ok(&made.name)
+    }
+
     /// The path of a method of a type.
     fn below(&self, owner: &Type, name: &str) -> Vec<String> {
         let path = self.api.path(owner).cloned().unwrap_or_default();
@@ -743,7 +750,8 @@ impl<'a> Collector<'a> {
             None => it.to.clone(),
             Some(error) => Surface::Result(Box::new(it.to.clone()), Box::new(error.clone())),
         };
-        if let Surface::Named { name, .. } = &it.to {
+        if let Surface::Named { path, .. } = &it.to {
+            let name = self.name(path)?;
             let fallible = it.error.is_some();
             let (verb, docs) = match fallible {
                 true => ("try_from", format!("A `{name}` of `value`, if it is one.")),
@@ -763,9 +771,13 @@ impl<'a> Collector<'a> {
         let (Surface::Named { .. }, None) = (&it.from, &it.error) else {
             return Err("neither is one of the crate's own types, passed by value".into());
         };
+        // `ty` refused it above if it has a type that the crate doesn't.
+        let made = it
+            .to
+            .rust_with(&|name, path| self.name(path).unwrap_or(name).to_owned());
         let function = self.finish(Raw {
             path: self.below(&from, &join("into", &snake(&self.key(&to)))),
-            docs: format!("What `{}` makes of it.", it.to.rust()),
+            docs: format!("What `{made}` makes of it."),
             receiver: Some(it.from.clone()),
             params: Vec::new(),
             result,
