@@ -64,7 +64,8 @@ pub fn refused(folder: &Path, caller: Caller) -> Result<Vec<String>> {
     Ok(all.refused)
 }
 
-fn refused_for_library(
+/// The exports of this library that the `snek.toml` of a crate that it has says the caller doesn't get.
+pub fn refused_for_library(
     source: &rattle_lower::library::Library,
     caller: Caller,
 ) -> Result<Vec<String>> {
@@ -134,11 +135,13 @@ pub fn from_source(
             } else {
                 BTreeSet::new()
             };
-            (all.parts, panicking, all.async_functions)
+            let mut tasks = all.async_functions;
+            if caller == Caller::Python {
+                tasks.retain(|it| !all.refused_by_python.contains(it));
+            }
+            (all.parts, panicking, tasks)
         };
-        if caller == Caller::C {
-            crate::collect::asynchronous(&mut api, &sources, &tasks)?;
-        }
+        crate::collect::asynchronous(&mut api, &sources, &tasks)?;
         sources.parts = parts;
         sources.poll = all.poll;
         api.of_rattle(matches!(caller, Caller::C | Caller::JavaScript));
