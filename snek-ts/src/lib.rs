@@ -17,6 +17,8 @@ pub struct Function<'a> {
     pub call: &'a str,
     pub parameters: Vec<Parameter>,
     pub result: usize,
+    /// Whether it gives a promise of that, and takes an `AbortSignal` after its parameters.
+    pub is_async: bool,
 }
 
 pub enum Parameter {
@@ -367,6 +369,7 @@ pub fn generate<'a>(
         "NumericArray",
         "BufferSource",
         "Promise",
+        "AbortSignal",
     ]
     .into_iter()
     .chain(TypedArray::ALL.map(TypedArray::name))
@@ -542,9 +545,14 @@ pub fn generate<'a>(
                 };
                 Ok::<_, String>(format!("arg{at}: {ty}"))
             })
+            .chain(function.is_async.then(|| Ok("signal?: AbortSignal".into())))
             .collect::<Result<Vec<_>, _>>()?
             .join(", ");
-        let signature = format!("({params}): {}", all.output(function.result)?);
+        let result = all.output(function.result)?;
+        let signature = match function.is_async {
+            true => format!("({params}): Promise<{result}>"),
+            false => format!("({params}): {result}"),
+        };
         let mut path = vec![namespace];
         if let Some((owner, method)) = function.call.split_once("::") {
             let (module, _) = function
