@@ -43,29 +43,60 @@ pub struct Kind {
     /// None if no language got that far.
     pub language: Option<Language>,
     pub stage: Stage,
-    /// The words of the reason, for a stage whose reasons are sentences of ours. What a compiler or a program says has too much of the case.
+    /// The words of the reason, without the names, numbers and types of the case: such as those of one error of a compiler, or
+    /// what AddressSanitizer calls a mistake. So a smaller case never has another failure of the same stage instead.
     pub words: String,
 }
 
 impl Kind {
-    fn new(language: Option<Language>, stage: Stage, why: &str) -> Kind {
-        let words = match stage {
-            Stage::Bind | Stage::Validate => {
-                // Between those are only names and types.
-                let line = why.lines().next().unwrap_or_default().split('`').step_by(2);
-                let words = line.flat_map(|it| it.split([' ', ':']));
-                let is_word =
-                    |it: &&str| !it.is_empty() && it.chars().all(|it| it.is_ascii_lowercase());
-                words.filter(is_word).collect::<Vec<_>>().join(" ")
-            }
-            Stage::Rattle | Stage::Compile | Stage::Run => String::new(),
+    pub fn new(language: Option<Language>, stage: Stage, why: &str) -> Kind {
+        let line = match stage {
+            Stage::Validate => why.lines().next().unwrap_or_default(),
+            // The first line has the command. A sanitizer's says more than what a program made of it.
+            Stage::Rattle | Stage::Bind | Stage::Compile | Stage::Run => told(why),
         };
+        // Between those are only names and types.
+        let words = line.split(['`', '"']).step_by(2);
+        let words = words.flat_map(|it| it.split([' ', ':', ',', '(', ')', ';']));
+        let is_word = |it: &&str| {
+            it.starts_with("SIG")
+                || it.contains(|it: char| it.is_ascii_lowercase())
+                    && it.chars().all(|it| it.is_ascii_lowercase() || it == '-')
+        };
+        let words = words.filter(is_word).collect::<Vec<_>>().join(" ");
         Kind {
             language,
             stage,
             words,
         }
     }
+}
+
+/// The line that says what went wrong, of all that a command wrote.
+fn told(why: &str) -> &str {
+    let line = |marks: &[&str]| {
+        why.lines()
+            .find(|line| marks.iter().any(|it| line.contains(it)))
+    };
+    line(&[
+        "AddressSanitizer: ",
+        "LeakSanitizer: ",
+        "ERROR in native method",
+        "WARNING in native method",
+    ])
+    .or_else(|| line(&["not refused as", "accepted, though"]))
+    .or_else(|| {
+        line(&[
+            "error:",
+            "Error:",
+            "panic:",
+            "Fatal error",
+            "ssert",
+            "Exception",
+        ])
+    })
+    .or_else(|| why.lines().next())
+    .unwrap_or_default()
 }
 
 #[derive(Debug)]

@@ -14,13 +14,14 @@ const json = readFileSync(`${folder}/index.json`, "utf8");
 const table = JSON.parse(json);
 const api = kind === "node" ? await module.load() : await module.instantiate(readFileSync(`${folder}/index.wasm`), json);
 
+// What the error of each has to say, so that a call refused for another reason is a failure.
 const WHY = {
-	moved: ["moved handle"],
-	freed: ["moved handle"],
-	borrowed: ["borrow"],
-	outlived: ["expired borrow"],
-	null: ["handle"],
-	tag: ["variant", "invalid scalar", "handle"],
+	moved: "moved handle",
+	freed: "moved handle",
+	borrowed: kind === "node" ? "is a handle that is borrowed" : "object is also borrowed",
+	outlived: "expired borrow",
+	null: "foreign or moved handle",
+	tag: "wrong variant or arity",
 };
 
 const description = kind === "node" ? described(table) : table;
@@ -31,22 +32,20 @@ const functions = new Map(description.functions.map((it) => [it.call, it]));
 function refused({ misuse, call, at, args }) {
 	const fn = functions.get(call);
 	if (!fn) throw new Error(`missing export for ${call}`);
+	// All others are right, and an error of theirs is none of the misuse's.
+	const given = misuse === "outlived" ? [] : args.map((json, i) => i === at ? null : values.argument(fn.parameters[i], json).given[0]);
 	const run = () => {
 		// Only its own bytes are the caller's to pass, so what a call lent is read instead.
 		if (misuse === "outlived") return api.copyOut(objects.get(args[at].object));
-		const given = args.map((json, i) => {
-			if (i !== at) return values.argument(fn.parameters[i], json).given[0];
-			if (misuse === "null") return null;
-			if (misuse === "tag") return api.make(fn.parameters[i].of, "NoVariant");
-			return objects.get(json.object);
-		});
+		if (misuse === "tag") given[at] = api.make(fn.parameters[at].of, "NoVariant");
+		else if (misuse !== "null") given[at] = objects.get(args[at].object);
 		return api.call(fn.export, ...given);
 	};
 	let gave;
 	try {
 		gave = run();
 	} catch (error) {
-		if (error instanceof TypeError && WHY[misuse].some((it) => error.message.includes(it))) return;
+		if (error instanceof TypeError && error.message.includes(WHY[misuse])) return;
 		throw new Error(`not refused as ${misuse}: ${error.stack}`);
 	}
 	throw new Error(`accepted, though ${misuse}: ${gave}`);

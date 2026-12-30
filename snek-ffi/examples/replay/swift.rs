@@ -3,7 +3,7 @@ use crate::walk::{
     Answer, Language, Misuse, Part, Recorded, Refused, Reply, Result, Shape, Text, Walk,
 };
 use snek_ffi::abi::Abi;
-use snek_ffi::ir::{Arg, Closure, Function, Type};
+use snek_ffi::ir::{Arg, Closure, Form, Function, Int, Type};
 use snek_ffi::swift::{Names, field};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -41,21 +41,19 @@ func bytes(_ hex: String) -> [UInt8] {
     return values
 }
 
-func same(_ value: BytesRef, _ expected: [UInt8]) -> Bool {
+"#,
+    );
+    // A crate without a `Vec<u8>` has no such types.
+    if (abi.api.objects.iter()).any(|it| it.form == Form::List(Type::Int(Int::U8))) {
+        out += "func same(_ value: BytesRef, _ expected: [UInt8]) -> Bool {
     try! value.withSpan { $0.withUnsafeBufferPointer { $0.elementsEqual(expected) } }
 }
 func same(_ value: borrowing BytesMut, _ expected: [UInt8]) -> Bool {
     try! value.withMutableSpan { $0.span.withUnsafeBufferPointer { $0.elementsEqual(expected) } }
 }
-
-"#,
-    );
-    if abi
-        .api
-        .objects
-        .iter()
-        .any(|it| it.form == snek_ffi::ir::Form::String)
-    {
+";
+    }
+    if abi.api.objects.iter().any(|it| it.form == Form::String) {
         out += "func same(_ value: SnekStringRef, _ expected: [UInt8]) -> Bool { try! value.withSpan { $0.withUnsafeBufferPointer { $0.elementsEqual(expected) } } }\n";
     }
     out += "@main @MainActor struct Replay {\n";

@@ -91,6 +91,45 @@ fn it_finds_the_one_call_that_matters() {
     assert!(given.filter(|it| matches!(it, Arg::Object(_))).count() <= 1);
 }
 
+/// A smaller case may not have another failure of the same stage, but other names, numbers and types.
+#[test]
+fn it_tells_failures_apart() {
+    let run = |why: &str| check::Kind::new(Some(Language::C), Stage::Run, why);
+    let asan = |what: &str, at: u32| {
+        run(&format!(
+            "\"/tmp/{at}/replay\": exit status: 1\n==={at}==ERROR: AddressSanitizer: {what} on address 0x{at:x}\nTypeError: f{at}"
+        ))
+    };
+    let all = [
+        asan("heap-use-after-free", 1),
+        asan("heap-buffer-overflow", 1),
+        run("replay: exit status: 1\n==1==ERROR: LeakSanitizer: detected memory leaks"),
+        run("replay: signal: 6 (SIGABRT) (core dumped)"),
+        run("replay: signal: 11 (SIGSEGV) (core dumped)"),
+        run("node: exit status: 1\nError: accepted, though moved: 1"),
+        run("node: exit status: 1\nError: accepted, though freed: 1"),
+        run("node: exit status: 1\nError: not refused as moved: TypeError: expired borrow"),
+    ];
+    for (n, it) in all.iter().enumerate() {
+        assert!(!all[..n].contains(it), "{it:?}");
+    }
+    assert_eq!(
+        asan("heap-use-after-free", 1),
+        asan("heap-use-after-free", 22)
+    );
+    let compile = |why: &str| check::Kind::new(Some(Language::Swift), Stage::Compile, why);
+    let undeclared = |name: &str| {
+        compile(&format!(
+            "swiftc: exit status: 1\na.swift:3:9: error: cannot find '{name}' in scope"
+        ))
+    };
+    assert_eq!(undeclared("H0"), undeclared("f7"));
+    assert_ne!(
+        undeclared("H0"),
+        compile("swiftc: exit status: 1\na.swift:3:9: error: missing return")
+    );
+}
+
 #[test]
 fn it_says_what_is_wrong_with_its_arguments() {
     let given = |words: &str| arguments(&words.split(' ').map(str::to_owned).collect::<Vec<_>>());
@@ -170,4 +209,31 @@ fn finds_a_mistake_that_nobody_refuses() {
             *text = text.replace(right, "item.loan = null;\n\t\t\t\t\tmoved.push(item);");
         }
     });
+}
+
+/// A shrunk crate may have no bytes, and then the bindings have no type for them. What calls those can't name one either.
+#[test]
+#[ignore = "it needs what `run.sh --test` has"]
+fn calls_a_crate_without_bytes() {
+    let count = |case: &Case| {
+        let files = case.files();
+        let api = files.iter().find(|it| it.0.ends_with("api.rt")).unwrap();
+        let public = api.1.lines().filter(|it| it.trim().starts_with("pub "));
+        public.map(|it| it.matches("u8").count()).sum::<usize>()
+    };
+    let without = |mut case: Case| {
+        while count(&case) > 0 {
+            let all = shrink::smaller(&case);
+            case = all.into_iter().find(|it| count(it) < count(&case))?;
+        }
+        Some(case)
+    };
+    let case = cases().find_map(without).unwrap();
+    let root = std::fs::canonicalize("..").unwrap();
+    let folder = root.join(".tmp/fuzz/control-bytes");
+    let setup = Setup::new(root, folder.clone(), Language::ALL.into(), None).unwrap();
+    if let Err(it) = setup.check(&case, None) {
+        panic!("{it}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
 }
