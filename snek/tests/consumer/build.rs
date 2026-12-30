@@ -239,7 +239,7 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
         // Only `snek prove --tests` reads these, so the ledger lacks them.
         .filter(|path| {
             let path = path.strip_suffix(".antt").unwrap_or(path);
-            path.split('/').all(|it| it != "ForTests")
+            path.starts_with("src/") || path.split('/').all(|it| it != "ForTests")
         })
         .collect::<std::collections::BTreeSet<_>>();
     let mut matched = false;

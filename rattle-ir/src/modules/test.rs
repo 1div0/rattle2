@@ -145,7 +145,7 @@ fn for_tests_paths_match_rattle() {
     for (path, expected) in [
         ("proofs/ForTests.antt", true),
         ("proofs/ForTests/Sub.antt", true),
-        ("src/ForTests/Helper.rt", true),
+        ("src/ForTests/Helper.rt", false),
         ("specs/ForTests.antt", true),
         ("lemmas/ForTests/L.antt", true),
         ("proofs/sub/ForTests.antt", true),

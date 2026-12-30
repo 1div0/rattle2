@@ -32,6 +32,8 @@ def each(option, them):
 
 
 def is_for_tests(path):
+    if path.startswith("src/"):
+        return False
     components = path.split("/")
     final = components[-1]
     if final.endswith(".antt"):
@@ -148,7 +150,7 @@ def spoil(plan, chain, needs):
     elif kind == 1:
         one.files.remove(file)
     elif kind == 2:
-        one.files.append([random.choice(["src/new.rt", "specs/New.antt", "proofs/New.antt", "lemmas/N", "README.md"]), bytes(32), False])
+        one.files.append([random.choice(["src/new.rt", "specs/New.antt", "proofs/New.antt", "proofs/ForTests/New.antt", "src/ForTests/new.rt", "lemmas/N", "README.md"]), bytes(32), False])
     elif kind == 3:
         one.is_foreign = True
     elif kind == 4:
@@ -182,6 +184,7 @@ def case():
     for at in range(count):
         is_last = at + 1 == count and as_program
         paths = ["src/lib.rt", "src/a/b.rt", "lemmas/L.antt", "proofs/Impls/F.antt", "proofs/Lib.antt", "specs/Lib.antt", "snek.toml"]
+        paths += ["lemmas/ForTests/L.antt", "proofs/ForTests.antt", "proofs/ForTestsExtra.antt", "proofs/Impls/ForTests.antt", "src/ForTests/a.rt"]
         paths = [it for it in paths if it == "src/lib.rt" or some(0.7)] + ["src/main.rt"] * is_last
         one = Crate(f"c{at}", paths, [it.name for it in chain], ["snek.toml"] if some(0.3) else ())
         chain.append(one)

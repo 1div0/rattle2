@@ -767,7 +767,7 @@ impl Sources<'_> {
         // The folder of a crate can have any name, so only the path in it says which files are for tests.
         let outside: BTreeMap<_, _> = outside
             .flat_map(|it| {
-                let place = it.from.place();
+                let place = format!("{}/", it.from.place());
                 let files = it.files.iter();
                 files.filter(move |(file, _)| {
                     !is_for_tests(file.strip_prefix(&place).unwrap_or(file))
@@ -805,8 +805,8 @@ impl Sources<'_> {
             let mut owned = BTreeMap::<_, Vec<_>>::new();
             for file in self.files.iter().chain(self.brought.keys()) {
                 // Printing tools keep their bundled names even when crates_dir differs.
-                if file.strip_prefix("rattle/").is_some_and(is_printing) {
-                    if !is_for_tests(file) {
+                if let Some(tool) = file.strip_prefix("rattle/").filter(|it| is_printing(it)) {
+                    if !tool.split_once('/').is_some_and(|it| is_for_tests(it.1)) {
                         owned.entry(None).or_default().push(file.clone());
                     }
                     continue;

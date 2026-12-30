@@ -24,6 +24,7 @@ pub fn full(mut one: Crate) -> Crate {
         "proofs/Impls/ForTests.antt",
         "proofs/Impls.antt",
         "specs/ForTests.antt",
+        "src/ForTests/Helper.rt",
         "specs/MyForTests.antt",
         "proofs/Impls/It.antt",
         "proofs/Implsx.antt",

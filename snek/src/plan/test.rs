@@ -310,14 +310,29 @@ fn production_proofs_exclude_for_tests_files() {
     for name in ["a.contracts", "a.theorem"] {
         let step = step(&production, name);
         assert!(!step.command.iter().any(|it| is_for_tests(it)));
-        assert!(!step.inputs.keys().any(|it| is_for_tests(it)));
+        assert!(
+            !step
+                .inputs
+                .keys()
+                .any(|it| is_for_tests(it) && !it.contains("/src/"))
+        );
+        assert!(
+            step.inputs
+                .keys()
+                .any(|it| it.ends_with("src/ForTests/Helper.rt"))
+        );
     }
     let tested = plan(&[it], &Mode::Tests);
     let contracts = step(&tested, "a-tests.contracts");
     let theorem = step(&tested, "a-tests.theorem");
     for planned in [contracts, theorem] {
         assert!(planned.command.iter().any(|it| is_for_tests(it)));
-        assert!(planned.inputs.keys().any(|it| is_for_tests(it)));
+        assert!(
+            planned
+                .inputs
+                .keys()
+                .any(|it| is_for_tests(it) && !it.contains("/src/"))
+        );
     }
 }
 

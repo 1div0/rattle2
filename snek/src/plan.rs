@@ -1074,7 +1074,7 @@ impl Plan {
             draft
                 .add(each("--antt", specs(it, role == Role::Tested)))
                 .add(vec![root_of(it, role)])
-                .sees(&at(it), visible(it, "src", role == Role::Tested));
+                .sees(&at(it), it.below("src"));
             sees_specs(&mut draft, it, role == Role::Tested);
             let beside = ["below", "layouts", "records"].map(|part| format!("{contracts}.{part}"));
             let outputs = [contracts].into_iter().chain(beside).collect();
@@ -1109,7 +1109,7 @@ impl Plan {
         source_words(&mut draft, below);
         draft
             .add(vec![root_of(it, role)])
-            .sees(&at(it), visible(it, "src", role == Role::Tested));
+            .sees(&at(it), it.below("src"));
         own.interface = Some(self.push(draft.done(vec![interface, layouts])));
         own
     }
@@ -1124,7 +1124,7 @@ impl Plan {
         source_words(&mut draft, below);
         draft
             .add(vec![root_of(it, own.role)])
-            .sees(&at(it), visible(it, "src", own.role == Role::Tested));
+            .sees(&at(it), it.below("src"));
         own.bodies = Some(self.push(draft.done(vec![bodies, exported])));
     }
 
@@ -1151,7 +1151,7 @@ impl Plan {
         }
         draft.add(vec![root]);
         draft
-            .sees(&at(it), visible(it, "src", is_tested))
+            .sees(&at(it), it.below("src"))
             .sees(&at(it), visible(it, "proofs", is_tested));
         own.theorem = Some(self.push(draft.done(vec![theorem.clone()])));
 
@@ -1343,7 +1343,7 @@ impl Plan {
         source_words(&mut draft, below);
         draft
             .add(vec![root_of(last, Role::Program)])
-            .sees(&at(last), visible(last, "src", false));
+            .sees(&at(last), last.below("src"));
         self.push(draft.done(vec![expansion]))
     }
 
@@ -2147,9 +2147,9 @@ impl Plan {
             .add(each("--spec", specs(last, false)))
             .add(each("--antt", proofs(last, false)))
             .add(vec![root_of(last, role)]);
-        for part in ["src", "proofs"] {
-            draft.sees(&at(last), visible(last, part, false));
-        }
+        draft
+            .sees(&at(last), last.below("src"))
+            .sees(&at(last), visible(last, "proofs", false));
         sees_specs(&mut draft, last, false);
         let mut step = draft.done(Vec::new());
         step.kept = Some(format!("{output}.cache"));

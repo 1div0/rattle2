@@ -338,18 +338,24 @@ fn for_tests_proofs_are_not_sources() {
         "rattle/p/proofs/ForTests.antt",
         "rattle/p/specs/sub/ForTests.antt",
         "rattle/p/lemmas/ForTests/L.antt",
-        "rattle/mirtext/src/ForTests/Helper.antt",
+        "rattle/mirtext/proofs/ForTests.antt",
     ] {
         write(&repo.root.join(path), b"test-only").unwrap();
     }
     assert_eq!(sources_of_p(&repo), before);
 
-    write(
-        &repo.root.join("rattle/a/proofs/ForTestsExtra.antt"),
-        b"production",
-    )
-    .unwrap();
-    assert_ne!(sources_of_p(&repo), before);
+    // A module can have that name.
+    for path in [
+        "rattle/a/proofs/ForTestsExtra.antt",
+        "rattle/a/src/ForTests/Helper.rt",
+        "rattle/p/src/ForTests/Helper.rt",
+    ] {
+        write(&repo.root.join(path), b"production").unwrap();
+        assert!(
+            sources_of_p(&repo).contains(&format!("  {path}\n")),
+            "{path}"
+        );
+    }
 }
 
 #[test]

@@ -10,10 +10,11 @@ mod test;
 
 /// Whether Rattle reads this file of a crate only for `--tests`, by its path in the crate's folder.
 ///
-/// As in Rattle's `prover::is_for_tests`, a part of the path is `ForTests`, without an `.antt` that ends the last one.
+/// As in Rattle's `prover::is_for_tests`, a part of the path is `ForTests`, without an `.antt` that ends the last one. Rattle asks
+/// that only of proofs, so a module in `src/` can have that name.
 pub fn is_for_tests(path: &str) -> bool {
     let path = path.strip_suffix(".antt").unwrap_or(path);
-    path.split('/').any(|it| it == "ForTests")
+    !path.starts_with("src/") && path.split('/').any(|it| it == "ForTests")
 }
 
 /// Those of these files that nothing in the library names, by their paths in the crate's folder, which start with `src/`.
