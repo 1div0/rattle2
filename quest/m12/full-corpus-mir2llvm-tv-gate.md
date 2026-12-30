@@ -32,10 +32,6 @@ Implementation steps:
    - **SMT-validated:** Every permanent covered `[rs]`, `[c]`, and `[js]` crate's pre-`opt` LLVM IR across all 64-bit targets, `wasm32`, and multi-CGU `units.rs` splits against MIR (still pre-`opt`, operator-congruence floats).
    - **Tested only:** Coverage-completeness enforcement, negative controls confirming an uncovered permanent crate fails CI, solver orchestration, `opt`/`llc`/linkers, and `just ci`.
 
-## Related
-
-- [Cross-check docs/catalog.py claims against snek status and mir2llvm-tv coverage](/quest/m9/verify-catalog-with-snek-status.md) - verifies docs match `coverage.toml`
-
 ## Hosts
 
 - linux - runs `mir2llvm-tv` (`nix develop .#tv` with Z3 and Bitwuzla) and `just ci`
