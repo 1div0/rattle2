@@ -12,7 +12,7 @@ use core::fmt;
 use rattle_ir::stdlib::LIBRARY;
 pub use snek_manifest::{
     Avx2, Bench, Binaries, C, Entry, External, Ffi, Foreign, Generated, Glue, Host, Js, Oracle,
-    Rattle, Rs, Runner, Upstream, crates_dir,
+    Rattle, Rs, Runner, Targets, Upstream, crates_dir,
 };
 pub type Root = snek_manifest::Root<Rattle>;
 
@@ -145,6 +145,8 @@ pub enum Error {
     BadFfi(String, String),
     /// This crate's `[c]` stands beside another table that leaves no room for it.
     OtherThanC(String, &'static str),
+    /// A translation has no exports, targets or explanation for missing coverage.
+    Coverage(String, &'static str),
     /// A web test crate needs exports of its own and no other target.
     BadJs(String),
     /// The root's `[external]` has a crate of this name, about which it says this.
@@ -229,6 +231,7 @@ impl fmt::Display for Error {
                     "`{it}` has both [c] and [{other}], and a program is for only one of them"
                 )
             }
+            Error::Coverage(it, why) => write!(f, "`{it}` {why}"),
             Error::BadJs(it) => write!(
                 f,
                 "`{it}` needs exports in [js] and no [rs], [c] or [foreign]"
@@ -521,6 +524,43 @@ impl Manifest {
                 let why = "it has no [rs] or [js], so no binding is made of it";
                 return Err(Error::BadAliases(folder.clone(), why.into()));
             }
+            if let Some(rs) = &entry.rs {
+                if rs.exports.is_empty() {
+                    return Err(Error::Coverage(
+                        folder.clone(),
+                        "needs nonempty [rs] exports",
+                    ));
+                }
+                if matches!(&rs.targets, Some(Targets::External))
+                    && (rs.test_32bit || !rs.wrappers.is_empty())
+                {
+                    return Err(Error::Coverage(
+                        folder.clone(),
+                        "has external targets with test-32bit or wrappers",
+                    ));
+                }
+                if matches!(&rs.targets, Some(Targets::Workspace(it)) if it.is_empty()) {
+                    return Err(Error::Coverage(
+                        folder.clone(),
+                        "needs nonempty [rs] targets",
+                    ));
+                }
+            }
+            if entry.c.as_ref().is_some_and(|c| c.exports.is_empty()) {
+                return Err(Error::Coverage(
+                    folder.clone(),
+                    "needs nonempty [c] exports",
+                ));
+            }
+            if manifest
+                .no_interp_reason(folder)
+                .is_some_and(|why| why.trim().is_empty())
+            {
+                return Err(Error::Coverage(
+                    folder.clone(),
+                    "has a blank no-interp-reason",
+                ));
+            }
             if let Some(it) = &entry.generated {
                 check_path(folder, &it.from)?;
             }
@@ -775,6 +815,13 @@ impl Manifest {
         used.unwrap_or(before)
     }
 
+    /// Why the remaining exports have no direct interpreter calls.
+    pub fn no_interp_reason(&self, folder: &str) -> Option<&str> {
+        self.rs(folder)
+            .and_then(|it| it.no_interp_reason.as_deref())
+            .or_else(|| self.c(folder)?.no_interp_reason.as_deref())
+    }
+
     /// What is printed of this folder's program, and run in the interpreter, if we keep any of it.
     pub fn wanted(&self, folder: &str) -> Option<Wanted> {
         if let Some(it) = self.c(folder) {
@@ -950,13 +997,14 @@ impl Manifest {
         let mut found = Vec::new();
         for (package, folder) in self.programs() {
             let Some(rs) = self.rs(folder) else { continue };
+            let targets = match &rs.targets {
+                Some(Targets::External) => continue,
+                Some(Targets::Workspace(it)) => it,
+                None => &self.root.targets,
+            };
             let is_tested = match runner {
                 Runner::Avx2 => rs.avx2 != Avx2::Off,
-                _ => rs
-                    .targets
-                    .as_ref()
-                    .unwrap_or(&self.root.targets)
-                    .contains(&runner),
+                _ => targets.contains(&runner),
             };
             found.extend(is_tested.then_some(package));
             let wrappers = rs.wrappers.iter();
