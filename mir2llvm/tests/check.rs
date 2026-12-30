@@ -1382,6 +1382,7 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
         ..Options::default()
     };
     let exports = [
+        "small::constants",
         "small::exclusive",
         "small::saturated",
         "small::steps",

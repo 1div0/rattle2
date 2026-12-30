@@ -45,12 +45,12 @@ nix develop --command cargo build -p snek --features tv
 nix develop .#tv --command target/debug/snek tv spike --target linux-x64,wasm32 --report report.tsv
 just snek-tv spike --target linux-arm64
 just tv --fast
-just tv --heavy
+just tv --check-coverage --all-targets
 ```
 
 In a downstream checkout, run that binary from within the repository that owns `snek.toml`. Use `snek fetch CRATE` to populate the package cache, then `snek tv CRATE`. This checks the recorded package hashes and validates the pre-optimization LLVM for the `[rs]` exports. `--coverage FILE` enforces [exact per-target exceptions](mir2llvm.md#each-function-against-its-mir). `--dump-smt DIR` saves unsolved and refuted questions in a new or empty directory.
 
-Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 53,446 functions on Linux x64 and 52,450 on wasm32 across 16 crates and four MIR fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
+Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 122,611 items on Linux x64 across 46 crates and four MIR fixtures, and 79,320 on wasm32 across 32 of those crates and the same fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
 
 ### Rust and LLVM backends
 
@@ -114,8 +114,6 @@ just stand-ins                  # regenerate and differentially test kio and ran
 just kuic-packets [ARGS]        # run kuic_conn packet scripts in unproved binary and Rattle's interpreter
 just crypto-check               # compare proven third-party crypto with Wycheproof, rind, aws-lc, and rustls
 just relay-test                 # test multi-frame groups in moq-relay with worker/fanout designs
-just comb MODE                  # test (`debug`, `release`, `asan`) or time (`sim`, `bench`) comb inside kodecs-opus
-just opus-range MODE            # test (`debug`, `release`, `asan`) or count (`sim`) opus_range inside kodecs-opus
 just web-cores                  # run full differential web corpus across Node, Bun, and Chromium
 just track-js [COUNT]           # compare track scripts against moq's TypeScript (needs network)
 just msf-js [COUNT]             # compare Rust and TypeScript MSF catalog parsing (needs network)
