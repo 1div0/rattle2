@@ -116,6 +116,7 @@ fn a_fixed_size_array_is_a_typed_array() {
         call: TypedArray::ALL[of].name(),
         parameters: vec![Parameter::Value(of)],
         result: of,
+        is_async: false,
     });
     let (out, _) = generate(&names, &types, functions).unwrap();
     for (at, it) in TypedArray::ALL
