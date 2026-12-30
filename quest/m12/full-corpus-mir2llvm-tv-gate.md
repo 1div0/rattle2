@@ -13,7 +13,7 @@ Decided 2026-12-29 (maintainer, `/quest-plan` vision/agents audit):
 
 Verified baseline on `main`:
 - [`mir2llvm-tv/coverage.toml`](/mir2llvm-tv/coverage.toml) currently covers 18 `rattle/` crates (`16` `[rs]`/`[js]` + `c_abi_models` + `slab_c`), leaving permanent runtime/FFI/fixture crates (`ffi_runtime`, `kept`, `lent`, `waits`, `collections`, `mir2rs_portability`, `kept_c`, `lent_c`, `boundary_c`, `boundary_py`, `slab_py`, `slab_node`, `kept_node`, `slab_kt`, `gates_kt`, `cpython_cases`, `snek_ledger`, `snek_plan`, `snek_schedule`, `snek_standing`, etc.) uncovered or only partially covered.
-- [`mir2llvm-tv-arm64-features-and-units.md`](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) (in flight in PR `#708`) adds all 64-bit C-library triples, `units.rs` multi-CGU validation, and `--all-targets`.
+- PR `#708` added all 64-bit C-library triples, `units.rs` multi-CGU validation, and `--all-targets`.
 
 Implementation steps:
 
@@ -31,10 +31,6 @@ Implementation steps:
    - **Proven:** Rattle's 64-bit MIR proofs are unchanged.
    - **SMT-validated:** Every permanent covered `[rs]`, `[c]`, and `[js]` crate's pre-`opt` LLVM IR across all 64-bit targets, `wasm32`, and multi-CGU `units.rs` splits against MIR (still pre-`opt`, operator-congruence floats).
    - **Tested only:** Coverage-completeness enforcement, negative controls confirming an uncovered permanent crate fails CI, solver orchestration, `opt`/`llc`/linkers, and `just ci`.
-
-## Required
-
-- [Validate 64-bit targets, feature-gated SIMD IR, and units.rs splitting in mir2llvm-tv](/quest/m12/mir2llvm-tv-arm64-features-and-units.md) - adds 64-bit C-library triples, `units.rs` multi-CGU validation, and `--all-targets` (PR `#708`)
 
 ## Related
 

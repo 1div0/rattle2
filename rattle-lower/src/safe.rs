@@ -3,7 +3,7 @@
 
 use crate::export::{ExportSchema, ExportedFunction};
 use crate::library::{Library, crate_of};
-use crate::mono::LoweredUnit;
+use crate::mono::{CallTarget, ConstantTarget, DispatchArm, DispatchId, ValidatedUnit};
 use rattle_ir::arms::Instance;
 use rattle_ir::interface::{self, Form, Impl, Interface, NON_ZERO, RANGE, Shape, Variant};
 use rattle_ir::layout::{Abi, Layout};
@@ -146,6 +146,67 @@ impl ExportSchema<'_> {
     }
 }
 
+impl ValidatedUnit<'_> {
+    /// Where an external table can be used. Follow calls and method pointers from
+    /// exports borrowing a callback. Indirect calls can reach any addressed body.
+    pub fn callback_dispatches(&self) -> Result<BTreeSet<DispatchId>> {
+        let mut pending = Vec::new();
+        for (_, export) in self.exports.functions() {
+            if export
+                .parameters
+                .iter()
+                .any(|it| it.crossing == crate::export::Crossing::Callback)
+                || export.result.crossing == crate::export::Crossing::Callback
+            {
+                pending.push(export.function.ok_or("a callback export was not lowered")?);
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let mut indirect = false;
+        let mut found = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let function = &self.program[id];
+            let scope = &function.scope;
+            if !scope.opened.is_empty() {
+                return Err(format!(
+                    "no translation for WithWitness reachable by an external callback in {}",
+                    function.path
+                ));
+            }
+            for target in scope.constants.values().flatten() {
+                if let ConstantTarget::Dispatch(_) = target {
+                    return Err(format!(
+                        "no translation for external callback constant dispatch in {}",
+                        function.path
+                    ));
+                }
+            }
+            for call in scope.calls.values().flatten() {
+                match *call {
+                    CallTarget::Direct(next) => pending.push(next),
+                    CallTarget::Indirect if !indirect => {
+                        indirect = true;
+                        pending.extend(self.program.functions().map(|(id, _)| id));
+                    }
+                    CallTarget::Indirect => {}
+                    CallTarget::Dispatch(id) if found.insert(id) => {
+                        for (_, arm) in self.program[id].arms.as_ref().map_err(Clone::clone)? {
+                            if let DispatchArm::Function(next) = arm {
+                                pending.push(*next);
+                            }
+                        }
+                    }
+                    CallTarget::Dispatch(_) => {}
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
 struct Builder<'a, 'p> {
     source: &'p Library,
     interface: &'p Interface,
@@ -181,14 +242,14 @@ pub(crate) fn prepare<'p>(
     exports.for_rust = true;
     let mut builder = Builder {
         source,
-        interface: &source.interface,
+        interface: source.interface(),
         types,
         kinds: HashMap::new(),
         pending: Vec::new(),
         entries: Vec::new(),
         converted: BTreeSet::new(),
     };
-    for (at, module) in source.modules.iter().enumerate() {
+    for (at, module) in source.modules().iter().enumerate() {
         for path in &module.exports {
             let failed = |error| format!("can't export {path}: {error}");
             let signature = exports
@@ -200,7 +261,7 @@ pub(crate) fn prepare<'p>(
                 check_name(index, &parameter.name).map_err(failed)?;
             }
             let id = exports
-                .add_in(builder.types, path, &[], Some(module))
+                .add_in(builder.types, path, &[], Some(at))
                 .map_err(failed)?;
             builder.function(exports.function(id), at).map_err(failed)?;
         }
@@ -231,7 +292,16 @@ impl<'p> Builder<'_, 'p> {
             let surface = parameter.written.as_ref().map_err(Clone::clone)?;
             self.check(surface, parameter.ty)?;
             self.include(surface, at)?;
-            callback |= matches!(surface, Surface::Callback(_));
+            if let Surface::Callback(it) = surface {
+                callback = true;
+                for part in it.parameters.iter().chain([&*it.result]) {
+                    let id = self
+                        .target(part)
+                        .map_err(|error| format!("a callback's `{}`: {error}", part.rust()))?;
+                    self.check(part, id)
+                        .map_err(|error| format!("a callback's `{}`: {error}", part.rust()))?;
+                }
+            }
         }
         let result = it.result.written.as_ref().map_err(Clone::clone)?;
         if callback && self.may_borrow(result) {
@@ -244,12 +314,11 @@ impl<'p> Builder<'_, 'p> {
     fn include(&mut self, surface: &Surface, at: usize) -> Result<()> {
         if let Surface::Named { name, path, .. } = surface {
             let ty = self.target(surface)?;
-            let modules = &self.source.modules;
+            let modules = self.source.modules();
             let home = modules.iter().position(|it| it.of == crate_of(path));
             match self.pending.iter().find(|it| it.0 == ty) {
                 Some(&(_, _, first)) if home.is_none() && first != at => {
-                    let names =
-                        [first, at].map(|i| modules[i].name.as_deref().unwrap_or("the crate"));
+                    let names = [first, at].map(|i| modules.name(i).unwrap_or("the crate"));
                     return Err(crate::library::twice(path, names));
                 }
                 None => self.pending.push((ty, name.clone(), home.unwrap_or(at))),
@@ -323,7 +392,7 @@ impl<'p> Builder<'_, 'p> {
             ty: id,
             path,
             name: name.into(),
-            module: self.source.modules[at].name.clone(),
+            module: self.source.modules().name(at).map(str::to_owned),
             shape,
             kind,
             numbers,
@@ -351,7 +420,7 @@ impl<'p> Builder<'_, 'p> {
         let path = self.path_of(id)?;
         let interface: &Interface = self.interface;
         let name = path.split("::").next().unwrap_or_default();
-        if self.source.stand_ins.contains_key(name) {
+        if self.source.stand_ins().contains_key(name) {
             return Err(format!(
                 "{path} is of a crate that a Rust module stands in for"
             ));
@@ -414,7 +483,7 @@ impl<'p> Builder<'_, 'p> {
             _ if is_copy => {}
             None => return Err(LINEAR.into()),
             // Rust then drops what each field has, as this does.
-            Some(it) if *it == format!("{path}::impl-Drop::drop") => {}
+            Some(_) if shape.is_derived_drop => {}
             Some(_) => {
                 return Err("it has a destructor of its own, which Rust wouldn't run".into());
             }
@@ -553,11 +622,9 @@ impl<'p> Builder<'_, 'p> {
         it: &'p Impl,
         exports: &mut ExportSchema<'p>,
     ) -> Result<Option<Conversion<'p>>> {
-        let method = match it.trait_name.as_str() {
-            "TryFrom" => "try_from",
-            "From" => "from",
-            _ => return Err(format!("no rule for its `{}`", it.trait_name)),
-        };
+        if !matches!(it.trait_name.as_str(), "TryFrom" | "From") {
+            return Err(format!("no rule for its `{}`", it.trait_name));
+        }
         let [argument] = &it.arguments[..] else {
             return Err(format!("its `{}` isn't of one type", it.trait_name));
         };
@@ -569,10 +636,12 @@ impl<'p> Builder<'_, 'p> {
         if it.is_bounded {
             return Err(refused("no translation for its bounds".into()));
         }
+        interface::Signature::check_conversion(argument, &it.ty, it.error.as_ref())
+            .map_err(refused)?;
         let from = Surface::read_for_rust(argument, None).map_err(refused)?;
         let to = Surface::read_for_rust(&it.ty, None).map_err(refused)?;
         let (own, ids) = self
-            .find_conversion(owner, it, method, &from, &to)
+            .find_conversion(owner, it, &from, &to)
             .map_err(refused)?;
         // MIR doesn't say what a reference leads to, and only the schema can once the program is frozen.
         for (surface, id) in [&own.from, &own.to].into_iter().chain(&own.error).zip(ids) {
@@ -589,7 +658,7 @@ impl<'p> Builder<'_, 'p> {
         let start = format!("{of}::");
         !ty.path()
             .is_some_and(|it| self.interface.types.contains_key(it))
-            && !self.source.modules.iter().any(|it| it.of == of)
+            && !self.source.modules().iter().any(|it| it.of == of)
             && !LIBRARY.contains(&of)
             && self
                 .types
@@ -603,46 +672,64 @@ impl<'p> Builder<'_, 'p> {
         &mut self,
         owner: Id,
         it: &'p Impl,
-        method: &str,
         from: &Surface,
         to: &Surface,
     ) -> Result<(Conversion<'p>, Vec<Id>)> {
         let trait_name = it.trait_name.as_str();
-        let start = format!("{}::impl-{trait_name}-", it.module);
-        let end = format!("::{method}");
         let program = self.types.program;
-        let mut found = Vec::new();
-        for (path, function) in &program.functions {
-            if !path.starts_with(&start)
-                || !path.ends_with(&end)
-                || path[start.len()..path.len() - end.len()].contains("::")
-                || function.generics.parameters > 0
-            {
-                continue;
-            }
-            let (parameters, result) = self.types.signature(path, &[])?;
-            let [parameter] = parameters[..] else {
-                continue;
-            };
-            let (own, error) = match (trait_name, self.types.get(result)) {
-                ("TryFrom", Type::Named(_, arguments)) if arguments.len() == 2 => {
-                    (arguments[0], Some(arguments[1]))
-                }
-                ("From", _) => (result, None),
-                _ => continue,
-            };
-            if self.check(from, parameter).is_ok() && self.check(to, own).is_ok() {
-                found.push((path, parameter, own, error));
-            }
+        if it.method_path.is_empty() {
+            return Err("the interface has no conversion method path".into());
         }
-        let [(path, parameter, own, error)] = found[..] else {
-            return Err(format!("its MIR has {} functions for it", found.len()));
+        let path = it.method_path.as_str();
+        let function = program
+            .functions
+            .get(path)
+            .ok_or_else(|| format!("its method `{path}` isn't in the MIR"))?;
+        if function.generics.parameters > 0 {
+            return Err(format!("its method `{path}` has generic parameters"));
+        }
+        let (parameters, result) = self.types.signature(path, &[])?;
+        let [parameter] = parameters[..] else {
+            return Err(format!(
+                "its method `{path}` has {} parameters",
+                parameters.len()
+            ));
         };
-        let ids = [parameter, own].into_iter().chain(error).collect();
-        let error = error
-            .map(|id| self.surface_of(id))
-            .transpose()
-            .map_err(|it| format!("its error: {it}"))?;
+        let result_type = self.types.get(result).clone();
+        let (own, error) = match (trait_name, result_type) {
+            ("TryFrom", Type::Named(result_path, arguments))
+                if result_path == interface::RESULT && arguments.len() == 2 =>
+            {
+                let error = arguments[1];
+                let declared = it
+                    .error
+                    .as_ref()
+                    .ok_or("its TryFrom impl has no declared error")?;
+                let declared = Surface::read_for_rust(declared, None)?;
+                self.check(&declared, error)
+                    .map_err(|error| format!("its TryFrom::Error is wrong: {error}"))?;
+                (arguments[0], Some((error, declared)))
+            }
+            ("TryFrom", _) => {
+                return Err(format!(
+                    "its method `{path}` doesn't return core::result::Result"
+                ));
+            }
+            ("From", _) => {
+                if it.error.is_some() {
+                    return Err("its From impl declares a TryFrom error".into());
+                }
+                (result, None)
+            }
+            _ => return Err(format!("no rule for its `{trait_name}`")),
+        };
+        self.check(from, parameter)?;
+        self.check(to, own)?;
+        let ids = [parameter, own]
+            .into_iter()
+            .chain(error.as_ref().map(|it| it.0))
+            .collect();
+        let error = error.map(|it| it.1);
         let own = Conversion {
             owner,
             source: it,
@@ -1131,7 +1218,7 @@ impl Inspect for Builder<'_, '_> {
     }
 }
 
-impl Inspect for &LoweredUnit<'_> {
+impl Inspect for &ValidatedUnit<'_> {
     fn get(&self, id: Id) -> &Type {
         self.program.types.get(id)
     }

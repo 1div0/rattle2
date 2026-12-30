@@ -693,11 +693,11 @@ pub struct boundary_Event_ref {
 }
 
 pub struct boundary_Counter {
-    pub handle: Handle<Exclusive<boundary::owned::Counter>>,
+    pub handle: Handle<Handle<Exclusive<boundary::owned::Counter>>>,
 }
 
 pub struct boundary_Counter_ref {
-    pub lent: Near<Exclusive<boundary::owned::Counter>>,
+    pub lent: Near<Handle<Exclusive<boundary::owned::Counter>>>,
 }
 
 /// All of a `boundary_Reader` but what it borrows.

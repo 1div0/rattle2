@@ -15,7 +15,7 @@ check *arguments: toolchain
 check-changed: toolchain
     @crates=$(just/changed.sh crates); if [ -n "$crates" ]; then quest gate rattle/snek.sh check $crates; else echo "no crate changed"; fi
 
-# Find lemmas, specs and contracts of the pinned Rattle's libraries whose names have all these words, each with the line that imports it.
+# Find lemmas, specs and contracts by word, or list public rulesets and their imports with --rulesets [WORD...].
 [group('core')]
 [positional-arguments]
 lookup +words:
@@ -63,7 +63,7 @@ mir *arguments: toolchain
 lines +programs: toolchain
     quest gate rattle/snek.sh lines {{ programs }}
 
-# Upload the MIR that this host proved to mir_url (`SNEK_R2_*`), for hosts that can't run Rattle. `just ci` on x86-64 Linux, ARM64 Linux or ARM64 macOS fails if the store lacks some.
+# Upload the MIR that this host proved to mir-url (`SNEK_R2_*`), for hosts that can't run Rattle. `just ci` on x86-64 Linux, ARM64 Linux or ARM64 macOS fails if the store lacks some.
 [group('core')]
 upload *programs: toolchain
     quest gate rattle/snek.sh upload {{ programs }}

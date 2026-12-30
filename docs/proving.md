@@ -14,6 +14,7 @@
 
 ```bash
 just check moq_ietf --only object,hop # try the functions whose names start with `object` or `hop`, in seconds, which proves nothing
+just lookup --rulesets             # import lines and full ruleset bodies. Append words to filter by name, module or body
 just lookup length append          # lemmas, specs and contracts of Rattle's libraries with these words in their names, and how to import each
 just prove moq_wire                # prove a crate and all below it, by its name or its folder in rattle/
 just prove --write moq_wire        # and keep its MIR, and rewrite the MIR's hash and the answers, as `just mir` does
@@ -39,6 +40,8 @@ just migrate path/to/rust path/to/new --rust # keep it in Rattle's dialect of Ru
 `--notes` and `--no-fallback` apply to Rattle's native x86-64 `-O3` backend. `snek prove --o3` and `snek bench` refuse these flags on hosted ARM64 backends, where `mir2llvm` builds the executable.
 
 A failed `just check` prints each open goal. The first few have what is known there and the lines that would answer them, cut short for a whole crate and in full with `--only`, and the log that it names has the rest. A prefix that no function has gets those that someone may have meant, from the crate's compiled bodies.
+
+`just lookup --rulesets` lists every matching public ruleset unless you supply `--limit COUNT`. With `--json`, each entry in `lemmas` has the declaration in `signature`.
 
 `just lookup` reads the libraries that proofs get, without AnTT. It prints an import only for what a proof can name, so through modules that are all `pub`, and names the sections whose parameters a lemma takes first. `just test-prove` has AnTT take each import that it can print.
 
@@ -83,6 +86,8 @@ What is left are the sources that a run reads, and its notes for `just status`. 
 | [500 crates](../snek/scale.py) that a script makes up, 8,430 steps | 359 s, one run | 0.33 s |
 
 **Light steps don't wait for heavy ones.** As many steps run at once as fit into the memory and the cores of five of the largest theorems, by [weights](../snek/src/drive.rs) that we measured. With nothing proven yet, `moq_session` and `moq_mux_core` took 75 s before and 58 s with that, in two runs of each.
+
+**Heavy steps share the host.** Each also takes one of the slots that all `snek` processes on the host share, one per [9 GiB and 7 cores](../snek/src/heavy.rs), or as many as `SNEK_HEAVY_SLOTS` says. One that waits for a slot keeps its weight in its own run, so on a full host that run's light steps can wait too.
 
 **Cache limits.** By default, cleanup removes steps unused for 30 days. Above 20 GB it removes unpacked copies first, then steps in order of last use. Change those limits with `SNEK_CACHE_DAYS` and `SNEK_CACHE_GB` or `--cache-days` and `--cache-gb`. On a shared host with room for many agents' working sets, set `SNEK_CACHE_GB=100` to keep more results across checkouts.
 
@@ -154,7 +159,7 @@ If a count rises and `memset` or `memcpy` is why, look at `--wall` too.
 
 List the crates a library uses in `deps`. A crate with `src/main.rt` can also set `program-deps = ["record"]` for dependencies used only by its program. The program sees both lists. Its library tests and other crates using the library follow only `deps` at every level. Each dependency belongs in just one list.
 
-`snek` finds the crates by these files, so a new one edits no shared list. A port also pins its commit in the [root's](../snek.toml), unless it is there already. The file has what the crate uses, and `[rs]` if Rust is made of its MIR: [what Rust can call, what Rattle's interpreter runs, and where that Rust is tested](../rattle/worker/snek.toml), whether its tests execute on 32-bit targets (`test-32bit = true`), and whether it [picks AVX2 as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64) (`avx2` and `avx2_roots`). An unknown key is an error, and so are proofs without the file. The root's pins Rattle, its standard library and each commit that we ported from. A crate sees only what it names and what those use in turn, so an edit to any other makes no proof of it stale. Of one that is a program too, it sees only the library: a file that `lib.rt` doesn't reach is that program's own. `snek` doesn't complain if a crate uses one that it only has through another.
+`snek` finds the crates by these files, so a new one edits no shared list. A port also pins its commit in the [root's](../snek.toml), unless it is there already. The file has what the crate uses, and `[rs]` if Rust is made of its MIR: [what Rust can call, what Rattle's interpreter runs, and where that Rust is tested](../rattle/worker/snek.toml), whether its tests execute on 32-bit targets (`test-32bit = true`), and whether it [picks AVX2 as it runs](simd.md#avx2-and-fma-in-a-build-for-any-x86-64) (`avx2` and `avx2-roots`). An unknown key is an error, and so are proofs without the file. The root's pins Rattle, its standard library and each commit that we ported from. A crate sees only what it names and what those use in turn, so an edit to any other makes no proof of it stale. Of one that is a program too, it sees only the library: a file that `lib.rt` doesn't reach is that program's own. `snek` doesn't complain if a crate uses one that it only has through another.
 
 **`[c]` is for a program of which `just c` makes [a library that C calls](../rattle/c_abi/README.md#a-library-that-c-calls)**, [such as `c_abi_models`](../rattle/c_abi_models/snek.toml). It has the functions that C can call, what a crate below declares, each with its name in C, the C files that are part of the library, the names that [only its host has](../rattle/cpython_bytes/README.md#cpythons-rules-as-types), the types that only C knows what is in, and optional `[c.python]`, `[c.node]`, or `jni = true` sections for CPython, Node-API, and JNI entry points. A program has only one of `[c]`, `[rs]` and `[foreign]`. Its MIR is kept, uploaded and fetched like that of `[rs]`.
 
@@ -189,9 +194,16 @@ path = "rattle/rbsp"
 What Rattle proved of a crate leaves the sandbox as one file of JSON, `<hash>.rpkg.zst`, with:
 
 - `program`: its MIR, with each function and type in the order that `mirtext` reached them.
-- `interface`: what each public item asks of a caller, with every type as the compiler resolved it, so nothing has to find what a name in the source stands for.
+- `interface`: what each public item asks of a caller, with every type as the compiler resolved it, so nothing has to find what a name in the source stands for. It also has:
+  - for each `From` and `TryFrom`, the exact MIR path of its method, and the error of a `TryFrom`. MIR has one type for all references, so only the path tells two conversions apart.
+  - the compiler's names of the `Drop`, `Fn` and `FnMut` traits.
+  - `declared`: the lines, without a body, of each public function of another crate that the program reaches. A Rust function can stand in for one. One that a macro makes isn't there.
+  - whether a `Drop` is derived, and the source order of a `#[repr(C)]` struct's fields, private ones too, for `snek release` to compare.
+  - the declaration of each function that has clauses or is `#[total]`, without its body.
+  - `variances`: for each lifetime of a type, whether a value may stand for one with a shorter lifetime, a longer one or neither. It is the compiler's own answer, but Rattle's logic lets nothing vary inside a function pointer. So a type that may reach one has only invariant lifetimes. MIR has a private `&'a T` as the same address as a function pointer, so that is invariant too until [the compiler tells them apart](https://github.com/kixel-ai/rattle/issues/149). A private `&'a [T]` is covariant.
+  - `needs_64bit`: what depends on 64-bit pointers. Rattle folds most of it to numbers before MIR.
 - `targets`: the `#![targets]` of each crate that is in it.
-- `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there.
+- `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there. Only the baseline of `snek release` may have version 1, and its report then says what isn't compared.
 - `metadata`, which may be left out: only for diagnostics. It is the one place whose keys a reader doesn't have to know, so nothing that a proof or a safe caller relies on may be there. `mirtext` doesn't write it yet.
 
 The same crate always gives the same bytes. The hash is of the JSON and not of the compressed file, so another zstd changes nothing. `snek inspect mir spike` prints the MIR as text, of which [`shown.mir`](../rattle/spike/mir/shown.mir) has some. Rattle's own MIR is what is **proven**. `mirtext`, the package, its reader and that text are only **tested**: all that we translate from it answers as Rattle's interpreter does on the crate's inputs.
@@ -251,7 +263,7 @@ cargo publish --allow-dirty   # or `release-plz release`, with `publish_allow_di
 
 Git has the SHA-256 hash of [each crate's package](#the-package-of-a-crate), and `~/.cache/snek/mir` has the package itself. [Beside it](../rattle/spike/mir/rpkg.sha256) are the hashes of the answers and the sources that came with that MIR, so files of two proofs, which a merge can leave side by side, are refused on every host and by every build. On x86-64 Linux, ARM64 Linux and ARM64 macOS, `just ci` proves what changed and fails if a hash or an answer differs from what Git has. `just mir` writes these files, for a named crate also those of each program that uses it and has the MIR of other sources, and `just upload` or `just mir --upload` uploads the package to `https://mir.moq.dev` (`SNEK_R2_ENDPOINT`, `SNEK_R2_BUCKET`, `SNEK_R2_ACCESS_KEY_ID`, and `SNEK_R2_SECRET_ACCESS_KEY`), where nothing is ever replaced. That is a normal part of a push, and as public as the branch: only a maintainer can delete it. `just ci` there also fails if the store lacks it. [The lines of a crate for a debugger](mir2llvm.md#lines-for-a-debugger) go the same way.
 
-Any other host gets the MIR with `just fetch`, which `just ci` runs, and refuses bytes with another hash and sources that changed since. It can then test the Rust, but nothing is `proven` there. A plain `cargo build` never uses the network: without the MIR, it fails and names these commands. Comparing against a pre-cutover commit (`--base`) reuses the current checkout's `mir_url`, so packages older than the backfilled set must be cached locally.
+Any other host gets the MIR with `just fetch`, which `just ci` runs, and refuses bytes with another hash and sources that changed since. It can then test the Rust, but nothing is `proven` there. A plain `cargo build` never uses the network: without the MIR, it fails and names these commands. Comparing against a pre-cutover commit (`--base`) reuses the current checkout's `mir-url`, so packages older than the backfilled set must be cached locally.
 
 **It is quick enough to run before every push.** What `snek prove --check` of 30 programs costs, in seconds of CPU time, once each on an x86-64 host with other work:
 
@@ -278,14 +290,14 @@ The interpreter costs the most, so each function that it runs is a step of its o
 
 ```toml
 repository = "moq-dev/kodecs"
-mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
-# crates_dir = "rattle"         # the folder with the crates, each with a snek.toml of its own
+mir-url = "https://mir.moq.dev" # public MIR, line maps and stdlib
+# crates-dir = "rattle"         # the folder with the crates, each with a snek.toml of its own
 # skipped = ["old"]             # folders in that with proofs that `snek` leaves alone, without which it refuses proofs with no snek.toml
 ```
 
-- **Public downloads** use `curl` over HTTPS from `mir_url`. `snek fetch`, `snek toolchain` and `snek upload --check` need no GitHub login. Each MIR and line map is named by its SHA-256 before compression. The stdlib pin hashes the compressed archive.
-- **Publishing** checks public availability at `mir_url` with HEAD and creates missing keys in Cloudflare R2 using curl's `--aws-sigv4`. Set `SNEK_R2_ENDPOINT` to the HTTPS S3 endpoint, `SNEK_R2_BUCKET` to the bucket behind the public URL, and supply `SNEK_R2_ACCESS_KEY_ID` and `SNEK_R2_SECRET_ACCESS_KEY` only for writing.
-- **The pinned Rattle** is the one of this `snek`, as `mirtext` compiles with no other. `snek toolchain` gets `stdlib-<sha256>.tar.zst` from `mir_url` and checks each hash. A `[rattle]` in that file takes its place, with a `[rattle.hosts]` entry for each host that proves. Either way its commit is in each `sources.sha256`, so with a `snek` of another commit the MIR that Git has is of other sources, and `prove --check` and `fetch` say so.
+- **Public downloads** use `curl` over HTTPS from `mir-url`. `snek fetch`, `snek toolchain` and `snek upload --check` need no GitHub login. Each MIR and line map is named by its SHA-256 before compression. The stdlib pin hashes the compressed archive.
+- **Publishing** checks public availability at `mir-url` with HEAD and creates missing keys in Cloudflare R2 using curl's `--aws-sigv4`. Set `SNEK_R2_ENDPOINT` to the HTTPS S3 endpoint, `SNEK_R2_BUCKET` to the bucket behind the public URL, and supply `SNEK_R2_ACCESS_KEY_ID` and `SNEK_R2_SECRET_ACCESS_KEY` only for writing.
+- **The pinned Rattle** is the one of this `snek`, as `mirtext` compiles with no other. `snek toolchain` gets `stdlib-<sha256>.tar.zst` from `mir-url` and checks each hash. A `[rattle]` in that file takes its place, with a `[rattle.hosts]` entry for each host that proves. Each such entry has to have the `manifest` key, the hash of the library's files, which `snek toolchain` says when it is missing. Either way its commit is in each `sources.sha256`, so with a `snek` of another commit the MIR that Git has is of other sources, and `prove --check` and `fetch` say so.
 - **`record`** comes with `snek`, for each crate that has it in its `deps`. So do `ffi_runtime` and the `ffi_free`, `ffi_parked` and `history` around it for `snek ffi`, with `cpython`, `cpython_glue`, `cpython_raw` and `cpython_values` for Python, `jni_raw` for Kotlin, and `napi_raw` and `napi_values` for Node, which go to `.tmp/snek/runtime`. A repository's own goes first, and so does an `[external.record]`. A crate that you pin by `[external]` and whose repository has no `record` shares yours, or else the one of `snek`. If its repository has one, and yours use that of `snek`, `snek` says what to pin. Those of `snek` for `snek ffi` refuse one of the others that isn't.
 - **`snek ffi CRATE --lang c`** writes the C functions as Rattle to `rattle/CRATE_c`, as here. `snek prove --write CRATE_c` proves them, with the runtime, and `snek c CRATE_c` makes the library. That needs LLVM's `clang`, `opt` and their like on `PATH`, which no `snek` brings: `nix develop github:kixel-ai/snek#llvm` has them.
 - **`snek ffi CRATE --lang python`** writes the extension as Rattle to `rattle/CRATE_py` and `rattle/CRATE_pyraw`, and the package to `.tmp/ffi/CRATE/python`. `snek prove --write CRATE_py` proves it, and `snek c CRATE_py --python abi3` makes the extension.
@@ -375,4 +387,4 @@ What was published is kept in `~/.cache/snek/release`, which `snek cache prune` 
 **The pinned `core` can't be proved for pointers of 32 bits,** so `mir2rs` keeps its overflow checks on wasm32 and armv7. [A concluded spike](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md) patched the compiler and found 31 functions of `core` and 14 of `std` that only hold at 64 bits, none of `alloc`, and that Rattle has no 32-bit host or build target. This was **tested**, and nothing repeats it.
 
 - `snek inspect wide CRATE` lists the functions of a program that are proved only for 64 bits, from its MIR and [what the spike found of the library](../snek/src/wide_catalog.txt). A new Rattle needs that file made again, by the spike's own script.
-- **No error shows a use of `usize::BITS` or `usize::to_le_bytes`,** which `core` fixes at 64 bits and 8 bytes. A program that takes either for the width of its pointers is wrong at 32.
+- **A use of `usize::BITS` or `usize::to_le_bytes` is refused at 32 bits.** `core` fixes them at 64 bits and 8 bytes, so `mirtext` records each in [`needs_64bit`](#the-package-of-a-crate). `mir2llvm` then refuses wasm32, and what `mir2rs` writes fails to compile there. This is **tested**. It goes by names: a `size_of` of an alias, a generic type or a crate's own type isn't recorded, while a crate's own `to_be_bytes`, called by its path, is.

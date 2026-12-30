@@ -32,7 +32,7 @@ library() {
 }
 
 # Rattle's own cache stays the same, and `snek` gets a new one, with the pinned library and no other that this host has.
-mkdir -p "$work/cache/snek" "$work/one/rattle"
+mkdir -p "$work/cache/snek" "$work/one/rattle/corpus"
 eval "$("$snek" pins)"
 mkdir -p "$work/cache/snek/rattle/$RATTLE_COMMIT"
 for shared in roots "$RATTLE_COMMIT/src"; do ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/rattle/$shared" "$work/cache/snek/rattle/$shared"; done
