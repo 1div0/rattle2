@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Hold, Text, missing, refused};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -89,6 +89,7 @@ pub unsafe fn moq_auth_Vec_Tuple_String_String_get(c_self: moq_auth_Vec_Tuple_St
     requires { ⊤ }
     panics_only_if { (c_status ≡ None) ⊎ ⊤ ⊎ (¬ (IsSome c_self.lent)) }
 {
+    if c_self.lent.view_range().is_some() { refused(c_status, Status::Outlived); return moq_auth_Tuple_String_String_ref { lent: Near::none() }; }
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.begin() {
         Err(why) => {
