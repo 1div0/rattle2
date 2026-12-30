@@ -17,7 +17,7 @@ mkdir "$work/rattle/corpus"
 cd "$work"
 git init -q .
 touch rattle/low/snek.toml
-printf '%s\n' 'deps = ["low"]' '[rs]' 'exports = ["top::main"]' >rattle/top/snek.toml
+printf '%s\n' 'deps = ["low"]' '[rs]' 'exports = ["top::main"]' 'no-interp-reason = "No interpreter case takes a main without input."' >rattle/top/snek.toml
 echo 'fn main() -> u8 { low::zero() }' >rattle/top/src/main.rt
 printf '%s\n' 'pub fn zero() -> u8 { 0 }' '#[test]' 'fn check_zero() { assert!(zero() == 0); }' >rattle/low/src/lib.rt
 proofs=rattle/low/proofs
