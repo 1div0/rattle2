@@ -50,7 +50,7 @@ just tv --check-coverage --all-targets
 
 In a downstream checkout, run that binary from within the repository that owns `snek.toml`. Use `snek fetch CRATE` to populate the package cache, then `snek tv CRATE`. This checks the recorded package hashes and validates the pre-optimization LLVM for the `[rs]` exports. `--coverage FILE` enforces [exact per-target exceptions](mir2llvm.md#each-function-against-its-mir). `--dump-smt DIR` saves unsolved and refuted questions in a new or empty directory.
 
-Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 123,732 items on Linux x64 across 47 crates and four MIR fixtures, and 79,342 on wasm32 across 32 of those crates and the same fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
+Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 123,998 items on Linux x64 across 48 crates and four MIR fixtures, and 79,618 on wasm32 across 33 of those crates and the same fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
 
 ### Rust and LLVM backends
 
@@ -96,7 +96,7 @@ just snek-ffi-python [NAME...]  # test generated CPython abi3/abi3t extensions
 just snek-ffi-python-tsan [NAME...] # race their asynchronous calls under ThreadSanitizer
 just snek-ffi-kotlin [NAME...]  # test direct JNI bindings on HotSpot
 just snek-ffi-kotlin-android    # run JNI tests on Android API 36 emulator with KVM
-just snek-ffi-javascript [PART] # test Node, Bun, and Deno bindings (`replay`, `misuse`, `kept`, `tasks`, `consumer`)
+just snek-ffi-javascript [PART] # test Node, Bun, and Deno bindings (`replay`, `misuse`, `kept`, `consumer`)
 just ffi-release [CRATE]        # run `snek ffi pack` in two fresh checkouts and verify byte reproducibility
 just ffi-release-consume [LANG] # install packed moq_wire packages outside this checkout and replay recorded calls
 just ffi-test [typescript|python] # compare snek-moq TypeScript (rust2) and Python (`snek ffi`) with Rust
