@@ -582,11 +582,8 @@ impl<'p> Walk<'_, 'p> {
 
     fn is_in_range(&mut self, state: &State, it: T, range: Option<(u128, u128)>, nonnull: bool) {
         let width = self.m.terms.width(it);
-        if let Some((first, end)) = range {
-            let [first, end] = [first, end].map(|it| self.m.terms.constant(it, width));
-            let distance = self.m.terms.sub(it, first);
-            let most = self.m.terms.sub(end, first);
-            let is_inside = self.m.terms.less(false, distance, most);
+        if let Some(range) = range {
+            let is_inside = self.m.terms.within(it, range);
             self.must(state, is_inside, &|| {
                 "`!range` has the number that is loaded".into()
             });

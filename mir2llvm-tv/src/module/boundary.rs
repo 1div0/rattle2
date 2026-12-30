@@ -184,12 +184,15 @@ enum Value {
     Bits(Vec<T>),
     Address(usize, usize, Option<T>),
     Tuple(Vec<Option<Value>>),
+    /// Bytes from memory of which some have no value. All that may happen to them is that a wrapper returns them as padding.
+    Partial(Vec<Option<T>>),
 }
 
 impl Value {
     fn bytes(&self) -> Step<&[T]> {
         match self {
             Self::Bits(bytes) => Ok(bytes),
+            Self::Partial(_) => failed("read of undefined boundary bytes"),
             _ => failed("expected value bytes, found a private address or tuple"),
         }
     }
@@ -237,12 +240,16 @@ impl Object {
         Ok(at..at + size)
     }
     fn load(&self, at: usize, size: usize, align: u64) -> Step<Vec<T>> {
-        let region = self.region(at, size, align)?;
-        self.bytes[region]
-            .iter()
-            .copied()
-            .collect::<Option<_>>()
-            .ok_or_else(|| Stop::Failed("read of undefined boundary bytes".into()))
+        let bytes = self.bytes[self.region(at, size, align)?].to_vec();
+        Ok(read_as(bytes).bytes()?.to_vec())
+    }
+}
+
+/// What memory has, by whether all of it has a value.
+fn read_as(bytes: Vec<Option<T>>) -> Value {
+    match bytes.iter().copied().collect::<Option<Vec<T>>>() {
+        Some(all) => Value::Bits(all),
+        None => Value::Partial(bytes),
     }
 }
 
@@ -357,17 +364,22 @@ impl State {
                 range,
                 nonnull,
             } => {
-                if order.is_some() || range.is_some() || *nonnull {
+                if order.is_some() || *nonnull {
                     return failed("metadata or atomic boundary load");
                 }
                 let (root, at) = self.address_of(from)?;
                 let size = llvm::stored_bytes(ty, m.llvm.target)? as usize;
-                let bytes = self.memory[root].load(
-                    at,
-                    size,
-                    align.unwrap_or(llvm::own_align(ty, m.llvm.target)?),
-                )?;
-                self.put(result, Value::Bits(bytes))
+                let object = &self.memory[root];
+                let align = align.unwrap_or(llvm::own_align(ty, m.llvm.target)?);
+                let value = read_as(object.bytes[object.region(at, size, align)?].to_vec());
+                if let Some(range) = range {
+                    let loaded = value.term(&mut m.terms)?;
+                    // A `bool` of the caller's is one bit here, as C and MIR give it no other value.
+                    let loaded = m.terms.zero_extend(loaded, 8 * size as u32);
+                    let inside = m.terms.within(loaded, *range);
+                    m.prove_path(self, inside, "`!range` without the number that is loaded");
+                }
+                self.put(result, value)
             }
             I::Store {
                 value: (ty, from),
@@ -448,6 +460,8 @@ impl State {
                     Cast::Trunc if width == 1 && m.terms.width(term) == 8 => {
                         m.terms.extract(term, 0, width)
                     }
+                    // The byte of a `bool`.
+                    Cast::Trunc if width == 1 && m.terms.width(term) == 1 => term,
                     Cast::ZExt if width == 8 && m.terms.width(term) == 1 => {
                         m.terms.zero_extend(term, width)
                     }
@@ -544,6 +558,10 @@ impl State {
         }
     }
 }
+
+/// How many blocks to look at on all ways through a wrapper. Each enum within another multiplies the ways, and a wrapper that has more
+/// than this would take the solvers minutes.
+const STEPS: usize = 4096;
 
 /// C's room for a borrow.
 struct Room {
@@ -659,6 +677,73 @@ impl Module<'_> {
                 Ok(Value::Bits(read(bytes, part.at, len)?.to_vec()))
             })
             .collect()
+    }
+
+    /// Which bytes of a result the call gives a value. Between what it gives in registers is only padding, which nobody writes.
+    fn given_bytes(&self, result: &Arg, export: bool) -> Step<Vec<bool>> {
+        let size = result.outer.size.max(result.inner.size) as usize;
+        let Some(parts) = &result.pass(!export).parts else {
+            return Ok(vec![true; size]);
+        };
+        let mut all = vec![false; size];
+        for part in parts {
+            let len = llvm::stored_bytes(&part.ty, self.llvm.target)?;
+            all[part.at as usize..(part.at + len) as usize].fill(true);
+        }
+        Ok(all)
+    }
+
+    /// The first byte that isn't what the call gave. Only padding may have no value.
+    fn first_wrong(
+        &mut self,
+        got: &[Option<T>],
+        expected: &[T],
+        is_given: &[bool],
+    ) -> Option<usize> {
+        got.iter().enumerate().position(|(at, got)| match got {
+            // Memory has a byte of a `bool`, which is one bit here.
+            Some(it) => *it != expected[at] && *it != self.terms.zero_extend(expected[at], 8),
+            None => is_given.get(at).copied().unwrap_or(true),
+        })
+    }
+
+    /// Whether a wrapper's registers have what the call gave.
+    fn is_returned(
+        &mut self,
+        actual: Option<Value>,
+        output: &Pass,
+        expected: &[T],
+        is_given: &[bool],
+    ) -> Step<bool> {
+        let parts = output.parts.as_ref().ok_or("an indirect register value")?;
+        let actual: Vec<Option<Value>> = match actual {
+            None => Vec::new(),
+            Some(Value::Tuple(all)) => all,
+            Some(it) => vec![Some(it)],
+        };
+        if actual.len() != parts.len() {
+            return Ok(false);
+        }
+        for (part, value) in parts.iter().zip(actual) {
+            let len = llvm::stored_bytes(&part.ty, self.llvm.target)?;
+            let (from, to) = (part.at as usize, (part.at + len) as usize);
+            let bytes = match value {
+                Some(Value::Bits(all)) => all.into_iter().map(Some).collect(),
+                Some(Value::Partial(all)) => all,
+                _ => return Ok(false),
+            };
+            let expected = read(expected, part.at, len)?;
+            // What the registers have past the end is padding too.
+            let is_given: Vec<bool> = (from..to)
+                .map(|at| is_given.get(at).copied().unwrap_or(false))
+                .collect();
+            if bytes.len() != expected.len()
+                || self.first_wrong(&bytes, expected, &is_given).is_some()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn prove_path(&mut self, state: &State, goal: T, reason: &str) {
@@ -809,7 +894,13 @@ impl Module<'_> {
         let mut seen = HashSet::new();
         let mut returns = 0;
         let mut calls = 0;
+        let mut steps = 0;
         while let Some((block, mut state)) = open.pop() {
+            steps += 1;
+            if steps > STEPS {
+                self.obligations.clear();
+                return Err("a wrapper with too many ways through its checks".into());
+            }
             if !state.visited.insert(block) {
                 return failed("a boundary wrapper loops");
             }
@@ -928,8 +1019,11 @@ impl Module<'_> {
                         if value.is_some() {
                             return failed("indirect wrapper returns a register");
                         }
-                        let bytes = state.memory[0].load(0, output.size as usize, output.align)?;
-                        if bytes != expected[..output.size as usize] {
+                        let object = &state.memory[0];
+                        let region = object.region(0, output.size as usize, output.align)?;
+                        let is_given = self.given_bytes(result, export)?;
+                        let got = &object.bytes[region];
+                        if self.first_wrong(got, &expected, &is_given).is_some() {
                             return failed("another field offset or byte in the output buffer");
                         }
                     } else {
@@ -937,7 +1031,8 @@ impl Module<'_> {
                             return failed("wrong return type");
                         }
                         let actual = value.as_ref().map(|v| state.typed(self, v)).transpose()?;
-                        if actual != pack(self.registers_for(output, &expected)?) {
+                        let is_given = self.given_bytes(result, export)?;
+                        if !self.is_returned(actual, output, &expected, &is_given)? {
                             return failed("wrapper returns another value or register part");
                         }
                     }

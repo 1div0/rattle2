@@ -64,6 +64,21 @@ impl Subject {
         )
     }
 
+    /// The same shells of a package that no proof is of, such as a random one, whose exports all cross.
+    pub fn of_web_source(package: Package, source: WebSource, exports: &[String]) -> Subject {
+        Subject {
+            program: package.program,
+            interface: Some(package.interface),
+            stand_ins: Vec::new(),
+            exports: exports.to_vec(),
+            options: Self::options(Target::Wasm32),
+            lines: None,
+            binding: None,
+            web: Some(source),
+            plain: exports.to_vec(),
+        }
+    }
+
     fn of_crate_kind(
         folder: &Path,
         package: Package,
@@ -193,6 +208,11 @@ impl Subject {
             ));
         }
         Ok(())
+    }
+
+    /// Goes through all of it, as [`walk`] does of a plain program.
+    pub fn reports(self) -> Result<Vec<Report>, String> {
+        self.walk(Build::Plain)
     }
 
     pub(crate) fn walk(mut self, build: Build) -> Result<Vec<Report>, String> {

@@ -430,3 +430,57 @@ fn checks_web_variant_discriminant() {
             .contains("tag")
     );
 }
+
+/// `picked`, which has its `bool` from memory, as the wrapper of a struct that C passes in one register does.
+fn picked_from_memory(range: &str) -> (Subject, String) {
+    let (subject, module) = c_module();
+    let call = "  %v1 = call fastcc i32 @f5.picked(i1 %a0,";
+    let stored = format!(
+        "  %m1 = alloca [1 x i8], align 1\n  %m2 = zext i1 %a0 to i8\n  store i8 %m2, ptr %m1, align 1\n  \
+         %m3 = load i8, ptr %m1, align 1, !range !{{{range}}}\n  %m4 = trunc i8 %m3 to i1\n  \
+         %v1 = call fastcc i32 @f5.picked(i1 %m4,"
+    );
+    assert!(module.contains(call), "the wrapper changed");
+    let module = module.replacen(call, &stored, 1);
+    (subject, module)
+}
+
+#[test]
+fn proves_the_range_of_a_loaded_bool() {
+    let (subject, module) = picked_from_memory("i8 0, i8 2");
+    let interface = subject.interface.as_ref().unwrap();
+    let binding = subject.binding.as_ref().unwrap();
+    let reports = walk_c(&subject.program, &module, interface, binding).unwrap();
+    let (verdicts, _) = crate::verdict::settle(&[reports], 20, None).unwrap();
+    let picked = verdicts[0]
+        .iter()
+        .find(|it| it.path.contains("c_abi::picked"));
+    assert!(picked.unwrap().findings.is_empty());
+}
+
+#[test]
+fn catches_a_range_without_the_loaded_bool() {
+    let (subject, module) = picked_from_memory("i8 0, i8 1");
+    let reason = "`!range` without the number that is loaded";
+    c_fails(&subject, &module, "c_abi::picked", reason);
+}
+
+#[test]
+fn catches_a_field_without_a_value() {
+    let (subject, module) = c_module();
+    let wrapper = module.find("define { i64, i64 } @c_abi_retimed").unwrap();
+    let (before, own) = module.split_at(wrapper);
+    let own = own.replacen(
+        "  %v4 = insertvalue { i64, i64 } undef, i64 %v2, 0",
+        "  %m1 = alloca [16 x i8], align 8\n  %m2 = load i64, ptr %m1, align 8\n  \
+         %v4 = insertvalue { i64, i64 } undef, i64 %m2, 0",
+        1,
+    );
+    let reason = "wrapper returns another value";
+    c_fails(
+        &subject,
+        &(before.to_owned() + &own),
+        "c_abi::retimed",
+        reason,
+    );
+}

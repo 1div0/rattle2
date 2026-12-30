@@ -765,6 +765,15 @@ impl Terms {
         (self.constant(first, width), self.constant(last, width))
     }
 
+    /// Whether a number is in a `!range` of LLVM's, which has its first one and not its end, and may go over the last number.
+    pub fn within(&mut self, it: T, range: (u128, u128)) -> T {
+        let width = self.width(it);
+        let [first, end] = [range.0, range.1].map(|it| self.constant(it, width));
+        let distance = self.sub(it, first);
+        let most = self.sub(end, first);
+        self.less(false, distance, most)
+    }
+
     /// A sum or a difference that stops at the ends of the range.
     pub fn saturating(&mut self, how: Arithmetic, is_signed: bool, a: T, b: T) -> T {
         let result = match how {

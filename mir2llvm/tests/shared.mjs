@@ -79,6 +79,8 @@ export class Web extends Values {
 		}
 		if (t.integer) return [t.integer[0] > 32 ? BigInt(json) : json];
 		if (t === "boolean" || t === "unit") return [json];
+		// Each string has a `slice`, and such a type is no list.
+		if (typeof t === "string") return super.take(of, json);
 		const list = t.vec ?? t.slice ?? t.text ?? t.string;
 		if (list) {
 			const item = this.memories[list.memory].of;
@@ -95,14 +97,18 @@ export class Web extends Values {
 			this.objects.set(wanted.object, value);
 			return wanted;
 		}
+		// The handle that a call changed is of what the reference leads to.
+		if (t.reference !== undefined) return this.show(this.memories[t.reference].of, [value], wanted);
 		if (t.integer) return typeof value === "bigint" ? String(value) : value;
 		if (t === "boolean" || t === "unit") return value;
+		if (typeof t === "string") return super.show(of, [value], wanted);
 		const list = t.vec ?? t.slice ?? t.text ?? t.string;
 		if (list) {
 			const items = this.own.copyOut(value);
 			if (t.text || t.string) return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(items);
 			const item = this.memories[list.memory].of;
-			if (this.types[item].integer?.[0] === 8) return hexOf(items);
+			const { integer } = this.types[item];
+			if (integer?.[0] === 8 && !integer[1]) return hexOf(items);
 			return items.map((it, i) => this.show(item, [it], wanted?.[i]));
 		}
 		const { tag, fields } = this.own.split(value);
@@ -138,6 +144,10 @@ function putElement(view, at, type, value, stride = type.integer?.[0] / 8) {
 		if (bits === 16) return signed ? view.setInt16(at, Number(value), true) : view.setUint16(at, Number(value), true);
 		if (bits === 32) return signed ? view.setInt32(at, Number(value), true) : view.setUint32(at, Number(value), true);
 		if (bits === 64 && stride === 4) return signed ? view.setInt32(at, Number(value), true) : view.setUint32(at, Number(value), true);
+		if (bits === 128) {
+			view.setBigUint64(at, BigInt.asUintN(64, BigInt(value)), true);
+			return view.setBigUint64(at + 8, BigInt.asUintN(64, BigInt(value) >> 64n), true);
+		}
 		return signed ? view.setBigInt64(at, BigInt(value), true) : view.setBigUint64(at, BigInt(value), true);
 	}
 	if (type === "single") return view.setFloat32(at, Number(value), true);
@@ -163,6 +173,10 @@ function getElement(view, at, type, stride = type.integer?.[0] / 8) {
 		if (bits === 16) return signed ? view.getInt16(at, true) : view.getUint16(at, true);
 		if (bits === 32) return signed ? view.getInt32(at, true) : view.getUint32(at, true);
 		if (bits === 64 && stride === 4) return String(signed ? view.getInt32(at, true) : view.getUint32(at, true));
+		if (bits === 128) {
+			const high = signed ? view.getBigInt64(at + 8, true) : view.getBigUint64(at + 8, true);
+			return String((high << 64n) + view.getBigUint64(at, true));
+		}
 		return String(signed ? view.getBigInt64(at, true) : view.getBigUint64(at, true));
 	}
 	if (type === "single") return view.getFloat32(at, true);
