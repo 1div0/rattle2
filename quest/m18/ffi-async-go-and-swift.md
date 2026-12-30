@@ -11,7 +11,7 @@ Non-goals: modifying [`rattle/ffi_runtime`](/rattle/ffi_runtime)'s core task sta
 
 ## Plan
 
-Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Go + Swift async bindings into their own parallel `[S]` quest gated on [`/quest/m18/ffi-async-runtime-and-c-cpp.md`](/quest/m18/ffi-async-runtime-and-c-cpp.md) and [`/quest/m13/spike-direct-mir2llvm-ffi.md`](/quest/m13/spike-direct-mir2llvm-ffi.md) (rejected: bundling Go/Swift with Python/Kotlin/Node in one `[L]` quest).
+Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Go + Swift async bindings into their own parallel `[S]` quest gated on [`/quest/m18/ffi-async-runtime-and-c-cpp.md`](/quest/m18/ffi-async-runtime-and-c-cpp.md) and [the direct trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) (rejected: bundling Go/Swift with Python/Kotlin/Node in one `[L]` quest).
 
 1. **Go async & `Close` race semantics (`snek-ffi/src/go.rs`):**
    - Generate `context.Context`-taking Go wrappers over the C async task handles and callback trampoline (`cgo`), cancelling the native task handle when `ctx.Done()` fires.
@@ -27,10 +27,10 @@ Decided 2026-12-28 (maintainer, `/quest-plan`): ✅ split Go + Swift async bindi
 ## Required
 
 - [Add proven async task runtime and C/C++ async handles in snek ffi](/quest/m18/ffi-async-runtime-and-c-cpp.md) - provides the C async task handle ABI, `set_dispatcher`, and proven callback-once cancellation semantics
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - settles the FFI trampoline/glue architecture before expanding language bindings
 
 ## Related
 
+- [Direct mir2llvm FFI trampoline spike](/docs/direct-mir2llvm-ffi-spike.md) - settled as no-go for a cutover, so bindings stay on generated `.rt` glue
 - [Async Python asyncio bindings and post-fork safety in snek ffi](/quest/m18/ffi-async-python-and-fork.md) - parallel sibling `m18` async quest
 - [Async Kotlin coroutines and Node Promise bindings in snek ffi](/quest/m18/ffi-async-kotlin-and-node.md) - parallel sibling `m18` async quest
 - [Replace 0.23 rust2-wasm and rust2-ffi plans with rattle2](https://github.com/moq-dev/moq/issues/13782) - downstream `moq-ffi` cutover
