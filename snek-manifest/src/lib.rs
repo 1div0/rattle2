@@ -290,6 +290,17 @@ pub struct Foreign {
     pub stack: u32,
 }
 
+/// Where a generated package has tests.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Targets {
+    /// This program has no Cargo package in the workspace.
+    External,
+    /// The runners of this package.
+    #[serde(untagged)]
+    Workspace(Vec<Runner>),
+}
+
 /// The Rust of a program. The `mir2rs` library reads the exports and the stand-ins too.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -301,6 +312,8 @@ pub struct Rs {
     /// The functions that Rattle's interpreter runs, for the tests to compare.
     #[serde(default)]
     pub interpreted: Vec<String>,
+    /// Why the interpreter cannot call the remaining exports directly.
+    pub no_interp_reason: Option<String>,
     /// The function that calls each export and prints a line for each call.
     pub calls: Option<String>,
     /// The functions whose MIR is there only to read.
@@ -317,7 +330,7 @@ pub struct Rs {
     #[serde(default, rename = "avx2-roots")]
     pub avx2_roots: Vec<String>,
     /// Where it is tested, if not in the places that the root's file has.
-    pub targets: Option<Vec<Runner>>,
+    pub targets: Option<Targets>,
     /// Whether this crate's tests also run on 32-bit targets.
     #[serde(default)]
     pub test_32bit: bool,
@@ -372,6 +385,8 @@ pub struct C {
     /// The functions that Rattle's interpreter runs, for the tests to compare.
     #[serde(default)]
     pub interpreted: Vec<String>,
+    /// Why the interpreter cannot call the remaining exports directly.
+    pub no_interp_reason: Option<String>,
     /// The function that calls each export and prints a line for each call.
     pub calls: Option<String>,
     /// The functions whose MIR is there only to read.
@@ -599,7 +614,7 @@ pub struct Release {
     /// `plan` enforces by default.
     #[serde(default)]
     pub policy: BTreeMap<String, Ceiling>,
-    /// What `snek ffi pack` reads for each library, by its name.
+    /// What `snek ffi pack` and `snek ffi publish` read for each library, by its name.
     #[serde(default, rename = "ffi")]
     pub ffi: BTreeMap<String, LibraryRelease>,
 }
@@ -640,7 +655,14 @@ impl std::str::FromStr for Ceiling {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryRelease {
+    /// The Maven group, or `ai.kixel` without one.
     pub maven_group: Option<String>,
+    /// Where Maven uploads to, or `MAVEN_REPOSITORY_URL` without one.
+    pub maven_url: Option<String>,
+    /// The Git repository that gets the SwiftPM package.
+    pub swift_repo: Option<String>,
+    /// The Git repository that gets the Go module.
+    pub go_repo: Option<String>,
 }
 
 /// Classify a manifest found while walking ancestors. Both branches parse the entire schema.
