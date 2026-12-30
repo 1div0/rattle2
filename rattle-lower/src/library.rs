@@ -2,12 +2,14 @@
 
 use crate::export::{self, ExportSchema};
 use crate::mono::{self, LoweredUnit, RuntimeHook};
+use crate::safe::Boundary;
 use rattle_ir::interface::Interface;
 use rattle_ir::pkg::{Package, UnverifiedPackage, VerifiedPackage};
 use rattle_ir::proof::{self, HASH, read};
 use rattle_ir::syntax::Program;
 use rattle_ir::types::Types;
 use serde::Deserialize;
+use snek_manifest::Aliases;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -64,6 +66,8 @@ pub struct Library {
     types: BTreeMap<String, String>,
     /// Whether it is one crate with all of its exports, which then have to reach each of `types`.
     is_whole: bool,
+    /// What bindings call the modules of its crates.
+    aliases: Aliases,
 }
 
 /// A lone crate exports at the root. Every module of a multi-crate library has a name.
@@ -129,15 +133,13 @@ impl Library {
     pub fn stand_ins(&self) -> &BTreeMap<String, String> {
         &self.stand_ins
     }
-    /// What each language calls the public type at this path.
+    /// What Rust and the foreign bindings call the public type at this path. JavaScript has `aliases`.
     pub fn type_name(&self, path: &str) -> String {
-        self.types.get(path).cloned().unwrap_or_else(|| short(path))
+        name_of(&self.types, path)
     }
-    pub(crate) fn types(&self) -> &BTreeMap<String, String> {
-        &self.types
-    }
-    pub(crate) fn is_whole(&self) -> bool {
-        self.is_whole
+    /// What bindings call the modules of its crates.
+    pub fn aliases(&self) -> &Aliases {
+        &self.aliases
     }
     pub fn crate_folders(&self) -> &BTreeMap<String, PathBuf> {
         &self.crate_folders
@@ -281,6 +283,7 @@ impl Library {
             model_only,
             types: own.types,
             is_whole: exports.is_none(),
+            aliases: config::aliases(folder)?,
         })
     }
 
@@ -316,10 +319,12 @@ impl Library {
         let mut crate_folders = BTreeMap::new();
         // Each name with the crate that gives it.
         let mut types: BTreeMap<String, (String, &str)> = BTreeMap::new();
+        let mut aliases = Aliases::default();
         for it in &manifest.crates {
             let folder = config::named(&rattle, &it.of)?;
             crate_folders.insert(it.of.clone(), folder.clone());
             let own = config::of(&folder)?;
+            aliases = aliases.join(config::aliases(&folder)?)?;
             if folder.join(HASH).exists() {
                 let failed = |error| format!("{}: {error}", it.of);
                 let one = read_crate(&folder, model_only.clone()).map_err(failed)?;
@@ -363,6 +368,7 @@ impl Library {
         library.is_whole = false;
         // One without a proof of its own has no other check.
         check_types(&library.types, &library.interface)?;
+        library.aliases = aliases;
         library.modules =
             LibraryModules::Named(modules(&manifest.name, &manifest.crates, &configs)?);
         for it in library.modules.iter() {
@@ -392,6 +398,7 @@ impl Library {
         self.interface.join(more.interface)?;
         self.crates.extend(more.crates);
         self.crate_folders.extend(more.crate_folders);
+        self.aliases = self.aliases.join(more.aliases)?;
         Ok(self)
     }
 
@@ -409,7 +416,22 @@ impl Library {
             })
             .collect();
         let mut exports = ExportSchema::new(modules, None, self.stand_ins.keys());
-        let entries = crate::safe::prepare(self, &mut types, &mut exports)?;
+        exports.aliases = self.aliases.clone();
+        let boundary = Boundary {
+            interface: &self.interface,
+            modules: &self.modules,
+            stand_ins: &self.stand_ins,
+            names: &self.types,
+        };
+        let entries = crate::safe::prepare(boundary, &mut types, &mut exports)?;
+        let is_used = |path: &String| exports.named.iter().any(|it| it.path == *path);
+        if self.is_whole
+            && let Some(path) = self.types.keys().find(|it| !is_used(it))
+        {
+            return Err(format!(
+                "`[rs.types]` has {path}, which none of the crate's exports uses"
+            ));
+        }
         let request = mono::Request {
             entries: &entries,
             hooks,
@@ -570,6 +592,10 @@ pub fn crate_of(path: &str) -> &str {
     path.split("::").next().unwrap_or_default()
 }
 /// The end of a path as a Rust name.
+pub(crate) fn name_of(names: &BTreeMap<String, String>, path: &str) -> String {
+    names.get(path).cloned().unwrap_or_else(|| short(path))
+}
+
 pub fn short(path: &str) -> String {
     let end = path.rsplit("::").next().unwrap_or(path);
     end.chars()
@@ -607,6 +633,11 @@ pub mod config {
             it.avx2.check(&it.avx2_roots)?;
         }
         Ok(rs)
+    }
+
+    /// What the bindings of the crate in this folder call the modules of others.
+    pub fn aliases(folder: &Path) -> Result<snek_manifest::Aliases> {
+        Ok(parse_config(&folder.join("snek.toml"))?.aliases)
     }
 
     /// The folders of all crates that have a `snek.toml`.
