@@ -358,6 +358,20 @@ std::thread::scope(|scope| {
 | Forgetting a value is safe | Rattle's own `forget` is a safe function of any type, so its proofs allow that |
 | A type is `Send` or `Sync` where Rust says so | By Rattle's compiler, from the type's fields. An `unsafe impl` of it is **proven**. A type that gets neither from there has neither in Rust |
 | `mirtext` copies that, and what each reference leads to, from [the compiler's file](../rattle/mirtext/src/checked.rt), and `mir2rs` writes the right wrapper | **Tested**: the same operations [from safe Rust](../generated/boundary/tests/owned.rs) and in Rattle's interpreter agree on [its inputs](../rattle/boundary/mir/cases.txt), with threads, and for leaks and double frees |
+| A lifetime of an opaque type varies as [the package](proving.md#the-package-of-a-crate) says | Rattle's logic has that variance **proven**, for 64-bit MIR. That Rust's type varies no more is **tested**: [rustc takes or refuses each kind](../mir2rs/tests/variance.rs) |
+
+A `Reader<'a>` that shares what it borrows can stand for one of a shorter borrow, as a `&'a [u8]` can:
+
+```rust
+fn left<'a>(readers: [&Reader<'a>; 2]) -> [&'a [u8]; 2] {
+    readers.map(Reader::rest)
+}
+left([&long.reader(), &short.reader()]); // both have the shorter lifetime here
+```
+
+- **Each lifetime has its own rule**, which `mir2rs` writes as a `PhantomData`: `&'a ()` for one that may get shorter, `fn(&'a ())` for one that may get longer, and `fn(&'a ()) -> &'a ()` for one that may do neither. Nothing in `snek.toml` changes it.
+- **Many can do neither**: one inside a `Cell` or behind a `&mut`, and each of a type that may hold a function pointer. A private `&'a T` counts as one, until [the compiler tells them apart](https://github.com/kixel-ai/rattle/issues/149). A private `&'a [T]` doesn't.
+- **What it borrows must still outlive it**, even if nothing uses it again, since its destructor may read that.
 
 ### Stand-ins
 
