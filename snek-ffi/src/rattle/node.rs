@@ -1459,7 +1459,7 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
         }
         manifest += "\n[c.exports]\n";
         let tasks = addon.tasks.iter();
-        let tasks = tasks.flat_map(|it| [&it.run, &it.skip, &it.deliver, &it.lose]);
+        let tasks = tasks.flat_map(Tasks::paths);
         let paths: BTreeSet<&String> = (addon.functions.values().chain(&addon.end))
             .chain(tasks)
             .collect();

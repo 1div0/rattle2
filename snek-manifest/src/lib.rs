@@ -597,6 +597,19 @@ pub struct Tasks {
     pub lose: String,
 }
 
+impl Tasks {
+    /// Each of them, as the addon has to export them all.
+    pub fn paths(&self) -> [&String; 4] {
+        let Self {
+            run,
+            skip,
+            deliver,
+            lose,
+        } = self;
+        [run, skip, deliver, lose]
+    }
+}
+
 /// The release configuration from the repository root `snek.toml`.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
