@@ -51,7 +51,7 @@ fn checkout() -> (TempDir, PathBuf) {
         ("rattle-ir/src/proof.rs", ""),
         ("rattle-lower/src/library.rs", ""),
         ("snek-manifest/src/lib.rs", ""),
-        ("rattle/low/snek.toml", "[rs]\nexports = []\n"),
+        ("rattle/low/snek.toml", "[rs]\nexports = ['p::f']\n"),
         ("rattle/low/mir/calls.txt", "1"),
         ("README.md", ""),
     ] {
@@ -159,7 +159,7 @@ impl Keys {
     }
 
     fn open(&self) -> Checkout {
-        Checkout::open(Repo::at(self.root.clone()).unwrap(), &self.processes).unwrap()
+        Checkout::open(&Repo::at(self.root.clone()).unwrap(), &self.processes, None).unwrap()
     }
 
     fn of(&self, name: &str) -> Digest {
@@ -253,10 +253,12 @@ fn all_that_a_test_depends_on_is_in_its_key() {
     }
     keys.processes = processes(&[("CARGO_HOME", &home), ("RUSTFLAGS", Path::new("-O"))]);
     changed(&keys, "a variable");
-    // The tools count by where they are, which in Nix has their hash.
+    // Replacing a tool in place also invalidates the key.
     let tools = folder.path().join("tools");
     fs::create_dir(&tools).unwrap();
-    std::os::unix::fs::symlink("/bin/sh", tools.join("wasmtime")).unwrap();
+    let tool = tools.join("wasmtime");
+    fs::write(&tool, "#!/bin/sh\necho version1\n").unwrap();
+    crate::store::set_mode(&tool, 0o755).unwrap();
     let path = std::env::var_os("PATH").unwrap();
     let all = std::env::join_paths([tools].into_iter().chain(std::env::split_paths(&path)));
     keys.processes = processes(&[
@@ -265,6 +267,8 @@ fn all_that_a_test_depends_on_is_in_its_key() {
         ("PATH", Path::new(&all.unwrap())),
     ]);
     changed(&keys, "a tool");
+    fs::write(&tool, "#!/bin/sh\necho version2\n").unwrap();
+    changed(&keys, "new version at the same path");
 }
 
 /// Makes the [`checkout`] one of another repository, whose crates have their Cargo packages beside their `snek.toml`, and
@@ -305,7 +309,7 @@ fn external() -> (TempDir, PathBuf) {
     fs::write(root.join("rattle/low/src/lib.rs"), "").unwrap();
     fs::write(
         root.join("rattle/low/snek.toml"),
-        "[rs]\ntargets = [\"host\", \"wasm32\"]\ntest-32bit = true\nexports = []\n",
+        "[rs]\ntargets = [\"host\", \"wasm32\"]\ntest-32bit = true\nexports = ['p::f']\n",
     )
     .unwrap();
     (folder, root)
@@ -357,7 +361,8 @@ fn a_workspace_needs_no_exclude_or_dependencies() {
 fn a_layout_that_has_no_test_is_refused_by_name() {
     let (_folder, root) = external();
     let parts = |packages: &[&str]| {
-        let checkout = Checkout::open(Repo::at(root.clone()).unwrap(), &processes(&[])).unwrap();
+        let checkout =
+            Checkout::open(&Repo::at(root.clone()).unwrap(), &processes(&[]), None).unwrap();
         let packages = packages.iter().map(|it| (*it).to_owned()).collect();
         deciding::parts(&checkout, &target("wasm32"), &packages).map_err(|it| format!("{it:#}"))
     };
@@ -375,7 +380,7 @@ fn a_layout_that_has_no_test_is_refused_by_name() {
         assert!(error.contains(why), "{why}: {error}");
     };
     // `app` has Rust of its own, and nothing below it is elsewhere, so only it is refused.
-    fs::write(root.join("app/snek.toml"), "[rs]\nexports = []\n").unwrap();
+    fs::write(root.join("app/snek.toml"), "[rs]\nexports = ['p::f']\n").unwrap();
     let outside = "`app`: app/snek.toml is outside of the root's `crates-dir`";
     refused(&[], outside);
     refused(&["app"], outside);
@@ -386,7 +391,7 @@ fn a_layout_that_has_no_test_is_refused_by_name() {
     fs::create_dir(root.join("rattle/alone")).unwrap();
     fs::write(
         root.join("rattle/alone/snek.toml"),
-        "[rs]\ntargets = [\"host\"]\ntest-32bit = true\nexports = []\n",
+        "[rs]\ntargets = [\"host\"]\ntest-32bit = true\nexports = ['p::f']\n",
     )
     .unwrap();
     refused(&[], "`alone`");
@@ -410,7 +415,7 @@ fn a_layout_that_has_no_test_is_refused_by_name() {
         &[],
         "`the_low`: the `[rs]` of rattle/low/snek.toml is for the package `low`",
     );
-    let renamed = "[rs]\npackage = \"the_low\"\ntargets = [\"wasm32\"]\nexports = []\n";
+    let renamed = "[rs]\npackage = \"the_low\"\ntargets = [\"wasm32\"]\nexports = ['p::f']\n";
     fs::write(root.join("rattle/low/snek.toml"), renamed).unwrap();
     assert!(parts(&["the_low"]).unwrap().contains(&of("the_low")));
 }
@@ -474,7 +479,7 @@ fn said(built: &mut Built, checkout: &Checkout, name: &str, file: &Path, out: &P
 fn what_rustc_read_has_to_be_in_the_key() {
     let (_folder, root) = checkout();
     let processes = processes(&[]);
-    let checkout = Checkout::open(Repo::at(root.clone()).unwrap(), &processes).unwrap();
+    let checkout = Checkout::open(&Repo::at(root.clone()).unwrap(), &processes, None).unwrap();
     let made = root.join(".tmp/target");
     let out = made.join("out");
     fs::create_dir_all(&out).unwrap();
@@ -539,6 +544,7 @@ fn the_text_of_what_decides_is_in_each_key() {
     known.extend([
         "tester.rs",
         "tester/cli.rs",
+        "tester/debug_build.rs",
         "tester/process.rs",
         "tester/scratch.rs",
         "unix.rs",
@@ -576,6 +582,7 @@ fn the_text_of_what_decides_is_in_each_key() {
     let excluded = [
         "tester.rs",
         "tester/cli.rs",
+        "tester/debug_build.rs",
         "tester/process.rs",
         "tester/scratch.rs",
         "unix.rs",
@@ -718,6 +725,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "mir2llvm-web",
         "plans",
         "plans-standing",
+        "prove-end-to-end",
         "snek-ffi-c",
         "snek-ffi-javascript",
         "snek-ffi-kotlin",
@@ -996,4 +1004,71 @@ fn profile_keys_only_include_relevant_packages() {
     )
     .unwrap();
     assert_ne!(keys.of("app"), changed, "a global profile");
+}
+
+#[test]
+fn strict_targets_require_the_probe_the_runner_and_all_named_group_members() {
+    let arm = Host {
+        arch: "aarch64",
+        os: "linux",
+        triple: "aarch64-unknown-linux-gnu".into(),
+        has_aarch32: false,
+    };
+    for (targets, why) in [
+        (vec![], "linux32"),
+        (vec!["wasm32"], "wasmtime"),
+        (vec!["host"], "avx2"),
+    ] {
+        let mut words = Words {
+            targets: targets.into_iter().map(str::to_owned).collect(),
+            strict_targets: true,
+            crates: vec![],
+            cargo: vec![],
+            no_cache: false,
+            allow_stale_mir: false,
+        };
+        let env = Environment::new();
+        let error = words.choose(&arm, &env).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+        words.strict_targets = false;
+        words.choose(&arm, &env).unwrap();
+    }
+}
+
+#[test]
+fn thirty_two_bit_execution_is_an_opt_in_or_an_explicit_selection() -> Result<()> {
+    let (_folder, root) = checkout();
+    let processes = processes(&[]);
+    for opt_in in [false, true] {
+        fs::write(
+            root.join("rattle/low/snek.toml"),
+            format!(
+                "[rs]\nexports = ['low::f']\ntargets = ['host', 'wasm32', 'armv7']\ntest-32bit = {opt_in}"
+            ),
+        )?;
+        let checkout = Checkout::open(&Repo::at(root.clone())?, &processes, None)?;
+        for name in ["wasm32", "armv7"] {
+            let host = Host {
+                arch: "aarch64",
+                os: "linux",
+                triple: "aarch64-unknown-linux-gnu".into(),
+                has_aarch32: true,
+            };
+            let target = named(&host, name)?;
+            let all = deciding::parts(&checkout, &target, &BTreeSet::new())?;
+            assert!(all.contains(&Part::Build("app".into())));
+            assert_eq!(all.contains(&Part::Build("low".into())), !opt_in);
+            assert_eq!(all.contains(&Part::Crate("low".into())), opt_in);
+            let tested = usize::from(opt_in) + usize::from(name == "armv7");
+            // `app` and `mir2rs`, and `low` unless it runs.
+            let built = if opt_in { 2 } else { 3 };
+            assert_eq!(
+                deciding::summary(&target, &all),
+                format!("{name}: {tested} tested, {built} build-only")
+            );
+            let explicit = deciding::parts(&checkout, &target, &["app".into()].into())?;
+            assert_eq!(explicit, [Part::Crate("app".into())].into());
+        }
+    }
+    Ok(())
 }
