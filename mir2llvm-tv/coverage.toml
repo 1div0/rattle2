@@ -14,7 +14,6 @@
 # `shadow-exempt` has the frozen ports that leave with their repositories. It only gets shorter: the check refuses any other name.
 shadow-exempt = [
   "rattle/av1_sequence",
-  "rattle/comb",
   "rattle/doorbell",
   "rattle/hls",
   "rattle/hls_export",
@@ -44,7 +43,6 @@ shadow-exempt = [
   "rattle/moq_wire_kt",
   "rattle/moq_wire_node",
   "rattle/moq_wire_py",
-  "rattle/opus_range",
   "rattle/qmux",
   "rattle/rangemap",
   "rattle/sessions_c",
@@ -930,6 +928,8 @@ untranslated = [
   "lock_free::ring::impl-Writer::push",
 ]
 unreached = ["f104.swap_bytes", "s1.LEDGER"]
+
+["rattle/fir"]
 
 ["rattle/loudness"]
 
