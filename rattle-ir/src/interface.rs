@@ -270,7 +270,7 @@ pub struct Declaration {
 pub struct Interface {
     pub functions: BTreeMap<String, Signature>,
     /// The public functions of the crates it uses that its MIR has, exported or not. A Rust function can stand in for one, and has to
-    /// do what this says. One that isn't here, such as a trait's method, has no declaration that could be compared.
+    /// do what this says. One that isn't here, such as a trait's method or what a macro makes, has no declaration that could be compared.
     pub declared: BTreeMap<String, Declaration>,
     /// The compiler's names in MIR of `Drop` and the closures' traits.
     pub drop_trait: String,

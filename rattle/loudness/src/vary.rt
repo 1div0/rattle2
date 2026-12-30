@@ -1,4 +1,4 @@
-//! Types whose lifetimes vary in each way that the package tells apart. Nothing makes a value of one: `reach` only keeps them in MIR.
+//! Types whose lifetimes vary in each way that the package tells apart. Nothing makes a value of one.
 
 use std::cell::Cell;
 use std::hash::BuildHasherDefault;
@@ -8,6 +8,13 @@ use std::marker::{Owns, PhantomData};
 #[derive(Drop)]
 pub struct Slice<'a> {
     rest: &'a [u8],
+}
+
+/// Nothing calls it, and the package has it all the same.
+impl<'a> From<&'a [u8]> for Slice<'a> {
+    fn from(rest: &'a [u8]) -> Slice<'a> {
+        Slice { rest }
+    }
 }
 
 #[derive(Drop)]
@@ -105,18 +112,3 @@ pub struct Nested<'a> {
     rest: &'a [u8],
     more: Vec<Nested<'a>>,
 }
-
-struct All<'a, 'b> {
-    held: (Slice<'a>, Listed<'a>, Shown<'a>, Outer<'a>, Lent<'a, 'b>, Celled<'a>, Hidden<'a>, Hashed<'a>, Nested<'a>),
-    code: (Code<'a>, HiddenCode<'a>, Gives<'a>, CodeIn<'a>, CodeListed<'a>),
-    rest: (Owner<'a>, Taker<'a>, OwnerIn<'a>, TakerIn<'a>),
-}
-
-/// Keeps each type in MIR.
-pub(crate) fn reach() {
-    let none: Option<&All<'_, '_>> = None;
-    keep(none);
-}
-
-#[inline(never)]
-fn keep(_all: Option<&All<'_, '_>>) {}

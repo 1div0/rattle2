@@ -804,6 +804,13 @@ impl<'a> Comparator<'a> {
                     "From/TryFrom implementation removed or tightened",
                 );
             }
+            // A v1 baseline has none.
+            if let Some(new_item) = new.get(key)
+                && let (Some(was), Some(is)) = (&old_item.error, &new_item.error)
+                && was != is
+            {
+                self.impl_finding(key, new_item, true, "TryFrom error type changed");
+            }
         }
     }
     fn impl_finding(&mut self, key: &str, item: &Impl, old: bool, reason: &str) {
@@ -1766,6 +1773,30 @@ mod tests {
             diff(&with_function(not_unsafe), &with_function(function(true))).level,
             Level::Additive
         );
+    }
+
+    #[test]
+    fn another_error_of_a_conversion_is_breaking() {
+        let of = |error: Option<Type>| {
+            let mut package = package();
+            package.interface.impls.push(Impl {
+                method_path: "try_from".into(),
+                error,
+                arguments: vec![Type::Unit],
+                is_bounded: false,
+                module: "m".into(),
+                trait_name: "TryFrom".into(),
+                ty: Type::Unit,
+            });
+            package
+        };
+        let (unit, never) = (of(Some(Type::Unit)), of(Some(Type::Never)));
+        let report = diff(&unit, &never);
+        assert_eq!(report.breaks.len(), 1);
+        assert!(report.breaks[0].reason.contains("error type changed"));
+        assert!(diff(&unit, &unit).breaks.is_empty());
+        // A v1 baseline has none.
+        assert!(diff(&of(None), &unit).breaks.is_empty());
     }
 
     #[test]

@@ -16,9 +16,12 @@ fn is_word(it: u8) -> bool {
     it.is_ascii_alphanumeric() || it == b'_'
 }
 
+/// The words of types that have an address. A type of a crate, an alias and a generic type may have one too, and aren't recorded.
+const ADDRESSES: [&str; 12] = ["Arc", "Box", "NonNull", "Rc", "String", "Vec", "VecDeque", "dyn", "fn", "isize", "str", "usize"];
+
 /// Whether a type names an address, or a macro's parameter that could be one.
 fn has_address(ty: &str) -> bool {
-    ty.contains('&') || ty.contains('*') || ty.contains('$') || !places(ty, "usize").is_empty() || !places(ty, "isize").is_empty()
+    ty.contains('&') || ty.contains('*') || ty.contains('$') || ADDRESSES.iter().any(|it| !places(ty, it).is_empty())
 }
 
 /// Where this whole word is in the text.
@@ -59,7 +62,8 @@ fn inspect_macro(wide: &mut Vec<String>, module: &str, text: &str) {
     for word in ["size_of", "align_of"] {
         for at in places(text, word) {
             let rest = &text[at + word.len()..];
-            let end = rest.find('(').unwrap_or(rest.len());
+            // The type may have parentheses too.
+            let end = rest.find(">(").or(rest.find('(')).unwrap_or(rest.len());
             if has_address(&rest[..end]) {
                 wide.push(format!("{module}: {word} in a macro"));
             }

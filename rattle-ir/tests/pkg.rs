@@ -303,8 +303,12 @@ fn widths_are_recorded_before_they_are_folded() {
     let recorded: BTreeSet<&str> = own.interface.needs_64bit.iter().map(|it| &**it).collect();
     let expected = [
         "loudness::width: ::BITS in a macro",
+        "loudness::width: <usize>::BITS",
         "loudness::width: Word::BITS",
+        "loudness::width: size_of in a macro",
+        "loudness::width: size_of::<NonNull<u8>>",
         "loudness::width: size_of::<[usize; 4]>",
+        "loudness::width: size_of::<fn()>",
         "loudness::width: t::BITS in a macro",
         "loudness::width: usize::BITS",
         "loudness: isize::BITS",
@@ -349,6 +353,17 @@ fn lifetimes_vary_only_as_the_logic_allows() {
     let reader = Package::read(&package_of("boundary")).expect("a package");
     let reader = &reader.interface.types["boundary::owned::Reader"];
     assert_eq!(reader.variances, [Covariant]);
+}
+
+/// `main` doesn't reach this one.
+#[test]
+fn an_unreached_conversion_is_in_the_package() {
+    let own = Package::read(&package_of("loudness")).expect("a package");
+    let [it] = &own.interface.impls[..] else {
+        panic!("{:?}", own.interface.impls);
+    };
+    assert_eq!(it.module, "loudness::vary");
+    assert!(own.program.functions.contains_key(&it.method_path));
 }
 
 #[test]
