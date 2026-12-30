@@ -303,12 +303,17 @@ mir_url = "https://mir.moq.dev" # public MIR, line maps and stdlib
 
 | Where | How to get it | What it does |
 | --- | --- | --- |
-| x86-64 Linux | The flake or [release archive](https://github.com/kixel-ai/snek/releases), with a C compiler for runner setup | Proofs run directly without `bwrap` or Nix `rattle-root` |
-| ARM64 Linux | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `ld.lld` for ThinLTO |
+| x86-64 Linux | The flake, or a [release](https://github.com/kixel-ai/snek/releases) archive, `.deb` or `.rpm`, with a C compiler for runner setup | Proofs run directly without `bwrap` or Nix `rattle-root` |
+| ARM64 Linux | The flake, or a release archive, `.deb` or `.rpm` | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `ld.lld` for ThinLTO |
 | ARM64 macOS | The flake or release archive | The same proofs, with [other binaries](#the-arm64-bundle). A hosted executable needs LLVM 23's `clang`, `opt`, `llvm-link` and `llc` on `PATH`, plus `llvm-lto2` for ThinLTO |
 | Other hosts | The flake on Unix, or a release archive for x86-64 Windows | `fetch`, `rs`, `ffi`, `drift`, `status` and `lookup`. It refuses `prove` and `check` |
 
 `snek toolchain --can-prove` exits with 0 where it proves, and needs no repository.
+
+`nix profile add github:kixel-ai/snek` installs the flake's `snek` with LLVM 23 and Binaryen 133. The others don't bring them:
+
+- **The Linux executable is static**, so the archive, `.deb` and `.rpm` need no glibc, and `fetch`, `rs` and `ffi` run on any distribution, Alpine included. The packages depend on `curl`, `git` and `ca-certificates`, and recommend `gcc`, which proofs link their runner with.
+- **`snek c`, `snek js`, `snek ffi pack` and hosted executables on ARM64** also need LLVM 23, and those for the web Binaryen 133, on `PATH`. Builds of these have a libc of their own to match. The bundles that [m22](../quest/m22/README.md) plans are for glibc of Debian 12, Ubuntu 22.04, Fedora 39, RHEL 9 or later. With musl or an older glibc, use Nix or the LLVM 23 of the system.
 
 Hosted builds on ARM64 Linux use `ld.lld --thinlto-jobs=<jobs>` for optimized
 multi-CGU programs. Apple and Windows targets use LLVM 23's `llvm-lto2` with
@@ -316,7 +321,7 @@ parallel ThinLTO backend threads. The linker and LTO tool must come from the
 same pinned shell as `clang`, `opt`, `llvm-link` and `llc`. ThinLTO, linking and allocator selection are tested after Rattle has
 proved the MIR. They do not extend the proof claim beyond that MIR.
 
-What it bundles is an input of each step that sees it, so another `snek` proves a crate again only if that changed. [`standalone.sh`](../snek/tests/standalone.sh) tests all this in a new repository, and `just ci` runs it. [`release.yml`](../.github/workflows/release.yml) runs it with each archive on its own platform before it publishes any, but without the proofs, which take more memory than those hosts have.
+What it bundles is an input of each step that sees it, so another `snek` proves a crate again only if that changed. [`standalone.sh`](../snek/tests/standalone.sh) tests all this in a new repository, and `just ci` runs it. [`release.yml`](../.github/workflows/release.yml) runs it with each archive on its own platform before it publishes any, but without the proofs, which take more memory than those hosts have. It also installs each `.deb` on Ubuntu and each `.rpm` on AlmaLinux 9.
 
 ## The Rattle compiler
 

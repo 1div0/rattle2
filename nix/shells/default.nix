@@ -32,6 +32,7 @@ in
     // import ./go.nix { inherit pkgs; }
     // import ./kotlin.nix { inherit pkgs; }
     // import ./llvm.nix { inherit pkgs lib isLinux; }
+    // import ./packaging.nix { inherit pkgs; }
     // import ./tv.nix { inherit pkgs; }
     // import ./platforms.nix {
       inherit
