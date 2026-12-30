@@ -52,14 +52,13 @@ fn run() -> Result<bool, String> {
     }
     let file = root.join(COVERAGE);
     let package = |path: &str| rattle_ir::proof::package(&root.join(path));
-    let mut is_fine = true;
     if is_complete {
-        is_fine = complete::check(root, &file, package)?;
+        let is_fine = complete::check(root, &file, package)?;
         let has_more = is_fast || all_targets || !wanted.is_empty();
         if !has_more && (report.is_some() || folder.is_some()) {
             return Err("--check-coverage alone has no goals to report".into());
         }
-        if !has_more {
+        if !has_more || !is_fine {
             return Ok(is_fine);
         }
     }
@@ -77,7 +76,7 @@ fn run() -> Result<bool, String> {
     if is_fast {
         entries.retain(|entry| !LARGE.contains(&entry.path.as_str()));
     }
-    Ok(run.check(&entries, package)? && is_fine)
+    run.check(&entries, package)
 }
 
 fn main() -> ExitCode {

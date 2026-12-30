@@ -6,6 +6,7 @@ use mir2llvm::Target;
 use rattle_ir::pkg::Package;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -429,7 +430,9 @@ impl Run<'_> {
                 let Some(entry) = entries.get(index) else {
                     break;
                 };
-                let result = walk(entry).map_err(|why| format!("{}: {why}", entry.name()));
+                let result = catch_unwind(AssertUnwindSafe(|| walk(entry)))
+                    .unwrap_or_else(|_| Err("the check panicked".into()))
+                    .map_err(|why| format!("{}: {why}", entry.name()));
                 has_failed.fetch_or(result.is_err(), Ordering::Relaxed);
                 own.push((index, result));
             }

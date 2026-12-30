@@ -123,8 +123,10 @@ fn the_repository_is_complete() {
     let mut crates = BTreeMap::new();
     scan(root, "rattle", &mut crates).unwrap();
     assert!(crates.contains_key("rattle/native_relay/shard"));
-    let (wrong, ..) = compare(&text, &crates).unwrap();
+    let (wrong, _, counts) = compare(&text, &crates).unwrap();
     assert_eq!(wrong, Vec::<String>::new());
+    // A port that left the file has to leave the code too, or it could come back.
+    assert_eq!(counts.shadow, FROZEN.len());
     // Without its table, any covered crate is one that nothing validates.
     let without = text.replace("[\"rattle/kept_c\"]", "[\"mir2llvm/tests/kept_c.mir\"]");
     refuses(&without, &crates, "rattle/kept_c has C exports");

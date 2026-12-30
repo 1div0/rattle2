@@ -3,7 +3,7 @@
 //! Each crate below `rattle` with an `[rs]`, a `[c]` or a `[js]` is in exactly one place of the coverage file: a table of its own,
 //! `excluded` with what stops the checker, or `shadow-exempt`. Anything else fails, also an entry that nothing needs any more.
 
-use super::{Result, TARGETS};
+use super::Result;
 use crate::subject::Subject;
 use mir2llvm::Target;
 use rattle_ir::pkg::Package;
@@ -216,9 +216,11 @@ pub fn check(
     scan(root, "rattle", &mut crates)?;
     let (mut wrong, excluded, counts) =
         compare(&text, &crates).map_err(|it| format!("{file:?}: {it}"))?;
+    // All that `--all-targets` has, so that an exclusion ends once any of them passes.
+    let targets = Target::ALL.into_iter().chain([Target::Wasm32]);
     let known = excluded.iter().filter(|it| crates.contains_key(it.0));
     let runs: Vec<_> = known
-        .flat_map(|it| TARGETS.map(|target| (it, target)))
+        .flat_map(|it| targets.clone().map(move |target| (it, target)))
         // A C binding has no wasm32.
         .filter(|((path, _), target)| crates[*path] != Section::C || *target != Target::Wasm32)
         .collect();
