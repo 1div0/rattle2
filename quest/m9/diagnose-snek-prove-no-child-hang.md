@@ -24,7 +24,7 @@ Implementation steps:
    - Run bounded stress tests pinned with `taskset -c 0` and/or synthetic delays (never load host CPU) exercising concurrent `snek prove --check`, `interpret::answers`, child crashes, and cancellation.
 
 2. **Replace the non-crash-safe FIFO token pool in [`snek/src/cores.rs`](/snek/src/cores.rs) with kernel-released `flock` slots:**
-   - Model the pool after [`snek/src/heavy.rs:19-135`](/snek/src/heavy.rs#L19-L135) (`flock`-backed slot files `0..count` inside `Cores`'s temporary directory, released automatically by the kernel if any worker dies or is `SIGKILL`ed).
+   - Use `flock`-backed slot files `0..count` inside `Cores`'s temporary directory so the kernel releases any held slot immediately if a worker dies or is `SIGKILL`ed. Unlike `HeavySlots::acquire` ([`snek/src/heavy.rs:72-95`](/snek/src/heavy.rs#L72-L95)), which polls every 200 ms across processes, avoid 200 ms cross-process latency (which would stall short interpreter chunks across concurrent `snek __step` workers): use a blocking wait (or much shorter wakeup/backoff after a non-blocking scan) and measure `answers` throughput before and after.
    - Preserve wire compatibility with [`rattle/snek_runner/src/drive.rt:324-331`](/rattle/snek_runner/src/drive.rt#L324-L331) (which opens `self.sandbox.cores().path()` with `O_RDWR` and passes fd 5 to `snek __step`) so [`rattle/snek_runner`](/rattle/snek_runner) stays untouched unless step 1 proves a runner-side bug: store a small regular descriptor file at `Cores::path()` naming the slot directory and count, and have `cores::using` read it via offset-independent `FileExt::read_at` at offset `0` on Unix so concurrent workers sharing fd 5 never race on the open file description offset.
    - Add deterministic unit and integration tests covering `SIGKILL` of a worker while holding the sole slot (`count == 1`), concurrent multi-thread/multi-process contention, empty/short `cases.txt`, cancellation, and repeated/resumed runs, verifying no incomplete run writes a passing verdict or cache artifact.
 
@@ -33,8 +33,8 @@ Implementation steps:
    - Do not abort or kill legitimately slow steps (such as 224s+ proof or replay steps); only make silent stalls immediately visible and actionable.
 
 4. **Resolve or park cleanly based on audit findings:**
-   - If step 1 reproduces and isolates the exact 18-`futex`/1-`anon_pipe_read` hang, fix that root cause directly with a deterministic regression test.
-   - If the exact no-child hang does not reproduce in bounded runs, land the crash-safe `Cores` `flock` replacement and stalled-step diagnostics, and file a follow-up issue/quest `Waiting` on the next captured diagnostic trace.
+   - If step 1 reproduces and isolates the exact 18-`futex`/1-`anon_pipe_read` hang, fix that root cause directly with a deterministic regression test and close [`#780`](https://github.com/kixel-ai/snek/issues/780).
+   - If the exact no-child hang does not reproduce in bounded runs, land the crash-safe `Cores` `flock` replacement and stalled-step diagnostics **without closing [`#780`](https://github.com/kixel-ai/snek/issues/780)**: omit `Closes #780` from that PR and rewrite this quest to a slim `Waiting` quest that retains `## Closes` on `#780` until the next captured stall trace resolves it.
 
 5. **Verification (proven vs tested):**
    - **Proven:** Rattle's 64-bit MIR proofs and [`rattle/snek_runner`](/rattle/snek_runner) are unchanged unless step 1 proves a runner-side bug (in which case re-prove `snek_runner` and update `mir/` with `just mir --upload snek_runner`).
