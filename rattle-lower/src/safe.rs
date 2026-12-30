@@ -375,13 +375,6 @@ pub fn prepare_web<'p>(
 }
 
 impl<'p> Builder<'_, 'p> {
-    fn surface(&self, ty: &interface::Type) -> Result<Surface> {
-        match self.for_rust {
-            true => Surface::read_for_rust(ty, None),
-            false => Surface::read(ty, None),
-        }
-    }
-
     fn function(&mut self, it: &ExportedFunction, at: usize) -> Result<()> {
         if let Some(owner) = &it.owner {
             self.include(owner, at)?;
@@ -552,6 +545,7 @@ impl<'p> Builder<'_, 'p> {
         if let Some(variants) = &shape.variants {
             return Ok(match self.value(id, &path, shape, variants) {
                 Ok(it) => Kind::Value(it),
+                // The web backend reads the layout itself, and refuses what it has no binding for.
                 Err(error) if !self.for_rust => Kind::Opaque(Some(error)),
                 Err(error) => return Err(error),
             });
@@ -628,10 +622,8 @@ impl<'p> Builder<'_, 'p> {
                 let (ty, docs) = (&field.ty, field.docs.clone());
                 let field = &field.name;
                 let refused = |error: String| format!("{}: {error}", part(&variant.name, field));
-                let surface = self.surface(ty).map_err(refused)?;
-                if self.for_rust
-                    && (surface.has_reference() || matches!(surface, Surface::Callback(_)))
-                {
+                let surface = Surface::read_for_rust(ty, None).map_err(refused)?;
+                if surface.has_reference() || matches!(surface, Surface::Callback(_)) {
                     let place = if shape.variants.is_some() {
                         "an enum"
                     } else {
@@ -639,9 +631,7 @@ impl<'p> Builder<'_, 'p> {
                     };
                     return Err(refused(format!("no translation for `{ty}` in {place}")));
                 }
-                if self.for_rust {
-                    self.check(&surface, own).map_err(refused)?;
-                }
+                self.check(&surface, own).map_err(refused)?;
                 markers[0] &= self.is_marked(&surface, own, true)?;
                 markers[1] &= self.is_marked(&surface, own, false)?;
                 // This also finds what a type in it can't be.
@@ -664,14 +654,12 @@ impl<'p> Builder<'_, 'p> {
             orders.push(order);
             found.push((variant.name.clone(), variant.form, parts));
         }
-        if self.for_rust {
-            for (marker, in_rust, is_proved) in [
-                ("Send", markers[0], shape.is_send),
-                ("Sync", markers[1], shape.is_sync),
-            ] {
-                if in_rust && !is_proved {
-                    return Err(format!("Rust would make it `{marker}`, and Rattle doesn't"));
-                }
+        for (marker, in_rust, is_proved) in [
+            ("Send", markers[0], shape.is_send),
+            ("Sync", markers[1], shape.is_sync),
+        ] {
+            if in_rust && !is_proved {
+                return Err(format!("Rust would make it `{marker}`, and Rattle doesn't"));
             }
         }
 

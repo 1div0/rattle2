@@ -463,6 +463,33 @@ fn aliases_name_the_exports() {
     assert!(error.contains("both t::f and d::m::f `t::f`"), "{error}");
 }
 
+/// The interface says nothing of `t::Secret`, so nobody else can have one. A handle whose private field reaches it still can cross.
+#[test]
+fn a_type_that_no_interface_has() {
+    let named = |ty: &str| {
+        let interface = format!(
+            "public_type t::Handle {{\nderive \"Drop\"\nfield \"state\" \"t::State\" private\n}}
+public_type t::State {{\nenum\nderive \"Copy\"\nvariant \"A\" tuple\nfield \"0\" \"t::Secret\" public\n}}
+public_type t::Open {{\nderive \"Copy\"\nfield \"secret\" \"Option<t::Secret>\" public\n}}
+public_fn t::f {{\nparameter x \"&{ty}\" \"t::{ty}\"\nresult \"()\"\n}}\n"
+        );
+        let mir = "fn t::f(_0: non_null) -> unit { return 0:unit }
+             type t::Secret { variant(u32) }
+             type t::State { term t0 = t::Secret variant(t0) }
+             type t::Handle { term t0 = t::State variant(t0) }
+             type t::Open { term t0 = t::Secret term t1 = core::option::Option<t0> variant(t1) }
+             type core::option::Option<t0> { variant() variant(t0) }";
+        let package = rattle_fixtures::package("t", &interface, mir)?;
+        let source = Source::new(package, vec!["t::f".into()], vec![], Default::default())?;
+        web::translate(&source, &options())
+    };
+    named("Handle").expect("an opaque handle");
+    for ty in ["State", "Open"] {
+        let error = named(ty).err().expect(ty);
+        assert!(error.contains("Secret"), "{ty}: {error}");
+    }
+}
+
 #[test]
 fn usize_slices_are_lent_in_wasm32_memory() {
     for (path, written) in [("RefSlice", "&[usize]"), ("MutSlice", "&mut [isize]")] {
