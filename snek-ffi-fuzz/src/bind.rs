@@ -230,7 +230,7 @@ pub fn web(
     out: &Path,
     tamper: Option<Tamper>,
 ) -> Result<(), Error> {
-    let source = Source::new(own.package.clone(), exports.to_vec())?;
+    let source = Source::new(own.package.clone(), exports.to_vec(), Vec::new())?;
     std::fs::create_dir_all(work)?;
     Built::new(&source, "", Level::Speed, work)?.write(out)?;
     if let Some(tamper) = tamper {
@@ -245,6 +245,6 @@ pub fn web(
 
 /// Has `mir2llvm-tv` compare what JavaScript calls of that with its MIR.
 pub fn validate_web(own: &Compiled, exports: &[String]) -> Result<Validated, Error> {
-    let source = Source::new(own.package.clone(), exports.to_vec())?;
+    let source = Source::new(own.package.clone(), exports.to_vec(), Vec::new())?;
     settle(Subject::of_web_source(own.package.clone(), source, exports))
 }

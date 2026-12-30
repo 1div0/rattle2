@@ -431,56 +431,105 @@ fn checks_web_variant_discriminant() {
     );
 }
 
-/// `picked`, which has its `bool` from memory, as the wrapper of a struct that C passes in one register does.
-fn picked_from_memory(range: &str) -> (Subject, String) {
-    let (subject, module) = c_module();
-    let call = "  %v1 = call fastcc i32 @f5.picked(i1 %a0,";
-    let stored = format!(
-        "  %m1 = alloca [1 x i8], align 1\n  %m2 = zext i1 %a0 to i8\n  store i8 %m2, ptr %m1, align 1\n  \
-         %m3 = load i8, ptr %m1, align 1, !range !{{{range}}}\n  %m4 = trunc i8 %m3 to i1\n  \
-         %v1 = call fastcc i32 @f5.picked(i1 %m4,"
-    );
-    assert!(module.contains(call), "the wrapper changed");
-    let module = module.replacen(call, &stored, 1);
+fn glue(name: &str) -> (Subject, String) {
+    let folder = root().join("rattle").join(name);
+    let package = rattle_ir::proof::package(&folder).unwrap();
+    let subject = Subject::of_crate(&folder, package, Target::LinuxX64, &[]).unwrap();
+    let module = subject.translate(&subject.exports).unwrap();
     (subject, module)
 }
 
+/// Changes one thing in the function whose name ends like this.
+fn changed(module: &str, name: &str, from: &str, to: &str) -> String {
+    let start = module
+        .match_indices("\ndefine ")
+        .map(|it| it.0)
+        .find(|&at| {
+            let line = module[at + 1..].lines().next().unwrap_or_default();
+            line.contains(&format!("{name}("))
+        })
+        .unwrap_or_else(|| panic!("no function {name}"));
+    let end = start + module[start..].find("\n}").unwrap();
+    let own = &module[start..end];
+    assert!(own.contains(from), "{name} has no {from}: {own}");
+    format!(
+        "{}{}{}",
+        &module[..start],
+        own.replacen(from, to, 1),
+        &module[end..]
+    )
+}
+
+/// The glue of `lent_c` calls C's functions by an address, and C may write an error where a reference leads.
 #[test]
-fn proves_the_range_of_a_loaded_bool() {
-    let (subject, module) = picked_from_memory("i8 0, i8 2");
+fn catches_wrong_c_callbacks() {
+    let (subject, module) = glue("lent_c");
+    let name = "extern_lent_handed_then_call";
+    for (from, to, why) in [
+        // Another function, a context and an output that changed places, and a boolean without its extension.
+        ("i1 %a0(ptr %a1,", "i1 %a1(ptr %a0,", "boundary"),
+        ("(ptr %a1, ptr %a2,", "(ptr %a2, ptr %a1,", "source byte"),
+        ("call zeroext i1", "call i1", "signature differs"),
+        ("ptr %a4) nounwind", "ptr %a3) nounwind", "source byte"),
+        // The tag that C left has to be one that there is.
+        ("i32 7, label", "i32 8, label", "enum tag"),
+        ("load i32, ptr %a4", "load i32, ptr %a3", "boundary"),
+        // It reads the tag before C writes it.
+        (
+            "%v1 = call",
+            "%early = load i32, ptr %a4, align 4\n  %v1 = call",
+            "undefined",
+        ),
+    ] {
+        let wrong = changed(&module, name, from, to);
+        c_fails(&subject, &wrong, "lent_handed_then_call", why);
+    }
+}
+
+/// A callback's attributes are only for `Module::import`. Without a binding's `*` the reader refuses them.
+#[test]
+fn a_callback_needs_a_binding_that_has_one() {
+    let (subject, module) = glue("lent_c");
+    // A checked binding can't change, so this is a copy that nobody checked.
+    let mut binding = Binding::clone(subject.binding.as_ref().unwrap());
+    binding.imports.retain(|_, it| it != llvm::CALLED);
     let interface = subject.interface.as_ref().unwrap();
-    let binding = subject.binding.as_ref().unwrap();
-    let reports = walk_c(&subject.program, &module, interface, binding).unwrap();
-    let (verdicts, _) = crate::verdict::settle(&[reports], 20, None).unwrap();
-    let picked = verdicts[0]
-        .iter()
-        .find(|it| it.path.contains("c_abi::picked"));
-    assert!(picked.unwrap().findings.is_empty());
+    let error = walk_c(&subject.program, &module, interface, &binding).unwrap_err();
+    // The first call by an address in the module returns nothing, and passes a `bool`.
+    assert!(error.contains("unexpected call attribute"), "{error}");
 }
 
+/// `lent::cases::Mark` is a `u32`, a `bool` and three bytes of padding, in one register of C's.
 #[test]
-fn catches_a_range_without_the_loaded_bool() {
-    let (subject, module) = picked_from_memory("i8 0, i8 1");
-    let reason = "`!range` without the number that is loaded";
-    c_fails(&subject, &module, "c_abi::picked", reason);
-}
-
-#[test]
-fn catches_a_field_without_a_value() {
-    let (subject, module) = c_module();
-    let wrapper = module.find("define { i64, i64 } @c_abi_retimed").unwrap();
-    let (before, own) = module.split_at(wrapper);
-    let own = own.replacen(
-        "  %v4 = insertvalue { i64, i64 } undef, i64 %v2, 0",
-        "  %m1 = alloca [16 x i8], align 8\n  %m2 = load i64, ptr %m1, align 8\n  \
-         %v4 = insertvalue { i64, i64 } undef, i64 %m2, 0",
-        1,
-    );
-    let reason = "wrapper returns another value";
-    c_fails(
-        &subject,
-        &(before.to_owned() + &own),
-        "c_abi::retimed",
-        reason,
-    );
+fn only_padding_may_be_undefined() {
+    let (subject, module) = glue("lent_c");
+    let (made, pushed) = ("@lent_Mark_new", "@lent_Vec_Mark_push");
+    for (name, from, to, why) in [
+        // The flag is in the padding, or nowhere.
+        (made, "ptr %v4, i64 4", "ptr %v4, i64 5", "register part"),
+        (
+            made,
+            "\n  store i8 %v6, ptr %v5, align 1",
+            "",
+            "register part",
+        ),
+        (
+            made,
+            "\n  store i32 %v2, ptr %v4, align 4",
+            "",
+            "register part",
+        ),
+        // It comes from the padding, of which nobody said that it is 0 or 1.
+        (pushed, "ptr %v4, i64 4", "ptr %v4, i64 5", "`!range`"),
+        // No load of nothing.
+        (
+            pushed,
+            "\n  store i64 %a1, ptr %v4, align 8",
+            "",
+            "undefined",
+        ),
+    ] {
+        let wrong = changed(&module, name, from, to);
+        c_fails(&subject, &wrong, &name[1..], why);
+    }
 }
