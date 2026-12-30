@@ -590,12 +590,8 @@ impl Host {
             .crates()
             .any(|folder| manifest.foreign(folder).is_some());
         let budget = jobs::proof_budget(drive::HEAVY, drive::BUDGET)?;
-        let sandbox = Sandbox::new_with_images(
-            &caches,
-            &pins,
-            need_image_tools,
-            jobs::interpreter_cores()?,
-        )?;
+        let sandbox =
+            Sandbox::new_with_images(&caches, &pins, need_image_tools, jobs::interpreter_cores()?)?;
         let runner = Program::open(
             &repo,
             &store,
