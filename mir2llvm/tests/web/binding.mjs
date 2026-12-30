@@ -242,7 +242,8 @@ export async function borrows({ folder }, host) {
 	refuses(RangeError, () => api.copyIn(nothings, sparse), "array too long");
 
 	const copied = api.t.same(api.copy(Uint8Array.of(1, 2, 3)));
-	assert(showBytes(api, copied) === "1,2,3", "a borrow of a region");
+	refuses(TypeError, () => api.withView(copied, () => 0), "shared slice");
+	assert(String(api.copyOut(api.t.same(api.copy(Uint8Array.of(1, 2, 3))))) === "1,2,3", "a borrow of a region");
 	api.end();
 	refuses(TypeError, () => api.withView(copied, () => 0), "expired borrow");
 	refuses(TypeError, () => api.copyOut(copied), "expired borrow");
@@ -275,7 +276,8 @@ export async function borrows({ folder }, host) {
 export async function lends({ folder }, host) {
 	const { api, live } = await started(folder, await host.text(folder + "/index.json"), host);
 	const { same, text, open, count, spoil, both, View } = api.t;
-	const show = (it) => showBytes(api, it);
+	// A shared slice has no view, so this copies another borrow of it, and leaves it as it was.
+	const show = (it) => String(api.copyOut(api.split(View.make({ bytes: it })).fields[0]));
 	const ended = (it, what) => {
 		refuses(TypeError, () => api.withView(it, () => 0), "expired borrow");
 		assert(it[Symbol.dispose]() === undefined, what);
@@ -327,7 +329,7 @@ export async function lends({ folder }, host) {
 	for (const use of [count, spoil, (it) => same(it)[Symbol.dispose](), (it) => open(it)[Symbol.dispose]()]) {
 		const writer = open(own);
 		api.copyInto(writer, Uint8Array.from(abcd));
-		assert(String(own.readBytes()) === "97,98,99,100" && show(writer) === "97,98,99,100", "it writes to the region");
+		assert(String(own.readBytes()) === "97,98,99,100" && showBytes(api, writer) === "97,98,99,100", "it writes to the region");
 		use(own);
 		ended(writer, "a writer after another use");
 	}
@@ -455,6 +457,74 @@ export async function rounds({ folder }, host) {
 	assert(Number.isNaN(api.t.maybe(NaN)), "a NaN stays one");
 	refuses(TypeError, () => api.t.f64(NaN), "invalid scalar");
 	refuses(RangeError, () => api.t.f32(0.1), "f32 is not exact");
+	return true;
+}
+
+/** A callback can write anything to its view, so there is one only where that breaks nothing. */
+export async function views({ folder }, host) {
+	const json = await host.text(folder + "/index.json");
+	const { api, live } = await started(folder, json, host);
+	const { functions } = JSON.parse(json);
+	const make = (name, items) => api.copyIn(functions.find((it) => it.export === `t::vec_${name}`).parameters[0].of, items);
+	const lists = {
+		u8: [Uint8Array, [1, 2], 255],
+		i64: [BigInt64Array, [1n, -2n], -(2n ** 63n)],
+		maybe_f32: [Float32Array, [1.5, -2], NaN],
+		maybe_f64: [Float64Array, [1.5, -2], NaN],
+	};
+	const refused = { f32: [Float32Array, [1.5, -2], "NaN to f32 or f64"], f64: [Float64Array, [1.5, -2], "NaN to f32 or f64"], usize: [Uint32Array, [1n, 2n], "no fixed-width"] };
+	const lend = (kind, name, Array) => {
+		const region = api.reserve(2 * Array.BYTES_PER_ELEMENT);
+		return { region, slice: api.t[`${kind}_${name}`](region) };
+	};
+	const written = (Array, last) => (view) => {
+		assert(view instanceof Array && view.length === 2, `a view is ${Array.name}`);
+		view[1] = last;
+	};
+	for (const [name, [Array, items, last]] of Object.entries(lists)) {
+		const list = make(name, items);
+		api.withView(list, written(Array, last));
+		assert(String(api.copyOut(api.t[`vec_${name}`](list))) === String([items[0], last]), `Vec of ${name} has what the view wrote`);
+		const { region, slice } = lend("unique", name, Array);
+		api.withView(slice, written(Array, last));
+		assert(Object.is(new Array(region.readBytes().buffer)[1], last), `&mut [${name}] has what the view wrote`);
+		slice[Symbol.dispose]();
+		api.release(region);
+	}
+	const never = () => { throw new Error("a refused view ran its callback"); };
+	for (const [name, [Array, items, why]] of Object.entries(refused)) {
+		const list = make(name, items);
+		refuses(TypeError, () => api.withView(list, never), why);
+		assert(String(api.copyOut(list)) === String(items), `a refusal leaves Vec of ${name} as it was`);
+		const { region, slice } = lend("unique", name, Array);
+		refuses(TypeError, () => api.withView(slice, never), why);
+		slice[Symbol.dispose]();
+		api.release(region);
+	}
+	for (const [name, [Array]] of Object.entries({ ...lists, ...refused })) {
+		const { region, slice } = lend("shared", name, Array);
+		refuses(TypeError, () => api.withView(slice, never), "shared slice");
+		assert(api.copyOut(slice).length === 2, `&[${name}] has a copy`);
+		api.release(region);
+	}
+
+	// Only a borrower that is still there is in the way, and not each call that had the list before.
+	const list = make("u8", [1, 2]);
+	assert(api.t.count(list) === 2n, "a call that borrows for its own time");
+	api.withView(list, (view) => view.set([3, 4]));
+	const borrowers = [api.t.lent(list), api.t.lent(list)];
+	refuses(TypeError, () => api.withView(list, never), "also borrowed");
+	assert(String(api.copyOut(borrowers[0])) === "3,4", "a refusal leaves the borrower");
+	refuses(TypeError, () => api.withView(list, never), "also borrowed");
+	borrowers[1][Symbol.dispose]();
+	api.withView(list, (view) => view.set([5, 6]));
+	const after = api.t.lent(list);
+	assert(String(api.copyOut(after)) === "5,6", "a borrower after the view");
+	const last = api.t.lent(list);
+	list[Symbol.dispose]();
+	refuses(TypeError, () => api.copyOut(last), "expired borrow");
+	last[Symbol.dispose]();
+	assert(live() === 0, "views leave nothing");
 	return true;
 }
 

@@ -6,7 +6,11 @@ use rattle_ir::types::Result;
 use snek_ts::{self as ts, Bindings, Type};
 
 const OWN: &str = "export interface Api {
-  /** Runs synchronously with a zero-copy numeric TypedArray view. The view must not escape the callback. */
+  /**
+   * Runs this at once with the memory of a `Vec<T>` or `&mut [T]`, which it can read and write. An element is an integer of a fixed
+   * width or a `MaybeNan`. It refuses what a write could break, for which there is `copyOut`: a `&[T]`, a list of `f32` or `f64`, and
+   * a list that something still borrows. The view must not escape the callback.
+   */
   withView<T>(value: Owned, run: (view: Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | BigUint64Array | BigInt64Array | Float32Array | Float64Array) => T): T;
   copyText(value: Owned): string;
   /** Frees a region of `reserve`. */

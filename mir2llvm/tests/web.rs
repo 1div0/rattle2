@@ -373,6 +373,74 @@ fn a_half_goes_away_from_zero() {
     passes("rounds", &interface, &mir);
 }
 
+/// JavaScript can write to each view, so a list has one only where no write breaks what Rattle proved.
+#[test]
+fn a_view_is_only_of_what_any_write_leaves_whole() {
+    let mut interface = "public_fn t::lent {
+        lifetime \"a\"
+        parameter it \"&'a Vec<u8>\"
+        result \"&'a [u8]\"
+    }
+    public_fn t::count {
+        parameter it \"&Vec<u8>\"
+        result \"usize\"
+    }"
+    .to_string();
+    let vec = "term t0 = u8 term t1 = alloc::alloc::Global term t2 = impl \"alloc::alloc::impl-Allocator-for-Global\"
+        term t3 = alloc::vec::Vec<t0, t1, t2>";
+    let mut mir = format!(
+        "fn t::lent(_0: non_null) -> t4 {{
+        {vec} term t4 = core::slice::RefSlice<t0> let _1: non_null let _2: usize let _3: t4
+        _1 = load *(_0: t3).0.0.0.0
+        _2 = load *(_0: t3).0.0.0.2
+        _3 = construct t4.0(_1, _2)
+        return _3
+    }}
+    fn t::count(_0: non_null) -> usize {{ {vec} let _1: usize _1 = load *(_0: t3).0.0.0.2 return _1 }}
+    type core::slice::RefSlice<t0> {{ variant(non_null, usize) }}
+    type core::slice::MutSlice<t0> {{ variant(non_null, usize) }}
+    type alloc::vec::Vec<t0, t1, t2> {{ term t3 = alloc::vec::Header<t0> variant(t3, t1) }}
+    type alloc::vec::Header<t0> {{ variant(non_null, usize, usize) }}
+    type alloc::alloc::Global {{ variant() }}"
+    );
+    let elements = [
+        ("u8", "u8", "u8"),
+        ("i64", "i64", "i64"),
+        ("usize", "usize", "usize"),
+        ("f32", "f32", "f32"),
+        ("f64", "f64", "f64"),
+        ("maybe_f32", "MaybeNan<f32>", "maybe_nan_f32"),
+        ("maybe_f64", "MaybeNan<f64>", "maybe_nan_f64"),
+    ];
+    for (name, written, element) in elements {
+        let vec = vec.replacen("u8", element, 1);
+        write!(
+            interface,
+            "\npublic_fn t::vec_{name} {{\nparameter it \"Vec<{written}>\"\nresult \"Vec<{written}>\"\n}}"
+        )
+        .expect("room");
+        write!(
+            mir,
+            "\nfn t::vec_{name}(_0: t3) -> t3 {{ {vec} return _0 }}"
+        )
+        .expect("room");
+        for (kind, prefix, path) in [("shared", "", "RefSlice"), ("unique", "mut ", "MutSlice")] {
+            let ty = format!("&'a {prefix}[{written}]");
+            write!(
+                interface,
+                "\npublic_fn t::{kind}_{name} {{\nlifetime \"a\"\nparameter it \"{ty}\"\nresult \"{ty}\"\n}}"
+            )
+            .expect("room");
+            write!(
+                mir,
+                "\nfn t::{kind}_{name}(_0: t1) -> t1 {{ term t0 = {element} term t1 = core::slice::{path}<t0> return _0 }}"
+            )
+            .expect("room");
+        }
+    }
+    passes("views", &interface, &mir);
+}
+
 /// A lent `&[usize]` or `&mut [isize]` has four bytes for each, in both directions.
 #[test]
 fn a_slice_of_words_has_four_bytes_for_each() {

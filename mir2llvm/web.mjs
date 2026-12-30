@@ -524,7 +524,7 @@ export async function instantiate(wasm, json) {
 					moved.push(item);
 				}
 				else {
-					if (!item.loan || item.loan.ended) item.loan = { ended: false, unique: access === "unique" };
+					if (!item.loan || item.loan.ended) item.loan = { ended: false, holders: 0, unique: access === "unique" };
 					loans.add(item.loan);
 				}
 			}
@@ -730,6 +730,10 @@ export async function instantiate(wasm, json) {
 		return bytes.subarray(pointer, pointer + length);
 	}
 
+	/**
+	 * Lends a list's memory to a synchronous callback. JavaScript has no array that it can only read, so this refuses each list that a
+	 * write could break: one that something else may read, and one whose elements can't have every value.
+	 */
 	function withView(token, fn) {
 		if (scoped) throw new TypeError("re-entrant Wasm call");
 		if (typeof fn !== "function") throw new TypeError("expected view callback");
@@ -738,6 +742,7 @@ export async function instantiate(wasm, json) {
 		const list = listOf(t);
 		if (item.readOnly) throw new TypeError("read-only list view");
 		if (!list || t.string || t.text) throw new TypeError("no numeric list view");
+		if (t.slice && !writable.has(item.of)) throw new TypeError("a view could write to a shared slice, for which there is copyOut()");
 		const memory = memories[list.memory];
 		const element = types[memory.of];
 		let Ctor;
@@ -747,7 +752,9 @@ export async function instantiate(wasm, json) {
 				bits === 32 ? (signed ? Int32Array : Uint32Array) : bits === 64 ? (signed ? BigInt64Array : BigUint64Array) : undefined;
 		} else if (isFloat(element)) Ctor = element.endsWith("single") ? Float32Array : Float64Array;
 		if (!Ctor) throw new TypeError("no numeric list view");
+		if (element === "single" || element === "double") throw new TypeError("a view could write NaN to f32 or f64, for which there is copyOut()");
 		if (layouts[memory.of]?.word || memory.linear !== Ctor.BYTES_PER_ELEMENT) throw new TypeError("no fixed-width numeric list view");
+		if (item.loan?.holders > 0) throw new TypeError("a view could write to a list that is also borrowed");
 		const { pointer, length } = partsOf(item.of, item.at);
 		if (pointer % Ctor.BYTES_PER_ELEMENT !== 0) throw new RangeError("list is not aligned");
 		const borrowed = new Ctor(own.memory.buffer, pointer, length);
