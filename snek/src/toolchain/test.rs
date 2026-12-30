@@ -16,7 +16,8 @@ fn bundled(folder: &Path, compiler: &str) -> (PathBuf, Pins) {
         commit: "0".repeat(40),
         compiler: Digest::of(compiler.as_bytes()),
         stdlib_hash: Digest::of(&packed).to_string(),
-        mir_url: None,
+        manifest: Some(contents(&made, None).unwrap()),
+        stdlib_url: None,
         stdlib: folder.join("cache/stdlib-0"),
         checkout: folder.join("cache/src"),
         shell: String::new(),
@@ -59,9 +60,8 @@ fn what_another_run_put_in_place_stays() {
 fn a_bundle_that_is_here_needs_the_pinned_compiler() {
     let folder = tempfile::tempdir().unwrap();
     let (_, mut pins) = bundled(folder.path(), "compiler");
-    fs::create_dir_all(&pins.stdlib).unwrap();
     fs::create_dir_all(&pins.checkout).unwrap();
-    fs::write(pins.stdlib.join("rattle"), "compiler").unwrap();
+    fs::rename(folder.path().join("made/stdlib"), &pins.stdlib).unwrap();
     let store = Store::open(folder.path(), std::time::SystemTime::now()).unwrap();
     fetch(&pins, &store).unwrap();
     assert!(
@@ -73,4 +73,143 @@ fn a_bundle_that_is_here_needs_the_pinned_compiler() {
     pins.compiler = Digest::of(b"another");
     let refused = fetch(&pins, &store).unwrap_err().to_string();
     assert!(refused.contains("not the pinned"), "{refused}");
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_names_every_program_that_is_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let (_, pins) = bundled(folder.path(), "compiler");
+    let bin = folder.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let refused = |is_proving| {
+        check_programs(&pins, is_proving, bin.as_os_str())
+            .err()
+            .map(|it| it.to_string())
+            .unwrap_or_default()
+    };
+    let named = |said: &str| ["`curl`,", "`git`,", "`cc`,"].map(|it| said.contains(it));
+    assert_eq!(named(&refused(true)), [true, true, true]);
+    assert!(refused(true).contains("build-essential"));
+    // Only the native runner needs a C compiler.
+    assert_eq!(named(&refused(false)), [true, true, false]);
+
+    for name in ["curl", "git", "cc"] {
+        fs::write(bin.join(name), "").unwrap();
+    }
+    // What can't run is no program.
+    assert_eq!(named(&refused(true)), [true, true, true]);
+    let allow = |name: &str| {
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    allow("curl");
+    allow("git");
+    assert_eq!(named(&refused(true)), [false, false, true]);
+    assert_eq!(refused(false), "");
+    allow("cc");
+    assert_eq!(refused(true), "");
+
+    // What is here is neither downloaded nor cloned again.
+    fs::create_dir_all(&pins.stdlib).unwrap();
+    fs::create_dir_all(&pins.checkout).unwrap();
+    check_programs(&pins, false, OsStr::new("")).unwrap();
+}
+
+#[test]
+fn a_changed_library_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("made/stdlib");
+    fs::create_dir_all(root.join("checked_logic")).unwrap();
+    fs::create_dir_all(root.join("crates")).unwrap();
+    fs::write(root.join("checked_logic/A.antt"), "a").unwrap();
+    fs::write(root.join("crates/core.theorem"), "t").unwrap();
+    let (_, mut pins) = bundled(folder.path(), "compiler");
+    let seen = Seen::new(folder.path().join("seen"));
+    // A look has to find the same, also after it has seen the files.
+    let is_whole = || {
+        let whole = verify_files(&pins, &root, None).is_ok();
+        assert_eq!(verify_files(&pins, &root, Some(&seen)).is_ok(), whole);
+        whole
+    };
+    assert!(is_whole() && is_whole());
+
+    for name in ["checked_logic/A.antt", "crates/core.theorem"] {
+        let path = root.join(name);
+        let was = fs::read(&path).unwrap();
+        fs::write(&path, "x").unwrap();
+        assert!(!is_whole(), "{name}");
+        fs::remove_file(&path).unwrap();
+        assert!(!is_whole(), "{name} is gone");
+        // Even one to the right bytes, as whoever owns those can change them later.
+        #[cfg(unix)]
+        {
+            let elsewhere = folder.path().join("elsewhere");
+            fs::write(&elsewhere, &was).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+            assert!(!is_whole(), "{name} is a link");
+            fs::remove_file(&path).unwrap();
+        }
+        fs::write(&path, was).unwrap();
+        assert!(is_whole());
+    }
+    fs::write(root.join("crates/more.theorem"), "").unwrap();
+    assert!(!is_whole(), "one more file");
+    fs::remove_file(root.join("crates/more.theorem")).unwrap();
+
+    pins.manifest = None;
+    let refused = format!("{:#}", verify_files(&pins, &root, None).unwrap_err());
+    assert!(refused.contains("no `manifest` beside"), "{refused}");
+}
+
+/// What a disk loses changes no stamp. Only the bytes show it, and a run reads those once.
+#[cfg(unix)]
+#[test]
+fn a_look_goes_by_stamps_and_a_confirmation_by_bytes() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_, mut pins) = bundled(folder.path(), "compiler");
+    pins.stdlib = folder.path().join("made/stdlib");
+    let path = pins.stdlib.join("A.antt");
+    fs::write(&path, "a").unwrap();
+    pins.manifest = Some(contents(&pins.stdlib, None).unwrap());
+    let whole = file(&path, None).unwrap();
+
+    let seen = Seen::new(folder.path().join("seen"));
+    let library = Library::new(pins);
+    fs::write(&path, "b").unwrap();
+    assert!(library.look(&seen).is_err());
+    let name = Digest::of_parts([b"pieces".as_slice(), path.as_os_str().as_encoded_bytes()]);
+    seen.note(name, Stamp::of(&fs::metadata(&path).unwrap()), whole);
+    library.look(&seen).unwrap();
+    for _ in 0..2 {
+        let refused = library.confirm().unwrap_err().to_string();
+        assert!(refused.contains("differs from the pinned"), "{refused}");
+    }
+    fs::write(&path, "a").unwrap();
+    library.confirm().unwrap();
+}
+
+/// The hash as its definition has it, which is what the Rattle in `library.rt` computes too.
+#[test]
+fn a_file_is_hashed_in_pieces() {
+    let folder = tempfile::tempdir().unwrap();
+    let piece = usize::try_from(PIECE).unwrap();
+    let parts = |sizes: &[usize]| -> Vec<u8> {
+        let each = sizes.iter().map(|it| Digest::of(&vec![7; *it]));
+        each.flat_map(|it| it.as_bytes().to_vec()).collect()
+    };
+    let path = folder.path().join("a");
+    for (size, sizes) in [
+        (0, &[0][..]),
+        (3, &[3]),
+        (piece, &[piece]),
+        (piece + 1, &[piece, 1]),
+        (2 * piece, &[piece, piece]),
+    ] {
+        fs::write(&path, vec![7; size]).unwrap();
+        let own = Digest::of(&parts(sizes));
+        assert_eq!(file(&path, None).unwrap(), own, "{size}");
+        let whole = Digest::of_parts([b"a".as_slice(), own.as_bytes()]);
+        assert_eq!(contents(folder.path(), None).unwrap(), whole, "{size}");
+    }
 }

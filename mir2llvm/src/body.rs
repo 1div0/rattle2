@@ -81,7 +81,7 @@ pub fn text<'t>(
         function.path,
         emitter.types.names(&function.arguments)
     );
-    let is_numbered = code.scope.is_some() || emitter.options.has_simd_report;
+    let is_numbered = code.scope.is_some() || emitter.options.has_simd_report();
     let (own, function) = (&function.scope, function.source);
     let statements = function.body.as_ref().map_err(Clone::clone)?;
     let mut body = Body::new(emitter, code, own, result);
@@ -89,7 +89,6 @@ pub fn text<'t>(
     if is_numbered {
         body.numbers = marks::numbers(statements);
     }
-    own.check_terms()?;
     let count = function.locals.len();
     let once = once::find(statements, 0..count, function.parameters);
     body.add_locals(&own.locals, once)?;
@@ -843,7 +842,7 @@ impl<'e, 't> Body<'e, 't> {
                 (self.emitter.dispatch(id), Some(pointer))
             }
             // Its type is what the call says, as in Rattle.
-            (CallTarget::Indirect, Callee::Indirect(it)) => (self.scalar_operand(it)?.0, None),
+            (CallTarget::Indirect, Callee::Indirect(it, _)) => (self.scalar_operand(it)?.0, None),
             _ => return Err("a call has another target".into()),
         })
     }
@@ -1099,7 +1098,7 @@ impl<'e, 't> Body<'e, 't> {
                 let witness = self.term(*term)?;
                 (self.emitter.table_pointer(witness)?, pointer)
             }
-            Rvalue::StaticPointer(path) if path == "#7d1" && self.emitter.is_hosted => (
+            Rvalue::StaticPointer(path) if path == "#7d1" && self.emitter.is_hosted() => (
                 self.code
                     .value(format_args!("load ptr, ptr @mir2llvm_inputs, align 8")),
                 pointer,
@@ -1112,7 +1111,7 @@ impl<'e, 't> Body<'e, 't> {
                 let id = self.emitter.unit.program.thread_local_id(path)?;
                 let name = self.emitter.thread_local_name(id);
                 // There it is a plain global, of which LLVM refuses to ask for this thread's.
-                if self.code.options.target.is_wasm() {
+                if self.code.options.target().is_wasm() {
                     return Ok((Value::one(name), pointer));
                 }
                 let value = self.code.value(format_args!(

@@ -5,7 +5,10 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use mir2llvm::hosted::Allocator;
-use mir2llvm::{Lto, Options, Target, hosted, tools};
+use mir2llvm::{
+    Binding, CheckedBinding, Facts, Input, JoinedProof, Lto, NativeOptions, NativeTarget, hosted,
+    tools,
+};
 use rattle_ir::interface::{Interface, Parameter, Signature, Type, declared};
 use rattle_ir::pkg;
 use rattle_ir::syntax::{Callee, Operand, Program, Statement};
@@ -39,7 +42,7 @@ fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<(
         .with_context(|| format!("missing runner import {path}"))?;
     let Ok(
         [
-            Statement::Call(dst, Callee::Function(callee, generics), args),
+            Statement::Call(dst, Callee::Function(callee, generics, _), args),
             Statement::Return(Operand::Copy(result)),
         ],
     ) = wrapper.body.as_deref_mut()
@@ -64,13 +67,16 @@ fn name_runner_import(program: &mut Program, path: &str, item: &str) -> Result<(
     Ok(())
 }
 
+/// Why `process.c` keeps each contract that the hosted runner takes as given of it.
+const IMPORTS: &str = include_str!("hosted_llvm/imports.axioms");
+
 /// Adds the C ABI declarations that `mirtext` intentionally leaves out of a package's
 /// `extern "Rattle"` imports. `mir2llvm` still needs their source signatures to lower
-/// calls, while `Request::foreign` supplies the symbols that the linker resolves.
+/// calls, while the binding that this gives supplies the symbols that the linker resolves.
 fn add_snek_runner_imports(
     program: &mut Program,
     interface: &mut Interface,
-) -> Result<Vec<(&'static str, &'static str)>> {
+) -> Result<CheckedBinding> {
     // process.c takes byte slices (pointer and length), then i32s, and returns i32.
     // Check the pinned compiler's item IDs and MIR types before binding each symbol.
     let descriptors: &[&str] = &["output", "errors", "cores"];
@@ -119,7 +125,7 @@ fn add_snek_runner_imports(
             &[],
         ),
     ];
-    let mut foreign = Vec::new();
+    let mut binding = Binding::default();
     for (path, item, symbol, slices, ints) in imports {
         name_runner_import(program, path, item)?;
         let import = declared(path);
@@ -186,16 +192,18 @@ fn add_snek_runner_imports(
         } else {
             interface.imports.insert(path.to_owned(), expected);
         }
-        foreign.push((path, symbol));
+        binding.imports.insert(path.into(), symbol.into());
     }
-    Ok(foreign)
+    binding
+        .verify_text(IMPORTS, program, interface)
+        .map_err(|it| anyhow::anyhow!("hosted_llvm/imports.axioms: {it}"))
 }
 
 /// The target for which this process can execute a hosted Rattle program.
-pub(crate) fn host_target() -> Result<Target> {
-    let target = Target::host().context("this host has no supported mir2llvm target")?;
+pub(crate) fn host_target() -> Result<NativeTarget> {
+    let target = NativeTarget::host().context("this host has no supported mir2llvm target")?;
     ensure!(
-        matches!(target, Target::LinuxArm64 | Target::MacArm64),
+        matches!(target, NativeTarget::LinuxArm64 | NativeTarget::MacArm64),
         "unsupported hosted mir2llvm target {}",
         target.name()
     );
@@ -208,7 +216,7 @@ pub(crate) const fn use_hosted() -> bool {
 }
 
 /// Check only the tools used by this hosted build, after a cache miss.
-fn check_tools(target: Target, lto: Lto, path: Option<&Path>) -> Result<()> {
+fn check_tools(target: NativeTarget, lto: Lto, path: Option<&Path>) -> Result<()> {
     let mut missing = Vec::new();
     let linker = match lto {
         Lto::None => None,
@@ -259,22 +267,20 @@ fn check_tools(target: Target, lto: Lto, path: Option<&Path>) -> Result<()> {
     )
 }
 
-/// Refuses to compile other MIR than what a verdict is about. The package is of the same joined bodies as `joined`, and has
-/// `os::thread_local::destroy_all` of the proven standard library besides.
+/// Refuses to compile other MIR than what a verdict is about, and gives what says so to a build whose proof stands. The package is of
+/// the same joined bodies as `joined`, and has `os::thread_local::destroy_all` of the proven standard library besides.
 pub(crate) fn check_proven(
     entry: &str,
     joined: Option<&[u8]>,
     verdict: Option<&[u8]>,
     is_proven: bool,
-) -> Result<()> {
+) -> Result<Option<JoinedProof>> {
     match (joined, verdict) {
-        (None, None) if !is_proven => Ok(()),
+        (None, None) if !is_proven => Ok(None),
         (Some(joined), Some(verdict)) => {
-            anyhow::ensure!(
-                joined == verdict,
-                "the joined MIR of `{entry}` isn't the one that was proven, so nothing compiles it"
-            );
-            Ok(())
+            let proof = JoinedProof::compare(joined, verdict)
+                .map_err(|it| anyhow::anyhow!("nothing compiles `{entry}`: {it}"))?;
+            Ok(is_proven.then_some(proof))
         }
         _ => bail!("the hosted build of `{entry}` lacks the MIR to compare with its proof"),
     }
@@ -282,7 +288,7 @@ pub(crate) fn check_proven(
 
 /// A content-addressed hosted executable builder.
 pub(crate) struct Builder {
-    target: Target,
+    target: NativeTarget,
     cache: PathBuf,
 }
 
@@ -298,7 +304,7 @@ impl Builder {
     #[cfg(test)]
     pub(crate) fn of_arm64(cache: PathBuf) -> Self {
         Self {
-            target: Target::LinuxArm64,
+            target: NativeTarget::LinuxArm64,
             cache,
         }
     }
@@ -317,7 +323,7 @@ impl Builder {
         entry: &str,
         level: u32,
         force: bool,
-        proven: bool,
+        proof: Option<JoinedProof>,
         lto: Lto,
         allocator: Allocator,
         count: NonZeroUsize,
@@ -341,7 +347,7 @@ impl Builder {
             Lto::Thin => b"lto-thin",
         };
         let key = Digest::of_parts([
-            b"snek hosted mir2llvm v2",
+            b"snek hosted mir2llvm v3",
             package,
             entry.as_bytes(),
             self.target.triple().as_bytes(),
@@ -352,8 +358,9 @@ impl Builder {
             count.get().to_string().as_bytes(),
             allocator.name().as_bytes(),
             allocator_bytes.as_slice(),
-            &[proven as u8],
+            &[proof.is_some() as u8],
             mir2llvm::RUNTIME.as_bytes(),
+            hosted::HEADER.as_bytes(),
             hosted::RUNTIME.as_bytes(),
             process_source,
         ]);
@@ -383,53 +390,51 @@ impl Builder {
                 None,
             ),
         };
-        let foreign = if entry.starts_with("snek_runner::") {
-            add_snek_runner_imports(
+        let binding = if entry.starts_with("snek_runner::") {
+            Some(add_snek_runner_imports(
                 &mut program,
                 interface
                     .as_mut()
                     .context("snek_runner hosted package has no interface")?,
-            )?
+            )?)
         } else {
-            Vec::new()
+            None
         };
         let request = mir2llvm::Request {
             interface: interface.as_ref(),
-            foreign: &foreign,
+            binding: binding.as_ref(),
             ..mir2llvm::Request::default()
         };
-        let options = Options {
-            target: self.target,
-            facts: if proven {
-                mir2llvm::Facts::ALL
-            } else {
-                Default::default()
+        let options = NativeOptions {
+            facts: match proof {
+                Some(_) => Facts::ALL,
+                None => Facts::NONE,
             },
-            ..Options::default()
+            ..NativeOptions::new(self.target)
         };
-        let units =
-            hosted::translate_units_with_request(&program, entry, &options, count, &request)
-                .map_err(|it| anyhow::anyhow!(it))?;
+        let input: Input = match proof {
+            Some(it) => it.of(&program).into(),
+            None => (&program).into(),
+        };
+        let units = hosted::translate_units_with_request(input, entry, &options, count, &request)
+            .map_err(|it| anyhow::anyhow!(it))?;
         let objects = hosted::objects_with_lto(&units, work, level, &options, count, LIMIT, lto)
             .map_err(|it| anyhow::anyhow!(it))?;
-        let compile_c = |name: &str, source: &str| -> Result<PathBuf> {
-            let source_path = tools::save(work.join(format!("{name}.c")), source)
-                .map_err(|it| anyhow::anyhow!(it))?;
-            let object = work.join(format!("{name}.o"));
+        let compile_c = |source: &Path| -> Result<PathBuf> {
+            let object = source.with_extension("o");
             let mut clang = tools::clang(self.target);
             clang.args([
                 "-std=c23", "-O2", "-Wall", "-Wextra", "-Werror", "-c", "-fPIE", "-pthread",
             ]);
-            clang.arg(&source_path).arg("-o").arg(&object);
+            clang.arg(source).arg("-o").arg(&object);
             tools::run_within(&mut clang, LIMIT).map_err(|it| anyhow::anyhow!(it))?;
             Ok(object)
         };
-        let hosted_o = compile_c("hosted", hosted::RUNTIME)?;
+        let hosted_o = compile_c(&hosted::save_runtime(work).map_err(|it| anyhow::anyhow!(it))?)?;
         let process_o = if entry.starts_with("snek_runner::") {
-            Some(compile_c(
-                "snek_runner_process",
-                include_str!("../../rattle/snek_runner/process.c"),
-            )?)
+            let text = include_str!("../../rattle/snek_runner/process.c");
+            let source = tools::save(work.join("snek_runner_process.c"), text);
+            Some(compile_c(&source.map_err(|it| anyhow::anyhow!(it))?)?)
         } else {
             None
         };

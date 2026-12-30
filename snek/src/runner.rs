@@ -14,6 +14,7 @@ use crate::heavy::{Guard as HeavyGuard, HeavySlots};
 use crate::repo::{Pins, Repo};
 use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust};
+use crate::toolchain::Check;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use snek::Digest;
 use snek::explain::{Record, Was, Why};
@@ -32,11 +33,10 @@ use std::time::Instant;
 use tempfile::{NamedTempFile, TempPath};
 
 mod setup;
-mod status;
 #[cfg(test)]
 mod test;
 
-pub(crate) use setup::install;
+pub(crate) use setup::{install, is_missing};
 
 const LOOK: u8 = 1;
 const WANT: u8 = 2;
@@ -129,26 +129,6 @@ impl Message {
             write(self, it);
         }
     }
-
-    /// The runner wire message contains a scheduling budget, which must not affect a status
-    /// cache key. Keep it on the wire while excluding it from semantic identity.
-    fn without_budget(&self) -> Vec<u8> {
-        let Some(length) = self
-            .0
-            .get(..4)
-            .map(|it| u32::from_le_bytes(it.try_into().unwrap_or([0; 4])))
-        else {
-            return self.0.clone();
-        };
-        let at = 4_usize
-            .saturating_add(usize::try_from(length).unwrap_or(usize::MAX))
-            .saturating_add(1 + 32);
-        let mut bytes = self.0.clone();
-        if let Some(end) = at.checked_add(4).filter(|end| *end <= bytes.len()) {
-            bytes.drain(at..end);
-        }
-        bytes
-    }
 }
 
 /// What is left of a message.
@@ -233,26 +213,9 @@ pub struct Asks {
     crates: Vec<(String, Vec<String>)>,
     known: HashMap<(String, Vec<String>), usize>,
     asks: Vec<Ask>,
-    /// All source files, even those a mistaken plan might leave out. Only for a status that runs nothing.
-    status: Option<Digest>,
 }
 
 impl Asks {
-    pub fn status(&mut self, known: &BTreeMap<PathBuf, Crate>, logic: &snek::plan::Logic) {
-        let mut files = Message::default();
-        files.texts(&logic.crates);
-        files.texts(&logic.linux);
-        for (path, one) in known {
-            files.path(path);
-            files.number(one.files.len());
-            for (name, digest) in &one.files {
-                files.text(name);
-                files.digest(*digest);
-            }
-        }
-        self.status = Some(Digest::of(&files.0));
-    }
-
     /// Notes what the claims are about that a plan just got for these crates in this mode, with the `[foreign]` of the last one.
     pub fn note(
         &mut self,
@@ -336,7 +299,6 @@ impl Drop for Started {
 /// The runner's program, as it was when this run started.
 pub struct Program {
     pub digest: Digest,
-    pub reuse_status: bool,
     path: PathBuf,
     root: PathBuf,
     host: Message,
@@ -351,11 +313,14 @@ impl Program {
         store: &Store,
         sandbox: &Sandbox,
         pins: &Pins,
-        only_look: bool,
+        check: Check,
+        selection: &crate::Selection,
+        publish: bool,
     ) -> Result<Option<Self>> {
         // `snek prove snek_runner` replaces its own program.
         let path = store.scratch().join("runner");
-        let Some((digest, hints)) = setup::find(store, pins, sandbox, &path)? else {
+        let Some((digest, hints)) = setup::find(store, pins, sandbox, &path, selection, publish)?
+        else {
             return Ok(None);
         };
         let mut host = Message::default();
@@ -374,7 +339,7 @@ impl Program {
         for it in [stdlib, stdlib_hash, checkout, commit] {
             host.text(it.as_encoded_bytes());
         }
-        if only_look {
+        if check == Check::Never {
             host.text(executable.as_encoded_bytes());
         } else {
             // Pin this exact executable for the whole proof. A concurrent
@@ -388,18 +353,22 @@ impl Program {
         for it in [image_tools, source] {
             host.text(it.as_encoded_bytes());
         }
-        host.flag(only_look);
+        host.digest(crate::toolchain::pinned(pins)?);
+        host.0.push(match check {
+            Check::First => 0,
+            Check::Never => 1,
+            Check::BeforeReuse => 2,
+        });
         host.number(hints.len() / 32);
         host.0.extend_from_slice(&hints);
         let it = Program {
             digest,
-            reuse_status: only_look && !hints.is_empty(),
             path,
             root: repo.root.clone(),
             host,
             first: Mutex::default(),
         };
-        if only_look {
+        if check == Check::Never {
             return Ok(Some(it));
         }
         let first = it.start()?;
@@ -629,7 +598,6 @@ struct Told {
     found: HashMap<usize, (Digest, Found)>,
     ended: HashMap<usize, (Digest, Ended, u8)>,
     texts: HashMap<usize, String>,
-    open: Vec<bool>,
     history: Message,
 }
 
@@ -649,7 +617,6 @@ impl Told {
             let last = if needed { record(aim)? } else { None };
             self.history.maybe(last.as_ref(), write_record);
         }
-        self.open = open;
         Ok(())
     }
 }
@@ -664,15 +631,6 @@ impl Runner<'_> {
         mut record: impl FnMut(&Aim) -> Result<Option<Record>>,
     ) -> Result<(Printed, Verdicts)> {
         let request = self.request(session, toolchain, asks)?;
-        let look = asks
-            .status
-            .filter(|_| self.action == Action::Status && session.policy() == Policy::OnlyLook)
-            .map(|files| status::Look::new(self, &request, toolchain, files));
-        if let Some(look) = &look
-            && let Some(verdicts) = look.get(self, session, toolchain, &mut record)
-        {
-            return Ok((Printed::default(), verdicts));
-        }
         let mut child = self.program.take()?;
         // An error drops the child, which may wait for an answer. What it failed for itself, it has printed by then.
         let (mut told, verdicts) =
@@ -685,11 +643,6 @@ impl Runner<'_> {
             "the runner ended with {status}"
         );
         let printed = replay(session, &mut told)?;
-        if let Some(look) = look
-            && status.success()
-        {
-            let _ = look.save(session, &told, &verdicts);
-        }
         Ok((printed, verdicts))
     }
 
@@ -1132,7 +1085,7 @@ fn write_aim(
         Claim::Tested { report } => (4, Some(report)),
         Claim::Trial { .. } => (5, None),
         Claim::Unproved => (6, None),
-        Claim::Answered { .. } => (7, None),
+        Claim::Answered { printed, .. } => (7, Some(printed)),
         _ => bail!("a new claim"),
     };
     out.0.push(tag);

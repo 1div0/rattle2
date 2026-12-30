@@ -1,4 +1,4 @@
-//! Swift over the C ABI. As in rust2, each owner is noncopyable. The C ABI checks
+//! Swift over the C ABI. Each owner is noncopyable. The C ABI checks
 //! each borrow, and only a hold lets Swift open one as a Span. Only tested.
 
 use crate::abi::{Abi, Ty};
@@ -352,9 +352,8 @@ public struct {name}: ~Copyable{send} {{
             };
             *out += &format!(
                 "    {attr}public func asRef() throws -> {name}Ref {{
-        var status: Int32 = 0
-        let value = {c}_as_ref(owner.ptr, &status)
-        try check(status)
+        var value = {c}_ref()
+        try check({c}_as_ref(owner.ptr, &value))
         return {name}Ref(value, owner)
     }}
 "
@@ -363,9 +362,8 @@ public struct {name}: ~Copyable{send} {{
         if form.is_bytes() {
             *out += &format!(
                 "    public func asMut() throws -> {name}Mut {{
-        var status: Int32 = 0
-        let value = {c}_as_mut(owner.ptr, &status)
-        try check(status)
+        var value = {c}_mut()
+        try check({c}_as_mut(owner.ptr, &value))
         return {name}Mut(raw: value, owner: owner)
     }}
 "
@@ -428,6 +426,21 @@ public struct {name}: ~Copyable{send} {{
         Ok(())
     }
 
+    /// The argument whose owner Swift itself ends. A single unconditional move has one owner to return on refusal, in a `MoveFailure`.
+    /// Conditional extraction and multi-owner moves must remain retryable as a group, so they only empty their handles.
+    pub fn consumes(self, f: &Function, owner: Option<&Type>) -> Option<Arg> {
+        let own = f.receiver.zip(owner);
+        let own = own.filter(|(it, owner)| it.of(self.0.api, owner).is_object());
+        let own = own.map(|_| Arg::Receiver);
+        let params = f.params.iter().enumerate();
+        let params = params.filter(|(_, it)| it.ty.is_object());
+        let mut moves = own.into_iter().chain(params.map(|(n, _)| Arg::Param(n)));
+        match (moves.next(), moves.next()) {
+            (Some(it), None) if !matches!(f.access, Access::Take(Some(_))) => Some(it),
+            _ => None,
+        }
+    }
+
     fn function(self, owner: Option<&Type>, f: &Function, out: &mut String) -> Result<()> {
         let abi = self.0;
         let sig = abi.sig(f, owner);
@@ -444,14 +457,13 @@ public struct {name}: ~Copyable{send} {{
         all.extend(
             (f.params.iter().enumerate()).map(|(n, p)| (local(&p.name), Arg::Param(n), &p.ty)),
         );
-        // A single unconditional move has one owner to return on refusal.
-        // Conditional extraction and multi-owner moves must remain retryable as a group.
-        let mut moves = all.iter().filter(|(_, _, t)| t.is_object());
-        let moved = match (moves.next(), moves.next()) {
-            (Some((v, _, t)), None) if !matches!(f.access, Access::Take(Some(_))) => {
+        let moved = match self.consumes(f, owner) {
+            Some(at) => {
+                let found = all.iter().find(|it| it.1 == at);
+                let (v, _, t) = found.ok_or("Swift needs what a call moves")?;
                 Some((v, self.ty(t)?))
             }
-            _ => None,
+            None => None,
         };
         for ((v, at, t), (_, c)) in all.iter().zip(&sig.params) {
             let ty = self.argument(f, *at, t)?;
@@ -535,11 +547,16 @@ public struct {name}: ~Copyable{send} {{
             }
             let v = format!("v{n}");
             let c = abi.ty(t);
-            if !direct {
+            if !direct || status {
                 let init = match &c {
                     Ty::Handle { .. } => "OpaquePointer? = nil".into(),
                     Ty::Enum(name) => format!("{name} = 0"),
                     Ty::Struct(name) => format!("{name} = .init()"),
+                    Ty::Ref(i) => format!("{}_ref = .init()", abi.object(*i)),
+                    Ty::Mut(i) => format!("{}_mut = .init()", abi.object(*i)),
+                    Ty::F32 => "Float = 0".into(),
+                    Ty::F64 => "Double = 0".into(),
+                    Ty::U128 => "snek_u128 = .init()".into(),
                     Ty::Int(Int::Usize) => "Int = 0".into(),
                     Ty::Bool => "Bool = false".into(),
                     Ty::Int(_) => format!("{} = 0", self.ty(t)?),
@@ -616,9 +633,9 @@ public struct {name}: ~Copyable{send} {{
                 _ => self.lift(t, &v)?,
             });
         }
-        if status {
-            body += "    var status: Int32 = 0\n";
-            args.push("&status".into());
+        if status && !direct && *sig.value() == Ty::Bool {
+            body += "    var ok = false\n";
+            args.push("&ok".into());
         }
         let mut call = format!("{}({})", sig.name, args.join(", "));
         let has_views = !views.is_empty();
@@ -634,7 +651,9 @@ public struct {name}: ~Copyable{send} {{
             );
             call = "try made.get()".into();
         }
-        let assign = if sig.ret == Ty::Void {
+        let assign = if status {
+            "let status = "
+        } else if sig.ret == Ty::Void {
             ""
         } else if direct {
             "let v0 = "

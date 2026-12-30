@@ -1,6 +1,6 @@
 # Writing native Rattle here
 
-What the [`rattle`](../.agents/skills/rattle/SKILL.md) and [`antt`](../.agents/skills/antt/SKILL.md) skills leave out: which primitives to reach for in place of a Rust port, and how to make code both fast and provable. Read those first for syntax, invariants and goals. [PORTING.md](PORTING.md) has the plan for `moq-net`, [KUIC_PORTING.md](KUIC_PORTING.md) for `kuic`, and [AUTH_PORTING.md](AUTH_PORTING.md) for `moq-auth`.
+What the [`rattle`](../.agents/skills/rattle/SKILL.md) and [`antt`](../.agents/skills/antt/SKILL.md) skills leave out: which primitives to reach for in place of a Rust port, and how to make code both fast and provable. Read those first for syntax, invariants and goals.
 
 Paths that start with `$R` are in the pinned checkout, `~/.cache/snek/rattle/<commit>/src/rattle`. Each Rattle block here was proven once, inside a small crate at the pinned commit, and no test repeats that.
 
@@ -30,7 +30,7 @@ Paths that start with `$R` are in the pinned checkout, `~/.cache/snek/rattle/<co
 3. **Write the fast version under the same contract,** and compare the two. Check first that your random input reaches the new code: plant a mistake there and see it caught.
 4. **Prove once the code's shape holds still,** since each edit renames goals. `just check CRATE --only FUNCTION` tries one function in seconds and proves nothing. `just prove CRATE` gives the verdict. A new crate needs a [`snek.toml`](../docs/proving.md#a-crates-snektoml) with the crates that it uses, and `[rs]` if Rust is made of it. Then `just mir CRATE` writes what git has of its MIR, and `just upload CRATE` uploads the rest. Verify behavioral parity against the original crate and Rattle's interpreter rather than writing proof-contract mutant runners.
 
-**Rattle's optimizer isn't what ships.** `mir2rs` hands MIR to `rustc`, so time the final claim on the generated Rust, as `just comb sim` does. What carries over, and what doesn't:
+**Rattle's optimizer isn't what ships.** `mir2rs` hands MIR to `rustc`, so time the final claim on the generated Rust, as `just rs-bench` does. What carries over, and what doesn't:
 
 | Carries over to our Rust | Doesn't |
 |---|---|
@@ -181,6 +181,7 @@ let mut index: HashMap<Tagged<Vec<u8>>, usize> = HashMap::new();
 index.insert(seeds.tag(key), node);
 ```
 
+- **A type that is a key has to come from native `.rt`,** also in a stand-in for a dependency: the dialect of Rust derives a loose `Ord`, which native `BTreeMap` and `BTreeSet` refuse. `Debug` of these two is `#[partial]`, so a derived `Debug` over one leaves a goal open under `#![never_panics]`.
 - A written `Eq`, `Ord` or `Hash` proves its laws. `impl Ord for T as ByX` is a second order for one type, with no newtype.
 - Generic `clone()` says nothing by default. Add `ExactClone`, or for `Copy` types call `extend_from_copies` and `resize_with_copies`. `extend_zeroed` can skip the `memset`.
 - `core::slice::pairs_mut` lends the values and shows that the keys stay. `core::slice::chunk_at_mut` lends `N` items as an array. (`chunk_at_mut` isn't in `std::slice`.)
