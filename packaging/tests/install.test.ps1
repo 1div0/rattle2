@@ -55,7 +55,7 @@ function New-TestRelease([string]$Name, [string]$Version, [int]$Code = 0, [strin
 $fetched = New-Object Collections.ArrayList
 function Invoke-TestRequest([string]$Uri, [string]$OutFile, [string]$SslProtocol, [switch]$UseBasicParsing) {
     [void]$fetched.Add($Uri)
-    if ($PSVersionTable.PSVersion.Major -ge 6 -and $SslProtocol -ne 'Tls12, Tls13') { throw 'allows old TLS' }
+    if ($PSVersionTable.PSVersion.Major -ge 6 -and $SslProtocol -ne 'Tls12') { throw 'allows old TLS' }
     if ([Net.ServicePointManager]::SecurityProtocol -ne 'Tls12') { throw 'allows old TLS' }
     if (-not $Uri.StartsWith("$github/")) { throw "not a release: $Uri" }
     Copy-Item -LiteralPath (Join-Path $releases $Uri.Substring($github.Length + 1)) -Destination $OutFile
@@ -113,7 +113,8 @@ function Start-Test([string]$Name) {
 }
 
 function Assert-Clean {
-    $left = @(Get-ChildItem -Force -Path $temp) + @(Get-ChildItem -Force -Path $bin -Filter '.snek-*' -ErrorAction SilentlyContinue)
+    $left = @(Get-ChildItem -Force -Path $temp) + @(Get-ChildItem -Force -Path $bin -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne 'snek.exe' })
     Assert ($left.Count -eq 0) "left $left"
 }
 
@@ -270,12 +271,20 @@ try {
         Install @{ Version = '1.1.0' }
         $running = Start-Process -FilePath $dest -ArgumentList wait -PassThru -WindowStyle Hidden
         try {
-            Install
+            & ([scriptblock]::Create($source)) 6>$null
             Assert-Installed '1.2.0'
+            Assert (-not $running.HasExited) 'stopped the running program'
         } finally {
             $running.Kill()
             $running.WaitForExit()
         }
+        # The old program could not be deleted before. This also checks that nothing else is left.
+        Install
+        Assert-Installed '1.2.0'
+        $name = 'the variable that tells Explorer'
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+        Assert ($key.GetValueNames() -notcontains 'SNEK_INSTALL_NOTIFY') 'is left'
+        $key.Dispose()
     }
 
     Start-Test 'a download that is cut off'

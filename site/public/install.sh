@@ -48,7 +48,7 @@ detect() {
 	Darwin/arm64) platform=aarch64-darwin ;;
 	Linux/x86_64) platform=x86_64-linux ;;
 	Linux/aarch64 | Linux/arm64) platform=aarch64-linux ;;
-	*) die "no release for $os on $arch. Use Nix (nix profile add github:kixel-ai/snek) or build from source: $repository" ;;
+	*) die "no release for $os on $arch. Use Nix (nix profile add github:kixel-ai/snek#snek) or build from source: $repository" ;;
 	esac
 }
 
@@ -166,11 +166,13 @@ main() {
 	staged=
 
 	say "installed $installed to $dest"
-	if "$dest" toolchain --can-prove >/dev/null 2>&1; then
-		say "this host can prove"
-	else
-		say "this host cannot prove, but can use what is proven elsewhere"
-	fi
+	# Releases before 0.2.0 don't have the option, and exit with 2.
+	can_prove=0
+	"$dest" toolchain --can-prove >/dev/null 2>&1 || can_prove=$?
+	case $can_prove in
+	0) say "this host can prove" ;;
+	1) say "this host cannot prove, but can use what is proven elsewhere" ;;
+	esac
 	found=$(command -v snek || true)
 	if [ "$found" != "$dest" ]; then
 		case :${PATH:-}: in

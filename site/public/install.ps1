@@ -28,7 +28,7 @@ param([string]$Version, [string]$InstallDir)
             if ($base -like 'file://*') {
                 Copy-Item -LiteralPath ([Uri]$url).LocalPath -Destination $out
             } elseif ($PSVersionTable.PSVersion.Major -ge 6) {
-                Invoke-WebRequest -Uri $url -OutFile $out -SslProtocol 'Tls12, Tls13'
+                Invoke-WebRequest -Uri $url -OutFile $out -SslProtocol Tls12
             } else {
                 Invoke-WebRequest -Uri $url -OutFile $out -UseBasicParsing
             }
@@ -50,7 +50,7 @@ param([string]$Version, [string]$InstallDir)
                 $new = (@($old.TrimEnd(';'), $Dir) | Where-Object { $_ }) -join ';'
                 $key.SetValue('Path', $new, [Microsoft.Win32.RegistryValueKind]::ExpandString)
                 # Any change through this API tells Explorer to read the registry again. This variable never exists.
-                [Environment]::SetEnvironmentVariable('SNEK_INSTALL_NOTIFY', $null, 'User')
+                [Environment]::SetEnvironmentVariable('SNEK_INSTALL_NOTIFY', [NullString]::Value, 'User')
                 Write-Host "snek: added $Dir to your Path; open a new terminal to use it elsewhere"
             }
         } finally {
@@ -131,7 +131,9 @@ param([string]$Version, [string]$InstallDir)
             throw "snek: asked for snek $Version, but $base has $installed; not installing it"
         }
         if (Test-Path -LiteralPath $dest) {
-            [IO.File]::Replace($staged, $dest, [NullString]::Value)
+            # Windows can rename a program that runs, but not delete it. The next install deletes what this one can't.
+            [IO.File]::Replace($staged, $dest, (Join-Path $InstallDir ".snek-old-$([guid]::NewGuid()).exe"))
+            Get-ChildItem -Force -LiteralPath $InstallDir -Filter '.snek-old-*.exe' | Remove-Item -Force -ErrorAction SilentlyContinue
         } else {
             [IO.File]::Move($staged, $dest)
         }

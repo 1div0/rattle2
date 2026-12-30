@@ -196,6 +196,10 @@ suite() {
 	silent "warning"
 	silent "snek init"
 
+	start "a release without --can-prove"
+	ok "CANNOT_PROVE=2"
+	silent "prove"
+
 	start "another snek first on PATH"
 	mkdir -p "$tmp/home/other" "${dest%/*}"
 	printf '#!/bin/sh\n' >"$tmp/home/other/snek"
@@ -214,7 +218,7 @@ suite() {
 	installed 1.2.0 aarch64-darwin
 	for it in Darwin/x86_64 Linux/i686 Linux/armv7l FreeBSD/amd64; do
 		start "$it"
-		refuse "nix profile add github:kixel-ai/snek" "HOST=$it"
+		refuse "nix profile add github:kixel-ai/snek#snek" "HOST=$it"
 		says "build from source"
 		[ ! -s "$tmp/log" ] || fail "fetched something"
 	done
