@@ -11,7 +11,9 @@ for shared in runners rattle; do
 	ln -s "${XDG_CACHE_HOME:-$HOME/.cache}/snek/$shared" "$work/cache/snek/$shared"
 done
 export XDG_CACHE_HOME=$work/cache CARGO_MANIFEST_DIR=$work
-cp snek.toml "$work/"
+cp snek.toml .gitattributes "$work/"
+# Its `skipped` names this one, which has to be there.
+mkdir "$work/rattle/corpus"
 cd "$work"
 git init -q .
 touch rattle/low/snek.toml
