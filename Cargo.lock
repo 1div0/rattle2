@@ -719,6 +719,7 @@ dependencies = [
 name = "mir2llvm"
 version = "0.0.0"
 dependencies = [
+ "jni-sys",
  "mir2rs",
  "rattle-fixtures",
  "rattle-ir",
@@ -776,6 +777,7 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "serde",
+ "snek-manifest",
  "tempfile",
  "toml",
 ]
@@ -988,6 +990,7 @@ dependencies = [
  "kio",
  "rand",
  "rand_pcg",
+ "rattle-ir",
  "snek",
  "snek_ledger",
  "snek_plan",
@@ -1621,6 +1624,7 @@ dependencies = [
  "snek-ffi",
  "snek-manifest",
  "snek-release",
+ "snek-semver",
  "tar",
  "tempfile",
  "toml",
@@ -1996,6 +2000,14 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "varint"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
+
+[[package]]
+name = "views"
 version = "0.0.0"
 dependencies = [
  "mir2rs",
