@@ -50,7 +50,7 @@ just tv --check-coverage --all-targets
 
 In a downstream checkout, run that binary from within the repository that owns `snek.toml`. Use `snek fetch CRATE` to populate the package cache, then `snek tv CRATE`. This checks the recorded package hashes and validates the pre-optimization LLVM for the `[rs]` exports. `--coverage FILE` enforces [exact per-target exceptions](mir2llvm.md#each-function-against-its-mir). `--dump-smt DIR` saves unsolved and refuted questions in a new or empty directory.
 
-Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 122,093 items on Linux x64 across 45 crates and four MIR fixtures, and 79,042 on wasm32 across 31 of those crates and the same fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
+Rattle **proves** its 64-bit MIR. Fetching and validating a package adds no proof. The local gate **SMT-validates** 122,338 items on Linux x64 across 45 crates and four MIR fixtures, and 79,046 on wasm32 across 31 of those crates and the same fixtures. LLVM optimizations, machine code and runtime behavior are **tested** only.
 
 ### Rust and LLVM backends
 
