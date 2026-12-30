@@ -377,11 +377,11 @@ boundary::price(weight);
 "lite08_cases::tap::Op" = "TapOp"
 ```
 
-- **Every place has the new name**: signatures, methods, fields, conversions and callbacks, and [the foreign bindings](snek-ffi.md) of `snek ffi`. Rattle's source, its MIR and its proof keep theirs, and the doc comment of the type still says its path. That the names are right is only **tested**.
+- **Every place has the new name**: signatures, methods, fields, conversions and callbacks, and [the foreign bindings](snek-ffi.md) of `snek ffi`, but not JavaScript's, which keep Rattle's paths in Node and on the web. Rattle's source, its MIR and its proof keep theirs, and the doc comment of the type still says its path. That the names are right is only **tested**.
 - **A name starts with an uppercase ASCII letter**, and has only ASCII letters, digits and `_`. One that the generated Rust uses for something else is refused, such as `Option`, and so is one that another type or export of the module has. If either name comes from `[rs.types]`, no type can be called `TRef` beside a `T`, since that is what [a borrow of `T`](#borrowed-views) is called. Each foreign language refuses more by itself, such as `Handle` in Kotlin.
 - **A path has to be that of a public type**, of this crate or of one that it uses, and some export has to use it. A build of only a part of the exports skips the names that it has no type for, but still refuses a path that no public type has.
 - **In [a library of several crates](snek-ffi.md#a-library-of-several-crates)**, each crate's `[rs.types]` counts for all of them, so two that call one type differently are refused. Types in different modules can share a name.
-- **Changing a name breaks Rust callers.** `snek-semver` compares Rattle's own paths and doesn't see it. `cargo-semver-checks` in `snek release` compares the Rust, and does.
+- **Changing a name breaks callers.** `cargo-semver-checks` in `snek release` finds that in the Rust, and `snek ffi publish` compares the names too. `snek-semver` by itself compares only Rattle's own paths.
 
 ### Names and docs
 

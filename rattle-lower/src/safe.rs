@@ -282,7 +282,7 @@ pub(crate) fn prepare<'p>(
     while let Some((id, name, at)) = builder.pending.get(done).cloned() {
         done += 1;
         let named = builder
-            .named(id, &name, at, exports)
+            .named(id, at, exports)
             .map_err(|error| format!("can't export the type {name}: {error}"))?;
         exports.named.push(named);
     }
@@ -396,13 +396,7 @@ impl<'p> Builder<'_, 'p> {
         Ok(())
     }
 
-    fn named(
-        &mut self,
-        id: Id,
-        name: &str,
-        at: usize,
-        exports: &mut ExportSchema<'p>,
-    ) -> Result<Named<'p>> {
+    fn named(&mut self, id: Id, at: usize, exports: &mut ExportSchema<'p>) -> Result<Named<'p>> {
         let path = self.path_of(id)?;
         let kind = self.kind(id)?;
         let shape = &self.interface.types[&path];
@@ -448,10 +442,9 @@ impl<'p> Builder<'_, 'p> {
         } else {
             Vec::new()
         };
-        let alias = self.source.types().get(&path);
         Ok(Named {
             ty: id,
-            name: alias.map_or(name, String::as_str).to_owned(),
+            name: self.source.type_name(&path),
             path,
             module: self.source.modules().name(at).map(str::to_owned),
             shape,

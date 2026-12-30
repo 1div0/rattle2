@@ -215,7 +215,7 @@ fn convert<'a>(
             .map_err(|error| format!("no C form of {}: {error}", it.path))?;
     }
     for it in &made.conversions {
-        let (from, to) = (it.from.rust(), it.to.rust());
+        let [from, to] = [&it.from, &it.to].map(|it| collector.rust(it));
         collector
             .conversion(it)
             .map_err(|error| format!("no C form of `From<{from}> for {to}`: {error}"))?;
@@ -327,6 +327,11 @@ impl<'a> Collector<'a> {
         let made = self.made(path);
         let made = made.ok_or_else(|| format!("{path} isn't one of the crate's types"))?;
         Ok(&made.name)
+    }
+
+    /// Its Rust, for people to read. A type that no export has keeps the source's name.
+    fn rust(&self, surface: &Surface) -> String {
+        surface.rust_with(&|name, path| self.name(path).unwrap_or(name).to_owned())
     }
 
     /// The path of a method of a type.
@@ -771,10 +776,7 @@ impl<'a> Collector<'a> {
         let (Surface::Named { .. }, None) = (&it.from, &it.error) else {
             return Err("neither is one of the crate's own types, passed by value".into());
         };
-        // `ty` refused it above if it has a type that the crate doesn't.
-        let made = it
-            .to
-            .rust_with(&|name, path| self.name(path).unwrap_or(name).to_owned());
+        let made = self.rust(&it.to);
         let function = self.finish(Raw {
             path: self.below(&from, &join("into", &snake(&self.key(&to)))),
             docs: format!("What `{made}` makes of it."),

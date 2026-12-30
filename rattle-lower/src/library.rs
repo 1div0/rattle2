@@ -129,6 +129,10 @@ impl Library {
     pub fn stand_ins(&self) -> &BTreeMap<String, String> {
         &self.stand_ins
     }
+    /// What each language calls the public type at this path.
+    pub fn type_name(&self, path: &str) -> String {
+        self.types.get(path).cloned().unwrap_or_else(|| short(path))
+    }
     pub(crate) fn types(&self) -> &BTreeMap<String, String> {
         &self.types
     }

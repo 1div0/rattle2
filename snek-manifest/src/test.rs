@@ -113,7 +113,7 @@ fn a_type_has_a_name_that_every_language_can_have() {
     assert_eq!(types["d::Op"], "Op_2");
     for name in [
         "", "_", "nodeOp", "type", "u32", "mir", "2Op", "Node Op", "Node::Op", "r#Op", "Öp", "Opé",
-        "Op-2", "Self", "Option", "Vec", "Eq",
+        "Op-2", "Self", "Option", "Vec", "Eq", "FnMut",
     ] {
         let error = read(&format!("\"c::Op\" = {name:?}")).expect_err(name);
         let start = format!("`[rs.types]` calls c::Op `{name}`");

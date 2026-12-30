@@ -407,7 +407,7 @@ pub struct Bench {
 }
 
 /// What the Rust around a crate's types uses by its bare name, so that no type there can have it.
-pub const TAKEN_TYPES: [&str; 18] = [
+pub const TAKEN_TYPES: [&str; 20] = [
     "Option",
     "Some",
     "None",
@@ -423,6 +423,8 @@ pub const TAKEN_TYPES: [&str; 18] = [
     "Clone",
     "PartialEq",
     "Eq",
+    "Fn",
+    "FnMut",
     "Self",
     "Vec",
     "String",
