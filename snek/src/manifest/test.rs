@@ -188,6 +188,14 @@ fn a_mistake_is_refused_and_named() {
             Error::NoStandIn("a".to_owned(), "a".to_owned()),
         ),
         (
+            &[("a", "model-only = true\n[rs]\nexports = []")],
+            Error::TranslatedModel("a".to_owned()),
+        ),
+        (
+            &[("a", "model-only = true\n[c]\nexports = {}")],
+            Error::TranslatedModel("a".to_owned()),
+        ),
+        (
             &[("a", &*foreign("image.sh", "../x"))],
             Error::BadPath("a".to_owned(), "../x".to_owned()),
         ),
@@ -271,8 +279,6 @@ fn an_unknown_key_is_refused() {
     for more in [
         "target = []\n",
         "[rattle.stdlib]\n",
-        "[rattle.hosts.aarch64-darwin]\ncompiler = \"f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0\"\n\
-         stdlib = \"ed0eff63bc4401008137d0b09a4d79fef21ee8188d606429ac89f46112bdb6aa\"\n",
         "[rattle.hosts.aarch64-linux]\ncompiler = \"f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0\"\n",
         "[upstream.a]\nurl = \"\"\npin = {}\n",
     ] {
@@ -283,6 +289,12 @@ fn an_unknown_key_is_refused() {
         };
         assert!(toml::from_str::<Root>(&text).is_err(), "{more}");
     }
+}
+
+#[test]
+fn apple_arm64_is_a_proving_host() {
+    assert_eq!(Host::of("aarch64", "macos"), Some(Host::Arm64Darwin));
+    assert_eq!(Host::Arm64Darwin.as_str(), "aarch64-darwin");
 }
 
 #[test]
@@ -490,7 +502,13 @@ fn a_crate_of_another_repository_is_none_of_ours() {
         from.path = alloc::format!("rattle/{name}");
         let deps = deps.iter().map(|it| (*it).to_owned()).collect();
         let files = BTreeMap::new();
-        (name.to_owned(), Outside { from, deps, files })
+        let it = Outside {
+            from,
+            deps,
+            is_model_only: name == "bits",
+            files,
+        };
+        (name.to_owned(), it)
     };
     let resolve = |all: Vec<_>| {
         let manifest = Manifest::new(root(), ours()).unwrap();
@@ -502,6 +520,8 @@ fn a_crate_of_another_repository_is_none_of_ours() {
         ["external/bits", "external/rbsp", "a"]
     );
     assert_eq!(whole.below("a").unwrap(), ["bits", "rbsp"]);
+    assert_eq!(whole.model_only(), ["bits"]);
+    assert!(whole.is_model_only("external/bits") && !whole.is_model_only("a"));
     // What is hashed of our own files is the same on a host without the others.
     assert_eq!(whole.declared("a"), manifest.declared("a"));
     // The stand-in is for one that `rbsp` doesn't use after all.
@@ -591,7 +611,7 @@ fn both_dispatch_modes_run_on_cpus_missing_a_feature() {
     let manifest = of(&[
         (
             "parser",
-            "[rs]\nexports = ['p::f']\navx2 = \"leaves\"\navx2_roots = [\"parser::scan\"]",
+            "[rs]\nexports = ['p::f']\navx2 = \"leaves\"\navx2-roots = [\"parser::scan\"]",
         ),
         ("kernel", "[rs]\nexports = ['p::f']\navx2 = true"),
         ("other", "[rs]\nexports = ['p::f']\navx2 = false"),
@@ -601,11 +621,11 @@ fn both_dispatch_modes_run_on_cpus_missing_a_feature() {
     assert!(
         of(&[(
             "other",
-            "[rs]\nexports = ['p::f']\navx2_roots = [\"other::f\"]"
+            "[rs]\nexports = ['p::f']\navx2-roots = [\"other::f\"]"
         )])
         .unwrap_err()
         .to_string()
-        .contains("avx2_roots")
+        .contains("avx2-roots")
     );
     assert!(toml::from_str::<Rs>("exports = []\navx2 = \"leaf\"").is_err());
 }

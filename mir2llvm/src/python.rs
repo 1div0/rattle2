@@ -11,7 +11,8 @@ use crate::code::{Kind, POINTER, U64};
 use crate::crossing::result_text;
 use crate::{Binding, Module, Target};
 use rattle_ir::interface::{Access, Interface, OPTION, RESULT, Type, is_elided};
-use serde::{Deserialize, Serialize};
+use rattle_ir::pkg::Package;
+use rattle_ir::types::{Type as MirType, Types};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -51,100 +52,18 @@ impl Abi {
     }
 }
 
-/// An extension module.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Extension {
-    /// Without its package.
-    pub name: String,
-    #[serde(default)]
-    pub docs: String,
-    /// What CPython runs as it loads the module: a function of it that gives 0, or -1 with an exception.
-    pub execute: Option<String>,
-    /// What drops the value of an instance, in the memory that this then frees.
-    pub end: Option<String>,
-    /// What gives a buffer of an instance of a class with `has_buffer`.
-    pub buffer: Option<String>,
-    /// The functions of the module.
-    #[serde(default)]
-    pub functions: Vec<Method>,
-    /// The classes, each made by its place here.
-    #[serde(default)]
-    pub classes: Vec<Class>,
-    /// The functions that classes of Python's own get, each made by its place here.
-    #[serde(default)]
-    pub attached: Vec<Method>,
-    /// The exceptions, each made by its place here.
-    #[serde(default)]
-    pub exceptions: Vec<Exception>,
-}
-
-/// How CPython passes the arguments of a function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Passes {
-    /// `self`, or the module, alone.
-    Alone,
-    /// One, and no `self`.
-    One,
-    /// `self`, or the module, an array of all others, and the names of the last ones.
-    Fast,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Method {
-    pub name: String,
-    /// With the signature, as CPython reads it from the first line.
-    #[serde(default)]
-    pub docs: String,
-    /// The MIR path of the function.
-    pub path: String,
-    pub passes: Passes,
-    #[serde(default)]
-    pub is_static: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Class {
-    /// With its package.
-    pub name: String,
-    #[serde(default)]
-    pub docs: String,
-    /// Whether another is below it.
-    #[serde(default)]
-    pub is_base: bool,
-    #[serde(default)]
-    pub has_buffer: bool,
-    #[serde(default)]
-    pub methods: Vec<Method>,
-    /// The MIR paths of `repr()`, `==`, `hash()` and `len()`.
-    pub repr: Option<String>,
-    pub compare: Option<String>,
-    pub hash: Option<String>,
-    pub len: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Exception {
-    /// With its package.
-    pub name: String,
-    #[serde(default)]
-    pub docs: String,
-}
+pub use snek_manifest::{Class, Exception, Extension, Method, Passes};
 
 /// A type in the signature of a function that CPython calls.
 #[derive(Clone, Copy)]
-enum Want {
+enum Want<'a> {
     Python,
     Object,
     MaybeObject,
     Objects,
     Definition,
-    /// A `&mut Slot` of a type of the extension's own.
-    Room,
+    /// A `&mut Slot` of the extension's own Value.
+    Room(&'a str),
     Buffer,
     I32,
     Isize,
@@ -166,7 +85,22 @@ fn shared(ty: &Type, name: &str, permanent: bool) -> bool {
 
 const OBJECT: &str = "cpython_raw::Object";
 
-impl Want {
+fn value_path(binding: &Binding) -> Result<&str> {
+    binding
+        .handles
+        .first()
+        .filter(|_| binding.handles.len() == 1)
+        .map(String::as_str)
+        .ok_or_else(|| "expected one CPython Value handle".into())
+}
+
+fn room_for(ty: &Type, value: &str) -> bool {
+    matches!(ty, Type::Reference { access: Access::Unique, target, lifetime }
+        if is_elided(lifetime) && matches!(&**target, Type::Named { path, arguments, .. }
+            if path == "core::slot::Slot" && matches!(&arguments[..], [it] if named(it, value))))
+}
+
+impl Want<'_> {
     fn is(self, ty: &Type) -> bool {
         let of = |name: &str| match ty {
             Type::Named {
@@ -187,10 +121,7 @@ impl Want {
                 matches!(of("core::slice::RefSlice"), [it] if shared(it, OBJECT, false))
             }
             Want::Definition => shared(ty, "cpython_raw::ModuleDef", true),
-            Want::Room => changed(&|it| {
-                matches!(it, Type::Named { path, arguments, .. }
-                    if path == "core::slot::Slot" && matches!(&arguments[..], [Type::Named { arguments, .. }] if arguments.is_empty()))
-            }),
+            Want::Room(path) => room_for(ty, path),
             Want::Buffer => changed(&|it| named(it, "cpython_raw::Buffer")),
             Want::I32 => *ty == Type::Scalar("i32".into()),
             Want::Isize => *ty == Type::Scalar("isize".into()),
@@ -238,7 +169,7 @@ impl Writer<'_> {
             && function.generics.is_empty()
             // Each instance has a value from the start, as `mir2llvm_py_store` makes it, until its end. That is all a `requires` can ask.
             && (!function.clauses.iter().any(|it| it == "requires")
-                || matches!(takes, [_, Want::Room]));
+                || matches!(takes, [_, Want::Room(_)]));
         let symbol = self.binding.exports.get(path);
         symbol
             .filter(|_| is_right)
@@ -281,9 +212,14 @@ impl Writer<'_> {
             // The attached token takes no bytes.
             let flags = match it.passes {
                 Passes::Alone => {
+                    let this = if it.is_static && in_class {
+                        "@_Py_NoneStruct"
+                    } else {
+                        "%this"
+                    };
                     let _ = writeln!(
                         self.out,
-                        "define internal ptr {call}(ptr %this, ptr %none) {{\n  %r = call ptr @{own}(ptr %this)\n  ret ptr %r\n}}"
+                        "define internal ptr {call}(ptr %this, ptr %none) {{\n  %r = call ptr @{own}(ptr {this})\n  ret ptr %r\n}}"
                     );
                     4
                 }
@@ -297,6 +233,11 @@ impl Writer<'_> {
                 // The values of the names, a tuple, follow those that come by position.
                 Passes::Fast => {
                     self.host.insert("PyTuple_Size".into());
+                    let this = if it.is_static && in_class {
+                        "@_Py_NoneStruct"
+                    } else {
+                        "%this"
+                    };
                     let _ = writeln!(
                         self.out,
                         "define internal ptr {call}(ptr %this, ptr %given, i64 %count, ptr %names) {{
@@ -308,7 +249,7 @@ more:
   br label %go
 go:
   %all = phi i64 [ %count, %0 ], [ %sum, %more ]
-  %r = call ptr @{own}(ptr %this, ptr %given, i64 %all, ptr %names)
+  %r = call ptr @{own}(ptr {this}, ptr %given, i64 %all, ptr %names)
   ret ptr %r
 }}"
                     );
@@ -324,20 +265,33 @@ go:
         Ok(table)
     }
 
-    fn table(&mut self, name: &str, all: &[Method], in_class: bool) -> Result<()> {
-        let table = self.methods(all, in_class)?;
+    fn table(&mut self, name: &str, all: &[Method], class: Option<&Class>) -> Result<()> {
+        let mut table = self.methods(all, class.is_some())?;
+        let sealed = class.is_some_and(|it| it.is_base);
+        if sealed {
+            // PyType_FromSpecWithBases creates the owning type without calling __init_subclass__.
+            // Python class creation does call it. METH_CLASS | METH_NOARGS on the immutable base.
+            if all.iter().any(|it| it.name == "__init_subclass__") {
+                return Err("reserved CPython method __init_subclass__".into());
+            }
+            let hook = self.text("__init_subclass__")?;
+            let _ = writeln!(
+                table,
+                "  %py.method {{ ptr {hook}, ptr @py.sealed, i32 20, ptr null }},"
+            );
+        }
         // CPython takes it by a pointer that could write.
         let _ = writeln!(
             self.out,
             "@{name} = private global [{} x %py.method] [\n{table}  %py.method zeroinitializer\n]",
-            all.len() + 1
+            all.len() + usize::from(sealed) + 1
         );
         Ok(())
     }
 
-    fn class(&mut self, n: usize, it: &Class, buffer: Option<&str>) -> Result<String> {
+    fn class(&mut self, n: usize, it: &Class, extension: &Extension) -> Result<String> {
         use Want::{Buffer, I32, Isize, Made, Object, Python};
-        self.table(&format!("py.methods.{n}"), &it.methods, true)?;
+        self.table(&format!("py.methods.{n}"), &it.methods, Some(it))?;
         let (name, docs) = (self.text(&it.name)?, self.text(&it.docs)?);
         let mut slots = vec![
             Slot(52, "@py.dealloc".into()),
@@ -357,7 +311,10 @@ go:
             }
         }
         if it.has_buffer {
-            let path = buffer.ok_or("a class has a buffer that no function gives")?;
+            let path = extension
+                .buffer
+                .as_deref()
+                .ok_or("a class has a buffer that no function gives")?;
             let own = self.symbol(path, &[Python, Object, Buffer, I32], I32)?;
             // 3.15 gave it another number, as a module's slot had the same.
             let slot = match self.abi {
@@ -365,6 +322,7 @@ go:
                 Abi::Abi3t => 88,
             };
             slots.push(Slot(slot, format!("@{own}")));
+            slots.push(Slot(slot + 1, "@py.release".into()));
         }
         let table: String = slots
             .iter()
@@ -399,99 +357,97 @@ pub struct Entry {
     pub dll: Option<&'static str>,
 }
 
-impl Extension {
-    /// Adds the tables to a module that was translated for this target, and all that it imports as `mir2llvm_py_NAME`. `host` names
-    /// what else it imports.
-    pub fn add(
-        &self,
-        module: &mut Module,
-        target: Target,
-        binding: &Binding,
-        interface: &Interface,
-        host: &BTreeSet<String>,
-        abi: Abi,
-    ) -> Result<Entry> {
-        binding.check(Some(interface))?;
-        // Nothing finds a wrong name later, as the linker leaves each to CPython, which only sees it as it loads the library.
-        let mut imports = binding.imports.iter();
-        if let Some((path, it)) =
-            imports.find(|it| !it.1.starts_with(PREFIX) && !host.contains(it.1))
-        {
-            return Err(format!(
-                "nothing has {it}, which {path} is: `host` doesn't say that CPython does"
-            ));
+/// Adds the tables to a module that was translated for this target, and all that it imports as `mir2llvm_py_NAME`. `host` names
+/// what else it imports.
+pub fn add(
+    extension: &Extension,
+    module: &mut Module,
+    target: Target,
+    binding: &Binding,
+    package: &Package,
+    host: &BTreeSet<String>,
+    abi: Abi,
+) -> Result<Entry> {
+    let interface = &package.interface;
+    binding.check(Some(interface))?;
+    // Nothing finds a wrong name later, as the linker leaves each to CPython, which only sees it as it loads the library.
+    let mut imports = binding.imports.iter();
+    if let Some((path, it)) = imports.find(|it| !it.1.starts_with(PREFIX) && !host.contains(it.1)) {
+        return Err(format!(
+            "nothing has {it}, which {path} is: `host` doesn't say that CPython does"
+        ));
+    }
+    if let Some(it) = host
+        .iter()
+        .find(|it| !binding.imports.values().any(|own| own == *it))
+    {
+        return Err(format!("`host` has {it}, which no import is"));
+    }
+    let name = &extension.name;
+    if !is_name(name) {
+        return Err(format!("invalid CPython module name {name:?}"));
+    }
+    let export = match abi {
+        Abi::Abi3 => format!("PyInit_{name}"),
+        Abi::Abi3t => format!("PyModExport_{name}"),
+    };
+    let mut taken = binding.exports.values().chain(binding.imports.values());
+    if taken.any(|it| *it == export) {
+        return Err(format!("duplicate CPython entry point for {name}"));
+    }
+    let mut own = Writer {
+        binding,
+        interface,
+        abi,
+        out: TYPES.into(),
+        count: 0,
+        host: BTreeSet::new(),
+    };
+    let (title, docs) = (own.text(name)?, own.text(&extension.docs)?);
+    own.table("py.functions", &extension.functions, None)?;
+    let execute = match &extension.execute {
+        Some(it) => {
+            let it = own.symbol(it, &[Want::Python, Want::Object], Want::I32)?;
+            Some(it.to_string())
         }
-        if let Some(it) = host
-            .iter()
-            .find(|it| !binding.imports.values().any(|own| own == *it))
-        {
-            return Err(format!("`host` has {it}, which no import is"));
-        }
-        let name = &self.name;
-        if !is_name(name) {
-            return Err(format!("invalid CPython module name {name:?}"));
-        }
-        let export = match abi {
-            Abi::Abi3 => format!("PyInit_{name}"),
-            Abi::Abi3t => format!("PyModExport_{name}"),
-        };
-        let mut taken = binding.exports.values().chain(binding.imports.values());
-        if taken.any(|it| *it == export) {
-            return Err(format!("duplicate CPython entry point for {name}"));
-        }
-        let mut own = Writer {
-            binding,
-            interface,
-            abi,
-            out: TYPES.into(),
-            count: 0,
-            host: BTreeSet::new(),
-        };
-        let (title, docs) = (own.text(name)?, own.text(&self.docs)?);
-        own.table("py.functions", &self.functions, false)?;
-        let execute = match &self.execute {
-            Some(it) => {
-                let it = own.symbol(it, &[Want::Python, Want::Object], Want::I32)?;
-                Some(it.to_string())
-            }
-            None => None,
-        };
-        match abi {
-            Abi::Abi3 => {
-                let init = own.symbol(
-                    "cpython::init",
-                    &[Want::Python, Want::Definition],
-                    Want::MaybeStatic,
-                )?;
-                let init = init.to_string();
-                let slots = match &execute {
-                    Some(it) => format!(
-                        "[2 x %py.slot] [%py.slot {{ i32 2, ptr @{it} }}, %py.slot zeroinitializer]"
-                    ),
-                    None => "[1 x %py.slot] zeroinitializer".into(),
-                };
-                let _ = writeln!(
-                    own.out,
-                    "@py.slots = private global {slots}
+        None => None,
+    };
+    match abi {
+        Abi::Abi3 => {
+            let init = own.symbol(
+                "cpython::init",
+                &[Want::Python, Want::Definition],
+                Want::MaybeStatic,
+            )?;
+            let init = init.to_string();
+            let slots = match &execute {
+                Some(it) => format!(
+                    "[2 x %py.slot] [%py.slot {{ i32 2, ptr @{it} }}, %py.slot zeroinitializer]"
+                ),
+                None => "[1 x %py.slot] zeroinitializer".into(),
+            };
+            let _ = writeln!(
+                own.out,
+                "@py.slots = private global {slots}
 %py.def = type {{ i64, ptr, ptr, i64, ptr, ptr, ptr, i64, ptr, ptr, ptr, ptr, ptr }}
 @py.def = private global %py.def {{ i64 1, ptr null, ptr null, i64 0, ptr null, ptr {title}, ptr {docs}, i64 0, ptr @py.functions, ptr @py.slots, ptr null, ptr null, ptr null }}
 define ptr @{export}() {{
   %r = call ptr @{init}(ptr @py.def)
   ret ptr %r
 }}"
-                );
-            }
-            // STATIC_DATA for the ABI, the name, the documentation and the functions, and DATA for the rest. The flags of the ABI say
-            // that it is the stable one, with a GIL or without.
-            Abi::Abi3t => {
-                let execute = execute.map_or(String::new(), |it| {
-                    format!("  %py.wide {{ i16 85, i16 0, i32 0, ptr @{it} }},\n")
-                });
-                let count = 7 + usize::from(!execute.is_empty());
-                let version = 0x030f_0000;
-                let _ = writeln!(
-                    own.out,
-                    "%py.abi = type {{ i8, i8, i16, i32, i32 }}
+            );
+        }
+        // STATIC_DATA for the ABI, the name, the documentation and the functions, and DATA for the rest. The flags of the ABI say
+        // that it is the stable one, with a GIL or without.
+        Abi::Abi3t => {
+            let execute = execute.map_or(String::new(), |it| {
+                format!("  %py.wide {{ i16 85, i16 0, i32 0, ptr @{it} }},\n")
+            });
+            let count = 7 + usize::from(!execute.is_empty());
+            let version = 0x030f_0000;
+            let _ = writeln!(
+                own.out,
+                "%py.abi = type {{ i8, i8, i16, i32, i32 }}
 @py.abi = private global %py.abi {{ i8 1, i8 0, i16 7, i32 {version}, i32 {version} }}
 %py.wide = type {{ i16, i16, i32, ptr }}
 @py.slots = private global [{count} x %py.wide] [
@@ -504,110 +460,203 @@ define ptr @{export}() {{
   %py.wide zeroinitializer
 ]
 define ptr @{export}() {{ ret ptr @py.slots }}"
-                );
+            );
+        }
+    }
+    classes(extension, &mut own)?;
+    let methods = own.methods(&extension.attached, true)?;
+    let _ = writeln!(
+        own.out,
+        "@py.attached = private global [{} x %py.method] [\n{methods}  %py.method zeroinitializer\n]",
+        extension.attached.len() + 1
+    );
+    let mut exceptions = String::new();
+    for it in &extension.exceptions {
+        let (name, docs) = (own.text(&it.name)?, own.text(&it.docs)?);
+        let _ = writeln!(exceptions, "  %py.exception {{ ptr {name}, ptr {docs} }},");
+    }
+    let _ = writeln!(
+        own.out,
+        "@py.exceptions = private constant [{} x %py.exception] [\n{exceptions}  %py.exception zeroinitializer\n]",
+        extension.exceptions.len() + 1
+    );
+    let bool = format!("{} i1", abi::extension(target, Kind::Bool));
+    for (symbol, ours) in OWN {
+        if own.imports(symbol) {
+            own.out += &ours.replace("BOOL", bool.trim_start());
+        }
+    }
+    if own.imports("mir2llvm_py_type_flags") {
+        own.out += match target.is_windows() {
+            true => FLAGS_WINDOWS,
+            false => FLAGS,
+        };
+    }
+    if own.imports("mir2llvm_py_process") {
+        own.out += match target.is_windows() {
+            true => PROCESS_WINDOWS,
+            false => PROCESS,
+        };
+    }
+    let slice = Slice::new(target)?;
+    if own.imports("mir2llvm_py_text") {
+        own.out += &slice.fill(TEXT);
+    }
+    for (ty, bytes) in NUMBERS {
+        let symbol = format!("{PREFIX}items_{ty}");
+        if own.imports(&symbol) {
+            let text = slice.fill(ITEMS).replace("SYMBOL", &symbol);
+            own.out += &text.replace("BYTES", &bytes.to_string());
+        }
+    }
+    if !extension.classes.is_empty()
+        || own.imports("mir2llvm_py_value")
+        || own.imports("mir2llvm_py_store")
+    {
+        let path = value_path(binding)?;
+        for (import, symbol) in &binding.imports {
+            let signature = &interface.imports[import];
+            let compatible = match symbol.as_str() {
+                "mir2llvm_py_store" => {
+                    matches!(&signature.parameters[..], [_, _, slot] if room_for(&slot.ty, path))
+                }
+                "mir2llvm_py_value" => {
+                    matches!(&signature.result, Type::Named { path: option, arguments, .. }
+                    if option == OPTION && matches!(&arguments[..], [it] if shared(it, path, false)))
+                }
+                "mir2llvm_py_class" => signature.parameters.len() == 3,
+                _ => true,
+            };
+            if !compatible {
+                return Err(format!("unsupported CPython {symbol} signature for {path}"));
             }
         }
-        self.classes(&mut own)?;
-        let methods = own.methods(&self.attached, true)?;
-        let _ = writeln!(
-            own.out,
-            "@py.attached = private global [{} x %py.method] [\n{methods}  %py.method zeroinitializer\n]",
-            self.attached.len() + 1
-        );
-        let mut exceptions = String::new();
-        for it in &self.exceptions {
-            let (name, docs) = (own.text(&it.name)?, own.text(&it.docs)?);
-            let _ = writeln!(exceptions, "  %py.exception {{ ptr {name}, ptr {docs} }},");
+        let mut types = Types::new(&package.program);
+        for opaque in &binding.opaque {
+            types.hide(opaque);
         }
-        let _ = writeln!(
-            own.out,
-            "@py.exceptions = private constant [{} x %py.exception] [\n{exceptions}  %py.exception zeroinitializer\n]",
-            self.exceptions.len() + 1
-        );
-        let bool = format!("{} i1", abi::extension(target, Kind::Bool));
-        for (symbol, ours) in OWN {
-            if own.imports(symbol) {
-                own.out += &ours.replace("BOOL", bool.trim_start());
-            }
-        }
-        if own.imports("mir2llvm_py_type_flags") {
-            own.out += match target.is_windows() {
-                true => FLAGS_WINDOWS,
-                false => FLAGS,
-            };
-        }
-        let slice = Slice::new(target)?;
-        if own.imports("mir2llvm_py_text") {
-            own.out += &slice.fill(TEXT);
-        }
-        for (ty, bytes) in NUMBERS {
-            let symbol = format!("{PREFIX}items_{ty}");
-            if own.imports(&symbol) {
-                let text = slice.fill(ITEMS).replace("SYMBOL", &symbol);
-                own.out += &text.replace("BYTES", &bytes.to_string());
-            }
-        }
-        if !self.classes.is_empty()
-            || own.imports("mir2llvm_py_value")
-            || own.imports("mir2llvm_py_store")
-        {
-            own.out += match abi {
-                Abi::Abi3 => DATA,
-                Abi::Abi3t => DATA_T,
-            };
-        }
-        if own.imports("mir2llvm_py_type") || own.out.contains("@mir2llvm_py_type(") {
-            own.out += match abi {
-                Abi::Abi3 => TYPE,
-                Abi::Abi3t => TYPE_T,
-            };
-        }
+        let value = types.intern(MirType::Named(path.to_owned(), vec![]));
+        let layout = types.layout(value, target.width())?;
+        let room = instance_size(layout.size, layout.align)?;
+        let data = match abi {
+            Abi::Abi3 => DATA,
+            Abi::Abi3t => DATA_T,
+        };
+        let aligned = if layout.align <= 8 {
+            "  ret ptr %at".into()
+        } else {
+            format!(
+                "  %address = ptrtoint ptr %at to i64
+  %rounded = add i64 %address, {}
+  %aligned = and i64 %rounded, -{}
+  %result = inttoptr i64 %aligned to ptr
+  ret ptr %result",
+                layout.align - 1,
+                layout.align
+            )
+        };
+        own.out += &data.replace("ALIGNED", &aligned);
         if own.imports("mir2llvm_py_class") {
-            // What a class says of the size of its instances: of all, or of its data alone, as a negative number.
             let size = match abi {
-                Abi::Abi3 => "add i32 %own, 16",
-                Abi::Abi3t => "sub i32 0, %own",
+                Abi::Abi3 => room + 16,
+                Abi::Abi3t => -room,
             };
-            own.out += &CLASS.replace("SIZE", size);
+            own.out += &CLASS.replace("SIZE", &size.to_string());
         }
-        let known = binding.imports.values();
-        let mut unknown =
-            known.filter(|it| it.starts_with(PREFIX) && !own.out.contains(&format!("@{it}(")));
-        if let Some(it) = unknown.next() {
-            return Err(format!("nothing is known as {it}"));
+        if own.imports("mir2llvm_py_store") {
+            own.out += &STORE.replace("SIZE", &layout.size.to_string());
         }
-        let data = join(&mut module.text, &own.out, target, &mut own.host);
-        let theirs = binding.imports.values();
-        own.host
-            .extend(theirs.filter(|it| !it.starts_with(PREFIX)).cloned());
-        Ok(Entry {
-            export,
-            functions: own.host,
-            data,
-            dll: target.is_windows().then(|| abi.dll()),
-        })
     }
+    if own.imports("mir2llvm_py_type") || own.out.contains("@mir2llvm_py_type(") {
+        own.out += match abi {
+            Abi::Abi3 => TYPE,
+            Abi::Abi3t => TYPE_T,
+        };
+    }
+    let known = binding.imports.values();
+    let mut unknown =
+        known.filter(|it| it.starts_with(PREFIX) && !own.out.contains(&format!("@{it}(")));
+    if let Some(it) = unknown.next() {
+        return Err(format!("nothing is known as {it}"));
+    }
+    let data = join(&mut module.text, &own.out, target, &mut own.host);
+    let theirs = binding.imports.values();
+    own.host
+        .extend(theirs.filter(|it| !it.starts_with(PREFIX)).cloned());
+    Ok(Entry {
+        export,
+        functions: own.host,
+        data,
+        dll: target.is_windows().then(|| abi.dll()),
+    })
+}
 
-    fn classes(&self, own: &mut Writer) -> Result<()> {
-        let mut table = String::new();
-        for (n, it) in self.classes.iter().enumerate() {
-            table += &own.class(n, it, self.buffer.as_deref())?;
-        }
+fn classes(extension: &Extension, own: &mut Writer) -> Result<()> {
+    let mut table = String::new();
+    for (n, it) in extension.classes.iter().enumerate() {
+        table += &own.class(n, it, extension)?;
+    }
+    let _ = writeln!(
+        own.out,
+        "@py.classes = private global [{} x %py.class] [\n{table}  %py.class zeroinitializer\n]",
+        extension.classes.len() + 1
+    );
+    if extension.classes.is_empty() {
+        return Ok(());
+    }
+    if extension.classes.iter().any(|it| it.is_base) {
+        let message = own.text("cannot subclass a reference type")?;
         let _ = writeln!(
             own.out,
-            "@py.classes = private global [{} x %py.class] [\n{table}  %py.class zeroinitializer\n]",
-            self.classes.len() + 1
+            "define internal ptr @py.sealed(ptr %cls, ptr %unused) {{
+  %error = load ptr, ptr @PyExc_TypeError, align 8
+  call void @PyErr_SetString(ptr %error, ptr {message})
+  ret ptr null
+}}"
         );
-        if self.classes.is_empty() {
-            return Ok(());
-        }
-        let end =
-            (self.end.as_deref()).ok_or("nothing drops what the instances of the classes have")?;
-        let end = own.symbol(end, &[Want::Python, Want::Room], Want::Nothing)?;
-        let end = DEALLOC.replace("END", end);
-        own.out += &end;
-        Ok(())
     }
+    if extension.classes.iter().any(|it| it.has_buffer) {
+        let path = extension
+            .release
+            .as_deref()
+            .ok_or("missing CPython bf_releasebuffer")?;
+        let release = own
+            .symbol(path, &[Want::Python, Want::Object], Want::Nothing)?
+            .to_string();
+        let _ = writeln!(
+            own.out,
+            "define internal void @py.release(ptr %it, ptr %buffer) {{
+  call void @{release}(ptr %it)
+  ret void
+}}"
+        );
+    }
+    let end =
+        (extension.end.as_deref()).ok_or("nothing drops what the instances of the classes have")?;
+    let end = own.symbol(
+        end,
+        &[Want::Python, Want::Room(value_path(own.binding)?)],
+        Want::Nothing,
+    )?;
+    let end = DEALLOC.replace("END", end);
+    own.out += &end;
+    Ok(())
+}
+
+/// Space after the header, including the largest possible bump from an eight-byte boundary.
+/// Both stable ABIs must fit PyType_Spec.basicsize, including abi3's 16-byte header.
+pub fn instance_size(size: u64, align: u64) -> Result<i32> {
+    if !align.is_power_of_two() {
+        return Err(format!("invalid CPython Value alignment {align}"));
+    }
+    size.checked_add(align.saturating_sub(8))
+        .filter(|&room| room <= (i32::MAX - 16) as u64)
+        .map(|room| room as i32)
+        .ok_or_else(|| {
+            format!(
+                "CPython Value size {size} with alignment {align} exceeds PyType_Spec.basicsize"
+            )
+        })
 }
 
 /// The start of the name of each import that this defines, and CPython has no function for.
@@ -652,7 +701,7 @@ define ptr @mir2llvm_py_type(ptr %it) alwaysinline {
 const DATA: &str = "\
 define internal ptr @py.data(ptr %it, ptr %class) alwaysinline {
   %at = getelementptr i8, ptr %it, i64 16
-  ret ptr %at
+ALIGNED
 }
 ";
 /// Without one, only CPython knows. It has to get the class that asked for the room: the instance's own, or its base if that isn't
@@ -663,12 +712,12 @@ define internal ptr @py.data(ptr %it, ptr %class) {
   %is_own = icmp eq ptr %base, @PyBaseObject_Type
   %of = select i1 %is_own, ptr %class, ptr %base
   %at = call ptr @PyObject_GetTypeData(ptr %it, ptr %of)
-  ret ptr %at
+ALIGNED
 }
 ";
 
 const CLASS: &str = "\
-define ptr @mir2llvm_py_class(i64 %n, ptr %base, i64 %size) {
+define ptr @mir2llvm_py_class(i64 %n, ptr %base) {
   %spec = alloca %py.spec, align 8
   %of = getelementptr %py.class, ptr @py.classes, i64 %n
   %name = load ptr, ptr %of, align 8
@@ -676,10 +725,8 @@ define ptr @mir2llvm_py_class(i64 %n, ptr %base, i64 %size) {
   %flags = load i32, ptr %flags.at, align 8
   %slots.at = getelementptr %py.class, ptr %of, i64 0, i32 2
   %slots = load ptr, ptr %slots.at, align 8
-  %own = trunc i64 %size to i32
-  %all = SIZE
   %is_first = icmp eq ptr %base, null
-  %bytes = select i1 %is_first, i32 %all, i32 0
+  %bytes = select i1 %is_first, i32 SIZE, i32 0
   %below = select i1 %is_first, ptr @PyBaseObject_Type, ptr %base
   store ptr %name, ptr %spec, align 8
   %a = getelementptr %py.spec, ptr %spec, i64 0, i32 1
@@ -714,6 +761,7 @@ define ptr @mir2llvm_py_known(i32 %which) alwaysinline {
     i32 7, label %import
     i32 8, label %runtime
     i32 9, label %any
+    i32 10, label %buffer
   ]
 own:
   ret ptr @_Py_NoneStruct
@@ -735,8 +783,10 @@ runtime:
   br label %exception
 any:
   br label %exception
+buffer:
+  br label %exception
 exception:
-  %at = phi ptr [ @PyExc_TypeError, %type ], [ @PyExc_OverflowError, %overflow ], [ @PyExc_IndexError, %index ], [ @PyExc_ImportError, %import ], [ @PyExc_RuntimeError, %runtime ], [ @PyExc_Exception, %any ]
+  %at = phi ptr [ @PyExc_TypeError, %type ], [ @PyExc_OverflowError, %overflow ], [ @PyExc_IndexError, %index ], [ @PyExc_ImportError, %import ], [ @PyExc_RuntimeError, %runtime ], [ @PyExc_Exception, %any ], [ @PyExc_BufferError, %buffer ]
   %class = load ptr, ptr %at, align 8
   ret ptr %class
 none:
@@ -876,24 +926,22 @@ other:
 }
 ",
     ),
-    (
-        "mir2llvm_py_store",
-        "\
+];
+
+const STORE: &str = "\
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
-define ptr @mir2llvm_py_store(ptr %class, ptr %value, i64 %size) {
+define ptr @mir2llvm_py_store(ptr %class, ptr %value) {
   %it = call ptr @PyType_GenericAlloc(ptr %class, i64 0)
   %failed = icmp eq ptr %it, null
   br i1 %failed, label %none, label %made
 made:
   %at = call ptr @py.data(ptr %it, ptr %class)
-  call void @llvm.memcpy.p0.p0.i64(ptr %at, ptr %value, i64 %size, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %at, ptr %value, i64 SIZE, i1 false)
   ret ptr %it
 none:
   ret ptr null
 }
-",
-    ),
-];
+";
 
 /// CPython has an `unsigned long` here, of 64 bits but on Windows.
 const FLAGS: &str = "\
@@ -908,6 +956,20 @@ define i64 @mir2llvm_py_type_flags(ptr %class) alwaysinline {
   %flags = call i32 @PyType_GetFlags(ptr %class)
   %wide = zext i32 %flags to i64
   ret i64 %wide
+}
+";
+
+/// The number of this process, which a fork changes. It is the C library's, as Python has it only as a method of `os`.
+const PROCESS: &str = "\
+define i32 @mir2llvm_py_process() {
+  %pid = call i32 @getpid()
+  ret i32 %pid
+}
+";
+/// No process forks there.
+const PROCESS_WINDOWS: &str = "\
+define i32 @mir2llvm_py_process() alwaysinline {
+  ret i32 1
 }
 ";
 
@@ -978,7 +1040,9 @@ define RESULT @mir2llvm_py_text(OUTptr %it) {
   %len = alloca i64, align 8
   store i64 0, ptr %len, align 8
   %start = call ptr @PyUnicode_AsUTF8AndSize(ptr %it, ptr %len)
-  %n = load i64, ptr %len, align 8
+  %raw.n = load i64, ptr %len, align 8
+  %missing = icmp eq ptr %start, null
+  %n = select i1 %missing, i64 0, i64 %raw.n
   END
 }
 ";
@@ -1017,9 +1081,10 @@ define RESULT @SYMBOL(OUTptr %buffer) {
 ";
 
 /// CPython's variables that the functions above use.
-const VARIABLES: [&str; 14] = [
+const VARIABLES: [&str; 15] = [
     "PyBaseObject_Type",
     "PyBytes_Type",
+    "PyExc_BufferError",
     "PyExc_Exception",
     "PyExc_ImportError",
     "PyExc_IndexError",
@@ -1039,6 +1104,7 @@ const HOST: &[(&str, &str, &str)] = &[
     ("PyCFunction_NewEx", "ptr", "ptr, ptr, ptr"),
     ("PyDescr_NewMethod", "ptr", "ptr, ptr"),
     ("PyErr_NewExceptionWithDoc", "ptr", "ptr, ptr, ptr, ptr"),
+    ("PyErr_SetString", "void", "ptr, ptr"),
     ("PyInterpreterState_Get", "ptr", ""),
     ("PyInterpreterState_GetID", "i64", "ptr"),
     ("PyObject_GetTypeData", "ptr", "ptr, ptr"),
@@ -1051,6 +1117,8 @@ const HOST: &[(&str, &str, &str)] = &[
     ("PyUnicode_AsUTF8AndSize", "ptr", "ptr, ptr"),
     ("Py_DecRef", "void", "ptr"),
     ("Py_TYPE", "ptr", "ptr"),
+    // Of the C library, which each process with a CPython has.
+    ("getpid", "i32", ""),
 ];
 
 /// Adds the text to the module, which may have declared what that defines, or what it only calls. The functions of CPython's in it go to

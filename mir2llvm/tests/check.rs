@@ -354,7 +354,8 @@ fn run_all(folder: &Path, jobs: Vec<Job>) -> Result<()> {
     let count = jobs.len();
     let next = Mutex::new(jobs.into_iter());
     let failed = Mutex::new(Vec::new());
-    let lanes = std::thread::available_parallelism().map_or(2, |it| (it.get() / 2).clamp(2, 24));
+    let default = std::thread::available_parallelism().map_or(2, |it| (it.get() / 2).clamp(2, 24));
+    let lanes = test_workers(default).min(count.max(1));
     std::thread::scope(|scope| {
         for _ in 0..lanes {
             scope.spawn(|| {
@@ -380,6 +381,23 @@ fn run_all(folder: &Path, jobs: Vec<Job>) -> Result<()> {
         true => Ok(()),
         false => Err(format!("failed: {}", failed.join(", "))),
     }
+}
+
+fn test_workers(default: usize) -> usize {
+    let value = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .and_then(|it| it.parse::<usize>().ok())
+            .filter(|it| *it > 0)
+    };
+    if let Some(jobs) = value("SNEK_JOBS") {
+        return jobs;
+    }
+    ["QUEST_WORKERS", "CARGO_BUILD_JOBS"]
+        .into_iter()
+        .filter_map(value)
+        .fold(default, usize::min)
+        .max(1)
 }
 
 /// Makes a variant and runs the crate's tests with it.
@@ -427,6 +445,10 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
     jobs.push(Job {
         name: "helpers".into(),
         run: Box::new(helpers),
+    });
+    jobs.push(Job {
+        name: "shifts".into(),
+        run: Box::new(shifts),
     });
     for variant in [
         tested(),
@@ -748,13 +770,14 @@ fn library(
     changes: impl Fn(&mut Foreign),
 ) -> Result<(Built, Interface, Foreign)> {
     let options = &variant.options;
-    let (mut module, interface, foreign) = bound(own, options, changes)?;
+    let (mut module, package, foreign) = bound(own, options, changes)?;
     let tables = foreign.python.as_ref().map(|tables| {
-        tables.add(
+        mir2llvm::python::add(
+            tables,
             &mut module,
             options.target,
             &foreign.binding,
-            &interface,
+            &package,
             &foreign.host,
             Abi::Abi3,
         )
@@ -774,10 +797,10 @@ fn library(
     if let Some(entry) = tables {
         // Whether each is called is what `header` checks.
         library.host.clear();
-        library.extend(entry?);
+        library.extend(entry?).map_err(|it| it.to_string())?;
     }
     let built = library.build(options, folder)?;
-    Ok((built, interface, foreign))
+    Ok((built, package.interface, foreign))
 }
 
 /// The checkout that a crate's folder in rattle/ is in.
@@ -790,18 +813,19 @@ fn bound(
     own: &Path,
     options: &Options,
     changes: impl Fn(&mut Foreign),
-) -> Result<(Module, Interface, Foreign)> {
+) -> Result<(Module, Package, Foreign)> {
     let mut foreign = kit::foreign(own)?;
     let Package { program, interface } = proof::package(own)?;
     library::check_axioms(own, &foreign.binding, &interface)?;
     changes(&mut foreign);
+    let binding = kit::checked(&foreign.binding, &program, &interface)?;
     let request = Request {
-        binding: Some(&foreign.binding),
+        binding: Some(&binding),
         interface: Some(&interface),
         ..Request::default()
     };
     let module = mir2llvm::translate(&program, &request, options)?;
-    Ok((module, interface, foreign))
+    Ok((module, Package { program, interface }, foreign))
 }
 
 /// CPython loads the library of `cpython_bytes` and makes the recorded calls again. What that calls is CPython's own.
@@ -821,7 +845,10 @@ fn python(
         &[&calls],
         folder,
         variant,
-        changes,
+        |it| {
+            cpython_model_test_exports(it);
+            changes(it);
+        },
     )
 }
 
@@ -862,7 +889,12 @@ fn header(
     std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
     let options = tested().options;
     let own = root.join("rattle").join(program);
-    let (module, _, foreign) = bound(&own, &options, changes)?;
+    let (module, _, foreign) = bound(&own, &options, |it| {
+        if program == "cpython_models" {
+            cpython_model_test_exports(it);
+        }
+        changes(it);
+    })?;
     let names: BTreeSet<&str> = foreign
         .binding
         .imports
@@ -894,6 +926,19 @@ fn header(
     }
 }
 
+/// The replay and header tests call these model helpers directly. They stay out of the manifest so
+/// `snek c --python` rejects exports that its Python tables do not consume.
+fn cpython_model_test_exports(it: &mut Foreign) {
+    it.binding.exports.insert(
+        "cpython_bytes::is_kept".into(),
+        "cpython_bytes_is_kept".into(),
+    );
+    it.binding.exports.insert(
+        "cpython_bytes::length_or".into(),
+        "cpython_bytes_length_or".into(),
+    );
+}
+
 /// How `clang` calls each of these functions of CPython's on this host, by CPython's own header.
 fn declared(names: &BTreeSet<String>, folder: &Path) -> Result<BTreeMap<String, Vec<String>>> {
     let print = "import sysconfig; print(sysconfig.get_path('include'))";
@@ -914,11 +959,19 @@ fn declared(names: &BTreeSet<String>, folder: &Path) -> Result<BTreeMap<String, 
 /// The module of `boundary_py`, which calls every import of an extension, as it is before and after its tables.
 fn tables(root: &Path, options: &Options, abi: Abi) -> Result<(String, Module, Entry)> {
     let own = root.join("rattle/boundary_py");
-    let (mut module, interface, foreign) = bound(&own, options, |_| ())?;
+    let (mut module, package, foreign) = bound(&own, options, |_| ())?;
     let before = module.text.clone();
-    let tables = foreign.python.ok_or("no tables")?;
+    let tables = foreign.python.as_ref().ok_or("no tables")?;
     let (target, binding) = (options.target, &foreign.binding);
-    let entry = tables.add(&mut module, target, binding, &interface, &foreign.host, abi)?;
+    let entry = mir2llvm::python::add(
+        tables,
+        &mut module,
+        target,
+        binding,
+        &package,
+        &foreign.host,
+        abi,
+    )?;
     Ok((before, module, entry))
 }
 
@@ -1033,7 +1086,7 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
         level: 1,
         limit: tools::LIMIT,
     };
-    library.extend(entry);
+    library.extend(entry).map_err(|it| it.to_string())?;
     let built = library.build(&options, folder)?;
     if target.is_windows() {
         let mut read = Command::new("llvm-readobj");
@@ -1054,22 +1107,24 @@ fn extension(root: &Path, folder: &Path, target: Target, abi: Abi) -> Result<Str
 fn node_abi(root: &Path, folder: &Path, target: Target) -> Result<String> {
     std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
     let own = root.join("rattle/slab_node");
-    let mut foreign = kit::foreign(&own)?;
-    let addon = foreign.node.take().ok_or("slab_node has no [c.node]")?;
+    let foreign = kit::foreign(&own)?;
+    let addon = foreign.node.as_ref().ok_or("slab_node has no [c.node]")?;
     let Package { program, interface } = proof::package(&own)?;
     let options = Options {
         target,
         facts: Facts::ALL,
         ..Options::default()
     };
+    let binding = kit::checked(&foreign.binding, &program, &interface)?;
     let request = Request {
-        binding: Some(&foreign.binding),
+        binding: Some(&binding),
         interface: Some(&interface),
         ..Request::default()
     };
     let mut module = mir2llvm::translate(&program, &request, &options)?;
     let before = module.text.clone();
-    addon.add(
+    mir2llvm::node::add(
+        addon,
         &mut module,
         target,
         &foreign.binding,
@@ -1271,6 +1326,7 @@ fn crossings(folder: &Path, runtimes: &Runtimes) -> Result<String> {
     let (mir, interface, binding) = (cases.mir(), cases.interface(), cases.binding());
     let source = folder.join("cases.c");
     std::fs::write(&source, cases.c()).map_err(|it| it.to_string())?;
+    let binding = kit::checked(&binding, &rattle_ir::parse::parse(&mir)?, &interface)?;
     let translate = |options: &Options| {
         let request = Request {
             binding: Some(&binding),
@@ -1343,7 +1399,14 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
         has_debug,
         ..Options::default()
     };
-    let exports = ["small::exclusive", "small::steps", "small::through"].map(String::from);
+    let exports = [
+        "small::constants",
+        "small::exclusive",
+        "small::saturated",
+        "small::steps",
+        "small::through",
+    ]
+    .map(String::from);
     // The table that this function gets last has it written twice, and with debug information its parameters too.
     let steps = Written {
         file: "small.rt".into(),
@@ -1365,11 +1428,16 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
     std::fs::write(&module, text).map_err(|it| it.to_string())?;
     let (source, program) = (folder.join("small.c"), folder.join("small"));
     std::fs::write(&source, include_str!("small.c")).map_err(|it| it.to_string())?;
-    let mut clang = tools::clang(options.target);
-    clang.arg(&source).arg(tools::object(&module, 3, &options)?);
-    clang.arg(runtimes.get(options.target, false)?);
-    tools::run(clang.arg("-o").arg(&program))?;
-    tools::run(&mut Command::new(&program)).map(|_| ())
+    for level in [0, 3] {
+        let mut clang = tools::clang(options.target);
+        clang
+            .arg(&source)
+            .arg(tools::object(&module, level, &options)?);
+        clang.arg(runtimes.get(options.target, false)?);
+        tools::run(clang.arg("-o").arg(&program))?;
+        tools::run(&mut Command::new(&program))?;
+    }
+    Ok(())
 }
 
 /// Has this do something with what C can call of `stops.mir`.
@@ -1391,6 +1459,11 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
     };
     let text = [
         "public_fn stops::slice {\nparameter it \"&[u32]\"\nresult \"usize\"\n}\n".to_string(),
+        "public_fn stops::flags {\nparameter it \"&[bool]\"\nresult \"usize\"\n}\n".to_string(),
+        "public_fn stops::flag {\nparameter it \"bool\"\nresult \"usize\"\n}\n".to_string(),
+        "public_fn stops::reference {\nparameter it \"&u32\"\nresult \"usize\"\n}\n".to_string(),
+        "public_type stops::Bool {\nrepr \"C\"\nfield \"value\" \"bool\" public\n}\n".to_string(),
+        "public_fn stops::invalid_bool {\nparameter it \"Bool\" \"stops::Bool\"\nresult \"usize\"\n}\n".to_string(),
         lent("lent", "&Lent"),
         lent("passed", "Lent"),
         shift("left", "u64"),
@@ -1404,6 +1477,10 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
     let interface = rattle_fixtures::interface("stops", &text.concat())?;
     let names = [
         "slice",
+        "flags",
+        "flag",
+        "reference",
+        "invalid_bool",
         "lent",
         "passed",
         "left",
@@ -1420,6 +1497,8 @@ fn with_stops<T>(then: impl FnOnce(&Request) -> Result<T>) -> Result<T> {
         borrows: ["stops::Lent".to_string()].into(),
         ..Binding::default()
     };
+    let program = rattle_ir::parse::parse(include_str!("stops.mir"))?;
+    let binding = kit::checked(&binding, &program, &interface)?;
     let request = Request {
         binding: Some(&binding),
         interface: Some(&interface),
@@ -1435,9 +1514,32 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
     let module = folder.join("module.ll");
     let text = with_stops(|it| kit::translate(include_str!("stops.mir"), it, options))?;
     std::fs::write(&module, text).map_err(|it| it.to_string())?;
+    // Exercise the actual JNI entry points with the native calling convention.
+    // None of these functions calls into the JVM.
+    let jni = with_stops(|request| {
+        let binding = Binding {
+            jni: true,
+            exports: ["slice", "flags", "flag", "reference", "invalid_bool"]
+                .map(|it| (format!("stops::{it}"), format!("Java_stops_{it}")))
+                .into(),
+            ..Binding::default()
+        };
+        let program = rattle_ir::parse::parse(include_str!("stops.mir"))?;
+        let interface = request.interface.ok_or("no interface")?;
+        let binding = kit::checked(&binding, &program, interface)?;
+        let request = Request {
+            binding: Some(&binding),
+            ..*request
+        };
+        kit::translate(include_str!("stops.mir"), &request, options)
+    })?;
+    let jni = tools::save(folder.join("jni.ll"), &jni)?;
     let (source, program) = (folder.join("stops.c"), folder.join("stops"));
     std::fs::write(&source, include_str!("stops.c")).map_err(|it| it.to_string())?;
     let mut clang = tools::clang(options.target);
+    clang
+        .arg("-DTEST_JNI")
+        .arg(tools::object(&jni, variant.level, options)?);
     clang.args(["-std=c23", "-Wall", "-Wextra", "-Werror"]);
     if options.is_sanitized {
         clang.arg("-fsanitize=address");
@@ -1451,6 +1553,27 @@ fn stops(folder: &Path, variant: &Variant, runtimes: &Runtimes) -> Result<String
     let is_quiet = ("ASAN_OPTIONS", "allocator_may_return_null=1");
     tools::run(Command::new(&program).env(is_quiet.0, is_quiet.1))?;
     let mut cases = vec![("slice", ""), ("lent", ""), ("passed", "")];
+    cases.extend(
+        [
+            "invalid_bool",
+            "bad-bit",
+            "bad-element",
+            "misaligned-slice",
+            "null-ref",
+            "misaligned-ref",
+            "jni-bit",
+            "jni-element",
+            "jni-null-slice",
+            "jni-misaligned-slice",
+            "jni-null-ref",
+            "jni-misaligned-ref",
+            "jni-null-out",
+            "jni-misaligned-out",
+            "jni-null-buffer",
+            "jni-bad-buffer",
+        ]
+        .map(|name| (name, "")),
+    );
     if options.is_checked {
         let shifts = ["left", "left-wide", "right", "right-negative"];
         cases.extend(shifts.map(|it| (it, "a fact doesn't hold")));
@@ -1565,6 +1688,50 @@ fn shuffles(folder: &Path) -> Result<String> {
         let module = folder.join(format!("module{index}.ll"));
         std::fs::write(&module, text).map_err(|it| it.to_string())?;
         tools::object(&module, 3, &options)?;
+    }
+    Ok(" (only compiled)".into())
+}
+
+/// No target's shifts of 128 bits call a function, which would be the host's `libgcc` or nobody's.
+fn shifts(folder: &Path) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let mut mir = String::new();
+    let mut exports = Vec::new();
+    for (name, ty, operator) in [
+        ("shl", "u128", "shl"),
+        ("lshr", "u128", "shr"),
+        ("ashr", "i128", "shr"),
+    ] {
+        mir += &format!(
+            "fn t::{name}(_0: {ty}, _1: u32) -> {ty} {{ let _2: {ty} _2 = {operator}.wrapping {ty} _0, _1 return _2 }}\n"
+        );
+        exports.push(format!("t::{name}"));
+    }
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    for target in Target::ALL {
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let text = kit::translate(&mir, &request, &options)?;
+        for it in [" = shl i128 ", " = lshr i128 ", " = ashr i128 "] {
+            if !text.contains(it) {
+                return Err(format!("no `{it}` for {}: {text}", target.name()));
+            }
+        }
+        for level in [0, 3] {
+            let module = tools::save(folder.join(format!("{}-{level}.ll", target.name())), &text)?;
+            let object = tools::object(&module, level, &options)?;
+            let mut nm = Command::new("llvm-nm");
+            nm.args(["--undefined-only", "--format=just-symbols"]);
+            let called = tools::run(nm.arg(&object))?;
+            if !called.trim().is_empty() {
+                return Err(format!("{} calls {called}", module.display()));
+            }
+        }
     }
     Ok(" (only compiled)".into())
 }

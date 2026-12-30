@@ -1,7 +1,7 @@
 //! What a module for wasm32 has in its text, and what is refused for it by name. `tests/web.rs` runs the modules.
 
 use super::kit;
-use mir2llvm::web::{self, Source, check_text};
+use mir2llvm::web::{self, Source};
 use mir2llvm::{Binding, Facts, Options, Request, Target, hosted};
 use rattle_ir::parse::parse;
 use std::num::NonZeroUsize;
@@ -123,7 +123,9 @@ fn a_wide_helper_stays_only_where_it_is_called() {
         .lines()
         .filter(|it| it.starts_with("define ") && !it.starts_with("define internal fastcc "))
         .collect();
-    assert_eq!(shown.len(), 10, "{shown:?}");
+    assert_eq!(shown.len(), 15, "{shown:?}");
+    assert!(text.contains("\"no-builtins\""));
+    assert!(text.contains("define hidden i128 @__muloti4(i128 %a0, i128 %a1, ptr %a2)"));
     for it in shown {
         assert!(it.starts_with("define hidden "), "{it}");
         assert!(it.contains(") #0 "), "{it}");
@@ -315,38 +317,21 @@ fn what_needs_64_bits_is_refused() {
     assert!(error.contains("`usize::BITS`"), "{error}");
 }
 
-/// MIR has just the number, so only the crate's text still says where it is from.
+/// No source files are needed to refuse a folded width-dependent constant.
 #[test]
-fn the_text_of_a_crate_shows_the_width() {
-    let refused = |text: &str, message: &str| {
-        let error = check_text("a/src/lib.rt", text).expect_err(text);
-        assert!(error.contains(message), "{text}: {error}");
-        let program = parse("fn t::f(_0: u32) -> u32 { return _0 }").expect("MIR");
-        let interface = "public_fn t::f {\nparameter x \"u32\"\nresult \"u32\"\n}\n";
-        let mut package = rattle_fixtures::package("t", interface, "").expect("a package");
-        package.program = program;
-        let texts = [("a/src/lib.rt".to_string(), text.to_string())];
-        let same = Source::new(package, vec!["t::f".into()], &texts).expect_err(text);
-        assert_eq!(same, error);
-    };
-    refused(
-        "fn f() {}\nlet a = usize::BITS;",
-        "`usize::BITS`, which Rattle's `core` has as 64 for an `usize` and an `isize` on each target, in a/src/lib.rt:2",
-    );
-    refused("isize :: BITS", "`isize::BITS`");
-    refused("<usize>::BITS", "`<usize>::BITS`");
-    refused("NonZero::<usize>::BITS", "`<usize>::BITS`");
-    // Nobody knows what these are of.
-    refused("$T::BITS", "`T::BITS`");
-    refused("Word\n    ::BITS", "`Word::BITS`");
-    refused("pub asm fn add(a: u64) -> u64 {}", "an `asm fn`");
-    for text in [
-        "u64::BITS - 1",
-        "// usize::BITS is 64",
-        "const BITS: u32 = 8; BITS",
-        "Ipv6Addr::BITS",
+fn recorded_layout_requirements_block_wasm32() {
+    for what in [
+        "usize::BITS",
+        "isize::BITS",
+        "size_of::<usize>()",
+        "align_of::<isize>()",
+        "usize::to_le_bytes",
+        "asm fn",
     ] {
-        check_text("a", text).expect(text);
+        let mut package = rattle_fixtures::package("t", "", "").expect("a package");
+        package.interface.needs_64bit.push(what.to_owned());
+        let error = Source::new(package, vec![], vec![]).expect_err(what);
+        assert!(error.contains("wasm32") && error.contains(what), "{error}");
     }
 }
 
@@ -396,7 +381,12 @@ fn what_is_for_64_bits_alone_is_refused() {
 
     let program = parse(mir).expect("MIR");
     let exports = &["t::f".to_string()];
-    let binding = Binding::default();
+    let binding = kit::checked(
+        &Binding::default(),
+        &program,
+        &rattle_ir::interface::Interface::default(),
+    );
+    let binding = binding.expect("a binding");
     let request = Request {
         exports,
         binding: Some(&binding),
@@ -424,7 +414,7 @@ fn what_javascript_could_break_is_refused() {
     let refused = |signature: &str, mir: &str, message: &str| {
         let interface = format!("public_fn t::f {{\n{signature}\n}}\n");
         let package = rattle_fixtures::package("t", &interface, mir).expect("a package");
-        let source = Source::new(package, vec!["t::f".into()], &[]).expect("a source");
+        let source = Source::new(package, vec!["t::f".into()], vec![]).expect("a source");
         let error = web::translate(&source, &options()).expect_err(message);
         assert!(error.contains(message), "{error}");
     };
@@ -459,7 +449,7 @@ fn usize_slices_are_lent_in_wasm32_memory() {
         let interface =
             format!("public_fn t::f {{\nparameter x \"{written}\"\nresult \"()\"\n}}\n");
         let package = rattle_fixtures::package("t", &interface, &mir).expect("a package");
-        let source = Source::new(package, vec!["t::f".into()], &[]).expect("a source");
+        let source = Source::new(package, vec!["t::f".into()], vec![]).expect("a source");
         web::translate(&source, &options()).expect("a wasm32 lent word slice");
     }
 }
@@ -492,7 +482,7 @@ fn each_refusal_names_its_function() {
         ),
     ] {
         let exports = vec![format!("boundary::{export}")];
-        let source = Source::new(own.package.clone(), exports, &[]).expect("a source");
+        let source = Source::new(own.package.clone(), exports, vec![]).expect("a source");
         let error = web::translate(&source, &options()).expect_err(export);
         assert!(error.contains(message), "{export}: {error}");
     }

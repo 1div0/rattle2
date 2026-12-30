@@ -248,13 +248,13 @@ impl<'a> Base<'a> {
             }
         };
         let repo = tree.repo()?;
-        let root = &repo.root;
+        let root = repo.root.clone();
         self.tree = Some(tree);
         let mut costs = Costs::new();
-        if has(root, package, target) {
-            upstream::prepare(root, &repo.manifest()?, harness)
+        if has(&root, package, target) {
+            upstream::prepare(&root, &repo.manifest()?, harness)
                 .with_context(|| format!("can't build {}", self.commit))?;
-            let there = Swole::new(root, package, target, self.by_clock);
+            let there = Swole::new(&root, package, target, self.by_clock);
             let there = there.with_context(|| format!("{package} of {}", self.commit))?;
             let known = names.iter().copied().filter(|it| there.names.contains(it));
             costs = there.costs(&known.collect())?;
@@ -281,7 +281,7 @@ pub(super) fn harness<'a>(crates: &[(&str, &'a snek::manifest::Bench)]) -> Resul
 }
 
 /// Gets the MIR that a commit's builds read, which has the hashes that it says.
-/// When an older commit predates `mir_url` in `snek.toml`, falls back to the current checkout's `mir_url`.
+/// When an older commit predates `mir-url` in `snek.toml`, falls back to the current checkout's `mir-url`.
 pub(super) fn fetch_mir(repo: &Repo, fallback_mir_url: Option<&str>) -> Result<()> {
     let manifest = repo.manifest()?;
     let folders = crate::programs(&manifest, &[])?;

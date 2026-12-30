@@ -169,7 +169,7 @@ fn recording_checks_the_checkout_and_host_before_writing() {
     it.write(
         "snek.toml",
         &format!(
-            "crates_dir = 'proofs/rt'\n{}",
+            "crates-dir = 'proofs/rt'\n{}",
             it.read("snek.toml").unwrap()
         ),
     );

@@ -81,28 +81,37 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
     let (host, rustc) = cli::host(&environment, words.wants_armv7())?;
     let chosen = words.choose(&host, &environment)?;
     let repo = Repo::find()?;
-    let cpus = thread::available_parallelism()?.get();
+    let cpus = crate::jobs::workers(thread::available_parallelism()?.get())?;
     let scratch = Scratch::new(&repo.root, cpus)?;
     scratch.join(&mut environment);
     let folder: PathBuf = scratch.folder.clone();
     let processes = Processes::new(environment, move || scratch::remove(&folder))?;
-    let checkout = Checkout::open(repo, &processes)?;
+    let debug = words
+        .allow_stale_mir
+        .then(|| scratch.folder.join("workspace"));
+    let checkout = Checkout::open(&repo, &processes, debug)?;
+    let packages = deciding::packages(&checkout, &words.crates)?;
+    let programs = checkout.programs(&packages)?;
+    if !words.allow_stale_mir {
+        crate::glue::stage_for_names(&repo, &checkout.manifest, &programs)?;
+        crate::ensure_named_fresh(&repo, &checkout.manifest, &programs)?;
+    }
     let passes = Passes::new(
         caches.join("snek/tests"),
-        words.no_cache,
+        words.no_cache || words.allow_stale_mir,
         &checkout,
         &processes,
         &rustc,
         miri::version(&processes, &checkout.root, &chosen.targets)?,
     )?;
     // With more, they slow each other down, and all take a third more CPU time.
-    let translators = cpus.div_euclid(4).max(2);
+    let translators = cpus.div_euclid(4).max(1).min(cpus);
     let tester = Tester {
         checkout: &checkout,
         processes: &processes,
         scratch: &scratch,
         is_arm_linux: host.arch == "aarch64" && host.os == "linux",
-        lanes: cpus.div_euclid(8).max(2),
+        lanes: cpus.div_euclid(8).max(1).min(cpus),
     };
     if !chosen.skipped.is_empty() {
         let skipped = chosen
@@ -116,7 +125,6 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
             skipped.collect::<String>()
         );
     }
-    let packages = deciding::packages(&checkout, &words.crates)?;
     let mut jobs = Vec::new();
     for it in &chosen.targets {
         let parts = deciding::parts(&checkout, it, &packages)?;
@@ -153,7 +161,7 @@ pub fn run(words: &Words, caches: &Path, limits: Limits) -> Result<ExitCode> {
         if jobs.iter().any(|it| it.0.is_for_size() == is_for_size) {
             written.insert(
                 is_for_size,
-                checkout.translate(is_for_size, translators, &packages, limits)?,
+                checkout.translate(is_for_size, translators, &programs, limits)?,
             );
         }
     }

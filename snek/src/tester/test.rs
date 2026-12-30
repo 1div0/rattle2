@@ -49,6 +49,7 @@ fn checkout() -> (TempDir, PathBuf) {
         ("mir2rs/src/lib.rs", ""),
         ("rattle-ir/src/proof.rs", ""),
         ("rattle-lower/src/library.rs", ""),
+        ("snek-manifest/src/lib.rs", ""),
         ("rattle/low/snek.toml", "[rs]\nexports = ['p::f']\n"),
         ("rattle/low/mir/calls.txt", "1"),
         ("README.md", ""),
@@ -92,6 +93,7 @@ fn embedded_rattle_paths(root: &Path) -> BTreeSet<String> {
         "mir2rs-rt",
         "rattle-ir",
         "rattle-lower",
+        "snek-manifest",
         "record",
         "snek",
     ] {
@@ -156,7 +158,7 @@ impl Keys {
     }
 
     fn open(&self) -> Checkout {
-        Checkout::open(Repo::at(self.root.clone()).unwrap(), &self.processes).unwrap()
+        Checkout::open(&Repo::at(self.root.clone()).unwrap(), &self.processes, None).unwrap()
     }
 
     fn of(&self, name: &str) -> Digest {
@@ -222,6 +224,7 @@ fn all_that_a_test_depends_on_is_in_its_key() {
         "generated/low/src/lib.rs",
         "generated/build.rs",
         "rattle-lower/src/library.rs",
+        "snek-manifest/src/lib.rs",
         "rattle/low/mir/calls.txt",
     ] {
         fs::write(root.join(file), "// changed").unwrap();
@@ -326,7 +329,7 @@ fn said(built: &mut Built, checkout: &Checkout, name: &str, file: &Path, out: &P
 fn what_rustc_read_has_to_be_in_the_key() {
     let (_folder, root) = checkout();
     let processes = processes(&[]);
-    let checkout = Checkout::open(Repo::at(root.clone()).unwrap(), &processes).unwrap();
+    let checkout = Checkout::open(&Repo::at(root.clone()).unwrap(), &processes, None).unwrap();
     let made = root.join(".tmp/target");
     let out = made.join("out");
     fs::create_dir_all(&out).unwrap();
@@ -391,6 +394,7 @@ fn the_text_of_what_decides_is_in_each_key() {
     known.extend([
         "tester.rs",
         "tester/cli.rs",
+        "tester/debug_build.rs",
         "tester/process.rs",
         "tester/scratch.rs",
         "unix.rs",
@@ -418,7 +422,7 @@ fn the_text_of_what_decides_is_in_each_key() {
         }
     }
     let mut all = vec![
-        "digest.rs".to_owned(),
+        "../../snek-manifest/src/digest.rs".to_owned(),
         "testing.rs".to_owned(),
         "tester.rs".to_owned(),
         "unix.rs".to_owned(),
@@ -428,6 +432,7 @@ fn the_text_of_what_decides_is_in_each_key() {
     let excluded = [
         "tester.rs",
         "tester/cli.rs",
+        "tester/debug_build.rs",
         "tester/process.rs",
         "tester/scratch.rs",
         "unix.rs",
@@ -522,7 +527,16 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
     assert_eq!(run_snek, ["crates"]);
     // These build or translate all programs.
     read_all_mir.sort_unstable();
-    assert_eq!(read_all_mir, ["clippy", "crates", "emit"]);
+    assert_eq!(
+        read_all_mir,
+        [
+            "clippy",
+            "crates",
+            "emit",
+            "mir2llvm-tv",
+            "mir2llvm-tv-heavy"
+        ]
+    );
     // So do these, or they run `snek`, which reads the manifest of every crate, or look for each crate that has a lock.
     read_all_manifests.sort_unstable();
     let expected = [
@@ -532,6 +546,8 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi",
         "ffi-release-consume",
         "ffi-release-reproduce",
+        "mir2llvm-tv",
+        "mir2llvm-tv-heavy",
         "plans-standing",
         "snek-ffi",
         "snek-ffi-c",
@@ -552,7 +568,10 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi-release-consume",
         "ffi-release-reproduce",
         "mir2llvm",
+        "mir2llvm-fuzz",
+        "mir2llvm-fuzz-rt",
         "mir2llvm-tv",
+        "mir2llvm-tv-heavy",
         "mir2llvm-web",
         "plans",
         "plans-standing",
@@ -561,6 +580,7 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "snek-ffi-kotlin",
         "snek-ffi-libraries",
         "snek-ffi-python",
+        "snek-tv",
         "tools",
     ];
     assert_eq!(read_the_flake, expected);
@@ -625,6 +645,8 @@ fn only_what_can_change_an_answer_is_a_setting() {
         ("CARGO_TARGET_DIR", "/t"),
         ("CARGO_TARGET_X_LINKER", "ld"),
         ("ASAN_OPTIONS", "detect_leaks=1"),
+        ("SNEK_JOBS", "1"),
+        ("QUEST_WORKERS", "128"),
         ("HOME", "/here"),
         ("TMPDIR", "/t"),
     ]
@@ -689,6 +711,25 @@ fn each_answer_is_at_its_place() {
         Ok(())
     });
     assert_eq!(failed.unwrap_err().to_string(), "no 50");
+}
+
+#[test]
+fn a_run_reuses_its_busy_cargo_directory() {
+    let folder = TempDir::new().unwrap();
+    let scratch = Scratch::new(folder.path(), 1).unwrap();
+    let first = scratch.target("no-avx2-fma").unwrap();
+    let persistent = first.folder.clone();
+    let other = Scratch::new(folder.path(), 1).unwrap();
+    let private = other.target("no-avx2-fma").unwrap();
+    assert!(private.folder.starts_with(&other.folder));
+    drop(other);
+    assert!(!private.folder.exists());
+    let second = std::thread::scope(|scope| {
+        let waiter = scope.spawn(|| scratch.target("no-avx2-fma").unwrap());
+        drop(first);
+        waiter.join().unwrap()
+    });
+    assert_eq!(second.folder, persistent);
 }
 
 #[test]
@@ -833,6 +874,7 @@ fn strict_targets_require_the_probe_the_runner_and_all_named_group_members() {
             crates: vec![],
             cargo: vec![],
             no_cache: false,
+            allow_stale_mir: false,
         };
         let env = Environment::new();
         let error = words.choose(&arm, &env).unwrap_err().to_string();
@@ -853,7 +895,7 @@ fn thirty_two_bit_execution_is_an_opt_in_or_an_explicit_selection() -> Result<()
                 "[rs]\nexports = ['low::f']\ntargets = ['host', 'wasm32', 'armv7']\ntest-32bit = {opt_in}"
             ),
         )?;
-        let checkout = Checkout::open(Repo::at(root.clone())?, &processes)?;
+        let checkout = Checkout::open(&Repo::at(root.clone())?, &processes, None)?;
         for name in ["wasm32", "armv7"] {
             let host = Host {
                 arch: "aarch64",

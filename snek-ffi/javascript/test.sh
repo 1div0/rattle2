@@ -5,7 +5,7 @@
 # proved: `--check` refuses MIR of others than `snek ffi` writes now. Then
 # Node, Bun and Deno:
 # - make each call that Rattle's interpreter recorded, by the public API, and compare the answers (replay.mjs),
-# - use all that wrongly (misuse.mjs), also on other threads,
+# - use all that wrongly (misuse.mjs), also on other threads, and load an addon of another ABI (handshake.mjs),
 # - borrow values of `kept` that borrow, end them in each order, and lose them to the collector (kept.mjs),
 # - run consumer.ts, which `tsc --strict` compiles against each package, and against that of `snek js`, whose answer has to be the same.
 #
@@ -57,17 +57,11 @@ package() {
 			>"$out/$it/node_modules/$1/package.json"
 	done
 }
-library() {
-	local made=$out/library/$1/$2
-	shift 2
-	nix/with-llvm.sh rattle/snek.sh c "$it" "$@" --out "$made"
-}
 native() {
-	local it=$1_node
-	library "$1" node --name "$1" --node
-	library "$1" asan --name "$1" --node --sanitize --level 1
-	cp "$out/library/$1/node/$1.node" "$out/node/node_modules/$1/"
-	cp "$out/library/$1/asan/$1.node" "$out/asan/node_modules/$1/"
+	local made=$out/library/$1/$2 flags=()
+	if [ "$2" = asan ]; then flags=(--sanitize --level 1); fi
+	nix/with-llvm.sh rattle/snek.sh c "$1_node" --name "$1" --node "${flags[@]}" --out "$made"
+	cp "$made/$1.node" "$out/$2/node_modules/$1/"
 }
 engines() {
 	nix build --no-link --print-out-paths "$PWD#deno" >"$out/engines"
@@ -83,7 +77,7 @@ print(json.dumps({sys.argv[2]: [it.rsplit("::", 1)[1] for it in rs["interpreted"
 }
 cases
 together "package slab" "package moq_wire" "package kept"
-together "native slab" "native moq_wire" "native kept" engines
+together "native slab "{node,asan} "native moq_wire "{node,asan} "native kept "{node,asan} engines
 {
 	read -r deno
 } <"$out/engines"

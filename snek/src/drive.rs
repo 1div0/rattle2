@@ -1,5 +1,6 @@
 //! Runs a plan: starts what the session says, each step on a thread that waits for its sandbox.
 
+use crate::heavy::HeavySlots;
 #[cfg(feature = "llvm")]
 use crate::hosted_llvm;
 #[cfg(feature = "llvm")]
@@ -32,11 +33,12 @@ use tempfile::NamedTempFile;
 #[cfg(all(test, feature = "llvm"))]
 mod test;
 
-/// How many of the heaviest steps may run at once, as in `rattle/steps.py`. The largest theorems take 8 GB.
+/// How many of the heaviest steps may run at once, as in `rattle/steps.py`. The largest theorem takes 8.1 GiB, as [`crate::heavy`]
+/// measured.
 pub const JOBS: usize = 5;
 
 /// How much of [`BUDGET`] a theorem takes.
-const HEAVY: usize = 4;
+pub const HEAVY: usize = 4;
 
 /// What the steps that run at once may weigh together.
 pub const BUDGET: usize = JOBS * HEAVY;
@@ -66,7 +68,7 @@ enum Event {
     Ended(StepId, Ended, String, u8),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ExecutionContext<'a> {
     repo: &'a Repo,
     store: &'a Store,
@@ -77,6 +79,7 @@ struct ExecutionContext<'a> {
     hosted: Option<&'a Builder>,
     #[cfg(feature = "llvm")]
     policy: Policy,
+    heavy: Result<HeavySlots, String>,
 }
 
 /// Runs all that the session wants. Each step's progress goes to stderr.
@@ -108,6 +111,7 @@ pub fn run(
         hosted,
         #[cfg(feature = "llvm")]
         policy: session.policy(),
+        heavy: HeavySlots::new(store.cache_root(), JOBS).map_err(|it| format!("{it:#}")),
     };
     thread::scope(|scope| {
         // The threads that look steps up end when this does.
@@ -136,6 +140,7 @@ pub fn run(
                     _ => return,
                 };
                 let sender = sender.clone();
+                let context = context.clone();
                 scope.spawn(move || {
                     let (ended, text, status) = match plan.step(id) {
                         Some(step) => execute(step, &resolved, &context),
@@ -174,7 +179,17 @@ fn execute(
     context: &ExecutionContext<'_>,
 ) -> (Ended, String, u8) {
     let start = Instant::now();
-    let done = try_execute(step, resolved, context);
+    let done = if weight(step) >= HEAVY {
+        match context.heavy.as_ref() {
+            Err(error) => Err(anyhow::anyhow!(error.clone())),
+            Ok(pool) => match pool.acquire() {
+                Ok(_slot) => try_execute(step, resolved, context),
+                Err(error) => Err(error),
+            },
+        }
+    } else {
+        try_execute(step, resolved, context)
+    };
     let (word, ended, text, status) = match done {
         Ok((status, outputs, text)) if status == 0 => {
             ("passed", Ended::Passed(outputs), text, status)

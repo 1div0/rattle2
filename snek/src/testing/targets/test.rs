@@ -117,6 +117,21 @@ fn a_crate_is_tested_where_its_file_says_and_one_without_a_file_everywhere() {
 }
 
 #[test]
+fn cargo_targets_keep_parallel_directories_and_share_simd_fallbacks() {
+    let targets = all(&host("x86_64", "linux"));
+    for name in ["no-avx2", "no-fma"] {
+        assert!(targets.iter().any(|target| target.name == name));
+    }
+    for target in targets {
+        if target.name == "no-avx2" || target.name == "no-fma" {
+            assert_eq!(target.cargo_dir_name(), "no-avx2-fma");
+        } else {
+            assert_eq!(target.cargo_dir_name(), target.name);
+        }
+    }
+}
+
+#[test]
 fn a_crate_that_only_a_file_knows_is_an_error() {
     let debug = all(&host("x86_64", "linux")).remove(0);
     let mut fewer = members(&[]);

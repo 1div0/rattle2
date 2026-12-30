@@ -13,7 +13,6 @@
 
 mod affected;
 pub mod baseline;
-mod binding;
 mod bundle;
 #[cfg(feature = "llvm")]
 mod c;
@@ -27,10 +26,12 @@ mod external;
 #[cfg(feature = "ffi")]
 mod ffi;
 mod glue;
+mod heavy;
 #[cfg(feature = "llvm")]
 mod hosted_llvm;
 mod http;
 mod image;
+mod jobs;
 #[cfg(feature = "llvm")]
 mod js;
 mod lines;
@@ -57,6 +58,8 @@ mod test;
 #[cfg(all(unix, feature = "rs"))]
 mod tester;
 mod toolchain;
+#[cfg(feature = "tv")]
+mod tv;
 #[cfg(unix)]
 mod unix;
 mod upstream;
@@ -84,6 +87,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use external::Externals;
 use mir::{Mirs, Named, Releases};
 use older::Older;
+use rattle_ir::modules::needs_image;
 use rattle_ir::pkg::{self, Package};
 use repo::{Reader, Repo};
 use report::{Failure, Line, Note, Outcome};
@@ -95,7 +99,6 @@ use snek::cases::{self, Case};
 use snek::explain::{self, Record, Was};
 use snek::ledger::{self, Standing, Target};
 use snek::manifest::{Manifest, name_of};
-use snek::modules::needs_image;
 use snek::plan::{Aim, Claim, Crate, Kind, Level, Logic, Mode, Plan, Printing, StepId, Tools};
 use snek::session::{Policy, Session, State, Toolchain};
 use snek::{answers, goals};
@@ -118,7 +121,7 @@ const VERSION: &str = match option_env!("SNEK_VERSION") {
 /// Checks and proves crates of Rattle.
 ///
 /// A repository has a snek.toml at its root, which names its `repository` on GitHub, and its crates in rattle/ or in the folder
-/// that is the `crates_dir` there.
+/// that is the `crates-dir` there.
 ///
 /// A CRATE is the name of one with a snek.toml in that folder, which brings the crates that it uses. Or it is a path with a `/`
 /// in it. Folders that all have a snek.toml each bring their own crates too. If one has none, or if the command is only about the
@@ -138,6 +141,9 @@ struct Cli {
 /// What the cache keeps between periodic collections.
 #[derive(Args)]
 struct Keep {
+    /// Bound concurrent proof and translation work. The environment form is SNEK_JOBS.
+    #[arg(long, global = true, value_name = "N", env = "SNEK_JOBS")]
+    jobs: Option<NonZero<usize>>,
     /// Delete what no run used for this many days from the cache
     #[arg(
         long,
@@ -156,6 +162,12 @@ struct Keep {
         default_value_t = 20
     )]
     cache_gb: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct O3Options {
+    pub(crate) notes: bool,
+    pub(crate) no_fallback: bool,
 }
 
 impl Keep {
@@ -218,6 +230,12 @@ enum Task {
         /// The same, and as fast as Rattle can make it
         #[arg(long, group = "mode")]
         o3: bool,
+        /// Print functions that Rattle's O3 optimizer declines
+        #[arg(long, requires = "o3")]
+        notes: bool,
+        /// Refuse Rattle's O3 fallback path
+        #[arg(long, requires = "o3")]
+        no_fallback: bool,
         /// Prove the last crate, a library, with its #[test] functions, and run them
         #[arg(long, group = "mode")]
         tests: bool,
@@ -327,8 +345,10 @@ enum Task {
     },
     /// Get the pinned Rattle and its proven standard library, and bootstrap the native runner on x86-64 Linux
     ///
-    /// That is 450 MB over public HTTPS. x86-64 and ARM64 Linux prove with them.
+    /// That is 450 MB over public HTTPS. x86-64 Linux, ARM64 Linux and ARM64 macOS prove with them.
     Toolchain {
+        #[command(flatten)]
+        selection: Selection,
         /// Get nothing, and exit with 0 if this `snek` proves on this host, or with 1 if not. This needs no repository
         #[arg(long)]
         can_prove: bool,
@@ -374,6 +394,9 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
+    /// Validate LLVM IR against the MIR of [rs] exports with Z3 and Bitwuzla, before optimization
+    #[cfg(feature = "tv")]
+    Tv(tv::Task),
     /// Plan and bump the next release of a Cargo workspace
     ///
     /// The `[release]` of the snek.toml at the repository's root has its ceilings, groups and hooks. All of this is tested, and no
@@ -386,8 +409,40 @@ enum Task {
     Cache(cmd::cache::Cache),
 }
 
+#[derive(Args, Default)]
+struct Selection {
+    /// Bootstrap with Rust. On x86-64 Linux this isolates receipts and forbids publication.
+    #[arg(long, conflicts_with = "runner")]
+    unsafe_rust_runner: bool,
+    /// Use this host's runner executable. Native publication requires the installed digest.
+    #[arg(long, value_name = "PATH")]
+    runner: Option<PathBuf>,
+}
+
+impl Selection {
+    fn unverified(&self, native: bool) -> Option<&'static str> {
+        (native && self.unsafe_rust_runner).then_some("unverified (x86-64 rust override)")
+    }
+
+    fn root(&self, cache: &Path, native: bool, publish: bool) -> Result<PathBuf> {
+        if self.unverified(native).is_some() {
+            ensure!(
+                !publish,
+                "--unsafe-rust-runner refuses --write and --upload on x86-64 Linux"
+            );
+            return Ok(cache.join("unsafe-rust-runner"));
+        }
+        if native && self.runner.is_some() && !publish {
+            return Ok(cache.join("custom-runner"));
+        }
+        Ok(cache.to_owned())
+    }
+}
+
 #[derive(Args)]
 struct Chosen {
+    #[command(flatten)]
+    selection: Selection,
     #[arg(value_name = "CRATE")]
     crates: Vec<String>,
     /// Print everything as JSON
@@ -423,6 +478,17 @@ struct Kept {
     outdated: BTreeSet<String>,
 }
 
+#[derive(Debug)]
+struct Undeclared(String);
+
+impl std::fmt::Display for Undeclared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Undeclared {}
+
 /// All that a command needs of this checkout and host.
 struct Host {
     repo: Repo,
@@ -439,6 +505,7 @@ struct Host {
     /// What decides instead of this, if it is there.
     runner: Option<Program>,
     toolchain: Toolchain,
+    budget: usize,
     logic: Logic,
     tools: Tools,
     #[cfg(feature = "llvm")]
@@ -489,20 +556,26 @@ impl Host {
 
     /// The same for this checkout, or for a commit's files.
     fn at(repo: Repo) -> Result<Self> {
-        Host::with(repo, Policy::Reuse)
+        Host::with(repo, Policy::Reuse, &Selection::default(), false)
     }
 
     /// The same for steps with this policy. With `OnlyLook`, none can run.
-    fn with(repo: Repo, policy: Policy) -> Result<Self> {
+    fn with(repo: Repo, policy: Policy, selection: &Selection, publish: bool) -> Result<Self> {
         ensure!(
             can_prove(),
-            "this `snek` can't run the pinned Rattle on this host. x86-64 and ARM64 Linux can, the latter with the `llvm` feature"
+            "this `snek` can't run the pinned Rattle on this host. x86-64 Linux, ARM64 Linux and ARM64 macOS can with the `llvm` feature"
         );
         let manifest = repo.manifest()?;
         let caches = caches()?;
         let pins = Repo::pins(manifest.root(), &caches)?;
-        let store = Store::open(&caches.join("snek"), SystemTime::now())?;
+        let root = selection.root(&caches.join("snek"), is_native(), publish)?;
+        let store = Store::open(&root, SystemTime::now())?;
         store.toolchain(&pins.commit)?;
+        // A run with a cache of its own still uses the toolchain in this one, which a cleanup would else take from it.
+        let shared = caches.join("snek");
+        if root != shared {
+            Store::open(&shared, SystemTime::now())?.toolchain(&pins.commit)?;
+        }
         ensure!(
             toolchain::is_here(&pins),
             "the pinned Rattle isn't here; run `snek toolchain`"
@@ -520,9 +593,26 @@ impl Host {
         let need_image_tools = manifest
             .crates()
             .any(|folder| manifest.foreign(folder).is_some());
-        let sandbox = Sandbox::new_with_images(&caches, &pins, need_image_tools)?;
-        let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
+        let budget = jobs::proof_budget(drive::HEAVY, drive::BUDGET)?;
+        let sandbox =
+            Sandbox::new_with_images(&caches, &pins, need_image_tools, jobs::interpreter_cores()?)?;
+        let runner = Program::open(
+            &repo,
+            &store,
+            &sandbox,
+            &pins,
+            policy == Policy::OnlyLook,
+            selection,
+            publish,
+        )?;
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
+        match (&runner, policy) {
+            // Nothing runs, so a file with the same stamp does, as for the compiler.
+            (_, Policy::OnlyLook) => toolchain::verify_files(&pins, &pins.stdlib, Some(&seen))?,
+            // It hashes all of them itself.
+            (Some(_), _) => {}
+            (None, _) => toolchain::verify_files(&pins, &pins.stdlib, None)?,
+        }
         let compiler = match (&runner, policy) {
             // It hashes that itself, and refuses to do anything if this isn't what it gets. `drive_here` does without it.
             (_, Policy::OnlyLook) => repo::looked(&compiler, &seen)?,
@@ -545,8 +635,8 @@ impl Host {
         Ok(Host {
             manifest,
             externals,
-            mirs: Mirs::new(&caches.join("snek"), mir::Kind::Mir),
-            lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
+            mirs: Mirs::new(&root, mir::Kind::Mir),
+            lines: Mirs::new(&root, mir::Kind::Lines),
             logic: repo::logic(&pins)?,
             tools: repo::tools(&pins, &store)?,
             out: None,
@@ -556,9 +646,14 @@ impl Host {
             sandbox,
             runner,
             toolchain,
+            budget,
             #[cfg(feature = "llvm")]
             hosted,
         })
+    }
+
+    fn budget(&self) -> usize {
+        self.budget
     }
 
     fn crates(&self) -> Crates<'_> {
@@ -634,17 +729,16 @@ impl Host {
             && it.mir().is_some()
             && !c.imports.is_empty()
         {
-            // Without one, the comparison says what belongs there.
             let path = self
                 .repo
                 .root
                 .join(folder)
                 .join(rattle_lower::binding::AXIOMS);
-            let list = if path.exists() {
-                fs::read(path)?
-            } else {
-                Vec::new()
-            };
+            // A proof of it says what belongs there.
+            if !path.exists() {
+                return Ok(Standing::rejected());
+            }
+            let list = fs::read(path)?;
             let axioms = c.imports.keys().cloned().collect();
             return Ok(standing.with_imports(axioms, snek::Digest::of(&list)));
         }
@@ -659,6 +753,78 @@ impl Host {
         Ok(standing.named(&list)?)
     }
 
+    /// What is known of a crate, with what its Rust is worth beside its MIR.
+    fn line(
+        &self,
+        folder: String,
+        target: Option<Target>,
+        settled: Result<Standing, ledger::LedgerRejection>,
+    ) -> Line {
+        let ours = self.repo.inside(&folder);
+        let rs = ours.and_then(|it| self.manifest.rs(it));
+        let has_stand_ins = rs.is_some_and(|it| !it.stand_ins.is_empty());
+        Line::new(folder, target, settled).with_rust(has_stand_ins)
+    }
+
+    /// Whether the translation of this folder's program takes contracts as given that its proof doesn't show, or could run what is only
+    /// for proofs.
+    fn has_contracts(&self, folder: &str) -> bool {
+        let own = self.repo.folder(folder);
+        let chain = self.manifest.chain(folder).unwrap_or_default();
+        self.manifest.c(folder).is_some_and(|it| {
+            !it.imports.is_empty() || own.join(rattle_lower::binding::AXIOMS).exists()
+        }) || self.manifest.rs(folder).is_some_and(|it| {
+            !it.stand_ins.is_empty() || own.join(rattle_lower::stand_ins::AXIOMS).exists()
+        }) || chain.iter().any(|it| self.manifest.is_model_only(it))
+    }
+
+    /// Compares those contracts with the files of axioms beside the program, whose package was just printed.
+    fn check_contracts(&self, folder: &str, package: Package) -> Result<()> {
+        let own = self.repo.folder(folder);
+        let models = self.manifest.model_only();
+        let checked = if let Some(c) = self.manifest.c(folder) {
+            rattle_lower::binding::Binding::from(c)
+                .verify(&own, &package.program, &package.interface)
+                .and_then(|binding| {
+                    let exports: Vec<_> = c.exports.keys().cloned().collect();
+                    rattle_lower::stand_ins::check_models(
+                        &package,
+                        Some(&binding),
+                        &exports,
+                        &models,
+                    )
+                })
+        } else if self.manifest.rs(folder).is_some() {
+            rattle_lower::library::Library::check(&own, package, models)
+        } else {
+            let js = self.manifest.js(folder).map(|it| &it.exports);
+            let exports: Vec<_> = js.into_iter().flat_map(|it| it.keys().cloned()).collect();
+            rattle_lower::stand_ins::check_models(&package, None, &exports, &models)
+        };
+        checked.map_err(|it| anyhow::anyhow!("{}: {it}", self.repo.path(folder)))
+    }
+
+    /// The same for a run that keeps nothing else of the program.
+    fn check_printed(&self, session: &Session<'_>, folder: &str) -> Result<()> {
+        let path = self.repo.path(folder);
+        let printed = session.plan().aims().iter().find_map(|it| match &it.claim {
+            Claim::Answered { printed, .. } if it.folder == path => Some((it, printed)),
+            _ => None,
+        });
+        let (aim, (step, name)) = printed.with_context(|| {
+            format!("{path} takes contracts as given, and nothing here prints its MIR to compare them with")
+        })?;
+        // What failed is in the outcome.
+        if ledger::settle(session, aim)? != Standing::Answered {
+            return Ok(());
+        }
+        let outputs = session.outputs(*step).and_then(|it| it.get(name));
+        let digest = outputs.with_context(|| format!("{name} is gone"))?;
+        let package = Package::read(&fs::read(self.store.file(*digest)?)?)
+            .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
+        self.check_contracts(folder, package)
+    }
+
     /// The crates of these chains that Git doesn't have whole.
     fn generated<'a>(&'a self, chains: impl IntoIterator<Item = &'a Chain>) -> BTreeSet<&'a str> {
         let folders = chains.into_iter().flat_map(|it| &it.folders);
@@ -666,49 +832,30 @@ impl Host {
         glue::among(&self.manifest, ours)
     }
 
-    /// Leaves out the programs that call foreign code and don't say which, each with a note. They get no verdict.
-    fn without_images(&self, chains: Vec<Chain>) -> Result<(Vec<Chain>, Vec<Note>)> {
-        let (mut known, mut kept, mut notes) = (BTreeMap::new(), Vec::new(), Vec::new());
-        for chain in chains {
-            // What `snek ffi` writes needs none, and may not be there yet.
-            if !self.generated([&chain]).is_empty() {
-                kept.push(chain);
-                continue;
-            }
-            let crates = self.read(&chain, &mut known)?;
-            let is_program = crates
-                .last()
-                .is_some_and(|it| it.files.contains_key("src/main.rt"));
-            match crates.last() {
-                Some(last)
-                    if is_program
-                        && self.declared(&chain).is_none()
-                        && self.need_image(&crates)? =>
+    /// Check the same snapshot the planner reads, including generated crates. A dependency's
+    /// program-only sources are absent when it is used as a library.
+    fn undeclared(&self, crates: &[Crate]) -> Result<Option<String>> {
+        let Some((last, libraries)) = crates.split_last() else {
+            return Ok(None);
+        };
+        if !last.files.contains_key("src/main.rt") {
+            return Ok(None);
+        }
+        for one in libraries.iter().chain([last]).filter(|it| it.is_foreign) {
+            for (path, digest) in &one.files {
+                if path.starts_with("src/")
+                    && (one.folder == last.folder || !one.of_program.contains(path))
+                    && needs_image(&fs::read(self.store.file(*digest)?)?)
                 {
-                    let why =
-                        "not proved: it calls foreign code, and its snek.toml has no [foreign]\n";
-                    notes.push(Note {
-                        step: last.name().to_owned(),
-                        text: why.to_owned(),
-                    });
-                }
-                _ => kept.push(chain),
-            }
-        }
-        Ok((kept, notes))
-    }
-
-    /// Whether any of these may call C or Rust. One that only declares functions of Rattle's own needs no image, as the verdict of a
-    /// program refuses each that no crate has a body for.
-    fn need_image(&self, crates: &[Crate]) -> Result<bool> {
-        for it in crates.iter().filter(|it| it.is_foreign) {
-            for (_, digest) in it.files.iter().filter(|it| it.0.starts_with("src/")) {
-                if needs_image(&fs::read(self.store.file(*digest)?)?) {
-                    return Ok(true);
+                    return Ok(Some(format!(
+                        "{} calls foreign code in {}/{path}, but its snek.toml has no [foreign] image",
+                        last.name(),
+                        one.folder
+                    )));
                 }
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// Reads a chain for steps that may run.
@@ -793,10 +940,12 @@ impl Host {
                 wanted.push((last.folder.clone(), *target, plan.newest()));
             }
         }
-        if self.runner.as_ref().is_some_and(|it| it.reuse_status) {
-            asks.status(&known, &self.logic);
-        }
-        let session = Session::new(&plan, self.toolchain.clone(), Policy::OnlyLook, drive::JOBS);
+        let session = Session::new(
+            &plan,
+            self.toolchain.clone(),
+            Policy::OnlyLook,
+            self.budget(),
+        );
         let record = |aim: &Aim| {
             let target = ledger::target_of(&aim.claim).map(|target| {
                 if self.uses_hosted() && target == Target::Linux {
@@ -834,7 +983,7 @@ impl Host {
             };
             // Nobody tested most crates.
             if settled != Ok(Standing::Unknown) || target == Target::Mir {
-                lines.push(Line::new(folder, Some(target), settled));
+                lines.push(self.line(folder, Some(target), settled));
             }
         }
         if targets.contains(&Target::Mir) {
@@ -914,6 +1063,7 @@ impl Host {
         mode: &Mode,
         policy: Policy,
         answers: Answers,
+        o3: O3Options,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
         let generated = self.generated(chains);
         let (after, first): (Vec<_>, Vec<_>) =
@@ -927,9 +1077,9 @@ impl Host {
             };
         if is_one {
             glue::write_all(&self.repo, &self.manifest, &generated)?;
-            return self.run_at_once(chains, mode, policy, answers);
+            return self.run_at_once(chains, mode, policy, answers, o3);
         }
-        let (mut outcome, mut folders) = self.run_at_once(&first, mode, policy, answers)?;
+        let (mut outcome, mut folders) = self.run_at_once(&first, mode, policy, answers, o3)?;
         let written = match outcome.ok {
             true => glue::write_all(&self.repo, &self.manifest, &generated),
             false => Err(anyhow::anyhow!("they may depend on what failed")),
@@ -945,7 +1095,7 @@ impl Host {
             });
             return Ok((outcome, folders));
         }
-        let (then, own) = self.run_at_once(&after, mode, policy, answers)?;
+        let (then, own) = self.run_at_once(&after, mode, policy, answers, o3)?;
         outcome.extend(then);
         folders.extend(own);
         Ok((outcome, folders))
@@ -957,17 +1107,17 @@ impl Host {
         mode: &Mode,
         policy: Policy,
         answers: Answers,
+        o3: O3Options,
     ) -> Result<(Outcome, BTreeMap<String, String>)> {
         let (mut known, mut plan, mut folders) = (
             BTreeMap::new(),
             {
                 let (allocator, allocator_digest, cgus) =
                     hosted_codegen_config(self.uses_hosted())?;
-                Plan::new().for_hosted(self.uses_hosted()).hosted_codegen(
-                    allocator,
-                    allocator_digest,
-                    cgus,
-                )
+                Plan::new()
+                    .for_hosted(self.uses_hosted())
+                    .hosted_codegen(allocator, allocator_digest, cgus)
+                    .o3_options(o3.notes, o3.no_fallback)
             },
             BTreeMap::new(),
         );
@@ -975,8 +1125,9 @@ impl Host {
         let mut sources = (answers != Answers::Skip)
             .then(|| self.repo.sources())
             .transpose()?;
-        let mut befores = Vec::new();
+        let (mut befores, mut contracts) = (Vec::new(), Vec::new());
         let (mut asks, mut notes) = (Asks::default(), Vec::new());
+        let mut foreign_image_unchecked = false;
         for chain in chains {
             // Before the crates are read, so that an edit after this shows below.
             let printing = match (&chain.program, &mut sources) {
@@ -1014,7 +1165,7 @@ impl Host {
                     }
                     let printing = Printing {
                         wanted,
-                        cases: inputs,
+                        cases: Some(inputs),
                     };
                     befores.push(Before {
                         folder: folder.clone(),
@@ -1022,6 +1173,16 @@ impl Host {
                         cases,
                     });
                     Some(printing)
+                }
+                // One that keeps nothing still has to know what the translation takes as given.
+                (Some(folder), None)
+                    if matches!(mode, Mode::Prove { .. }) && self.has_contracts(folder) =>
+                {
+                    contracts.push(folder.clone());
+                    Some(Printing {
+                        wanted: repo::wanted(&self.manifest, folder)?,
+                        cases: None,
+                    })
                 }
                 _ => None,
             };
@@ -1049,12 +1210,19 @@ impl Host {
                 _ => mode.clone(),
             };
             if let (Mode::HostedLinked { .. }, Some(last)) = (&own, crates.last()) {
+                foreign_image_unchecked = true;
                 let why =
                     "its axioms aren't checked here: that takes its executable, on x86-64 Linux\n";
                 notes.push(Note {
                     step: last.name().to_owned(),
                     text: why.to_owned(),
                 });
+            }
+            if matches!(own, Mode::Prove { .. })
+                && self.declared(chain).is_none()
+                && let Some(why) = self.undeclared(&crates)?
+            {
+                return Err(Undeclared(why).into());
             }
             plan.add(&crates, &own, &self.logic, &self.tools, printing.as_ref())?;
             asks.note(&plan, &crates, &own, self.declared(chain).map(|it| it.1))?;
@@ -1066,7 +1234,14 @@ impl Host {
         let older = take_outputs(&plan, &out)?;
 
         let toolchain = self.toolchain.clone();
-        let session = Session::weighted(&plan, toolchain, policy, drive::BUDGET, drive::weight);
+        let mut session = Session::weighted(&plan, toolchain, policy, self.budget(), drive::weight);
+        if o3.notes {
+            for (id, step) in plan.steps() {
+                if step.command.iter().any(|word| word == "--notes") {
+                    session.rerun(id);
+                }
+            }
+        }
         let action = Action::of(mode);
         let record = |aim: &Aim| {
             let target = ledger::target_of(&aim.claim).map(|target| {
@@ -1083,6 +1258,8 @@ impl Host {
             it.refuse_wrong(&plan)?;
         }
         let mut outcome = Outcome {
+            foreign_image_unchecked,
+            runner_warning: None,
             ok: true,
             dependencies: checked::Dependencies::default(),
             is_narrow: matches!(mode, Mode::Trial { only } if !only.is_empty()),
@@ -1118,10 +1295,13 @@ impl Host {
                 State::Passed(_) => {
                     outcome.ran.push(step.name());
                     // A build always notes that it proves nothing, which its result says too, and Cargo what it compiles.
-                    let is_known = matches!(
-                        step.kind,
-                        Kind::Build | Kind::Object | Kind::Link | Kind::Image
-                    );
+                    let is_diagnostic =
+                        o3.notes && step.command.iter().any(|word| word == "--notes");
+                    let is_known = !is_diagnostic
+                        && matches!(
+                            step.kind,
+                            Kind::Build | Kind::Object | Kind::Link | Kind::Image
+                        );
                     if step.command.first().map(String::as_str) == Some(snek::plan::HOSTED_BUILD)
                         && !text.trim().is_empty()
                     {
@@ -1132,8 +1312,9 @@ impl Host {
                         continue;
                     }
                     // And what it says of its axioms is in their list.
-                    let is_known =
-                        is_known || step.outputs.iter().any(|it| it.ends_with(".axioms"));
+                    let is_known = is_known
+                        || (!is_diagnostic
+                            && step.outputs.iter().any(|it| it.ends_with(".axioms")));
                     if !is_known && !text.trim().is_empty() {
                         outcome.notes.push(Note {
                             step: step.name(),
@@ -1196,7 +1377,14 @@ impl Host {
                 Ok(it) => Ok(self.named(&aim.folder, it)?),
                 Err(why) => Err(why),
             };
-            let line = Line::new(aim.folder.clone(), target, settled);
+            // It only printed the MIR, and `check_printed` says what of that is wrong.
+            if answers == Answers::Skip
+                && matches!(aim.claim, Claim::Answered { .. })
+                && settled == Ok(Standing::Answered)
+            {
+                continue;
+            }
+            let line = self.line(aim.folder.clone(), target, settled);
             let standing = &line.standing;
             // A sandbox that didn't work says nothing about the crate.
             let is_clear = !aim
@@ -1270,6 +1458,9 @@ impl Host {
         });
         copied.into_iter().collect::<Result<()>>()?;
         if answers == Answers::Skip {
+            for folder in &contracts {
+                self.check_printed(&session, folder)?;
+            }
             return Ok((outcome, folders));
         }
         let mut sources = self.repo.sources()?;
@@ -1358,6 +1549,11 @@ impl Host {
         );
         if let Some((verdicts, at)) = runner {
             verdicts.explain(at, &mut record)?;
+            for (step, id) in record.steps.iter_mut().zip(&aim.needs) {
+                if session.is_forced(*id) && step.why == snek::explain::Why::Absent {
+                    step.why = snek::explain::Why::Asked;
+                }
+            }
         }
         self.repo.set_record(&aim.folder, target, &record)
     }
@@ -1430,6 +1626,7 @@ impl Host {
         let known = package.filter(|it| {
             answers == Answers::Check
                 && c.is_none()
+                && !self.has_contracts(&before.folder)
                 && wanted.shown.is_empty()
                 && self.mirs.is_committed(&own, *it)
         });
@@ -1439,10 +1636,8 @@ impl Host {
                 let json = read(printed)?.into_bytes();
                 let package = Package::read(&json)
                     .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
-                if let Some(c) = c {
-                    let binding = binding::of(c);
-                    rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
-                        .map_err(|it| anyhow::anyhow!(it))?;
+                if c.is_some() || self.has_contracts(&before.folder) {
+                    self.check_contracts(&before.folder, package)?;
                 }
                 if !wanted.shown.is_empty() {
                     let text = pkg::text(&json, &wanted.shown).map_err(|it| anyhow::anyhow!(it))?;
@@ -1569,6 +1764,11 @@ const fn can_prove() -> bool {
             target_os = "linux",
             target_arch = "aarch64"
         ))
+        || cfg!(all(
+            feature = "llvm",
+            target_os = "macos",
+            target_arch = "aarch64"
+        ))
 }
 
 /// Refuse before planning any proof if the bundle only contains the x86-64 compiler.
@@ -1684,14 +1884,16 @@ fn fetch(words: &[String]) -> Result<()> {
 }
 
 /// Refuses programs of which Git has the MIR of other sources than these.
-fn ensure_fresh<'a>(
+pub(crate) fn ensure_fresh<'a>(
     repo: &Repo,
     manifest: &Manifest,
     folders: impl Iterator<Item = &'a String>,
 ) -> Result<()> {
     let (mut sources, mut stale) = (repo.sources()?, Vec::new());
     for folder in folders {
-        if affected::is_stale(repo, manifest, &mut sources, folder)? {
+        if affected::is_stale(repo, manifest, &mut sources, folder)
+            .with_context(|| format!("while checking freshness of {folder}"))?
+        {
             stale.extend(manifest.kept_in(folder));
         }
     }
@@ -1705,9 +1907,19 @@ fn ensure_fresh<'a>(
     };
     ensure!(
         stale.is_empty(),
-        "the MIR that Git has of {stale} is of other sources than these. On x86-64 or ARM64 Linux, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
+        "the MIR that Git has of {stale} is of other sources than these. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek prove --write {stale}` proves them, and `snek upload {stale}` uploads it{endings}"
     );
     Ok(())
+}
+
+/// Check the named programs before a translator or tester can consume their
+/// MIR. Callers may explicitly opt out only for local debugging.
+pub(crate) fn ensure_named_fresh(repo: &Repo, manifest: &Manifest, names: &[String]) -> Result<()> {
+    let folders: Vec<_> = names
+        .iter()
+        .map(|name| affected::named(repo, manifest, name))
+        .collect::<Result<_>>()?;
+    ensure_fresh(repo, manifest, folders.iter())
 }
 
 fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
@@ -1716,6 +1928,14 @@ fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
         let manifest = repo.manifest()?;
         let releases = Releases::of(manifest.root());
         let folders = kept(&manifest, words)?;
+        // Generated FFI crates have their Rattle source in the per-run glue
+        // staging area. Materialize that view before comparing their source
+        // ledgers, just as `fetch` does, so upload checks test the generated
+        // bytes instead of treating every generated crate as absent.
+        let chains: Vec<_> = folders.iter().filter_map(|it| manifest.chain(it)).collect();
+        let generated = glue::among(&manifest, chains.iter().flatten().map(String::as_str));
+        glue::write_all(&repo, &manifest, &generated)?;
+        ensure_fresh(&repo, &manifest, folders.iter())?;
         for kind in mir::Kind::ALL {
             let named = committed(&repo, &manifest, &folders, kind)?;
             releases.check(&named, kind)?;
@@ -1728,7 +1948,13 @@ fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
     let chains = folders.iter().map(|it| host.chain(it));
     let chains = chains.collect::<Result<Vec<_>>>()?;
     let mode = Mode::Prove { executable: None };
-    let ran = host.run(&chains, &mode, Policy::Reuse, Answers::Check)?;
+    let ran = host.run(
+        &chains,
+        &mode,
+        Policy::Reuse,
+        Answers::Check,
+        O3Options::default(),
+    )?;
     if !ran.0.ok {
         return finish(ran, false, false);
     }
@@ -1817,14 +2043,10 @@ fn finish(
     if is_json {
         println!("{}", json(&outcome)?);
     } else if is_raw {
-        for failure in &outcome.failures {
-            print!(
-                "{}{}",
-                failure.text,
-                failure.broken.as_deref().unwrap_or_default()
-            );
-            println!("error: {} failed", failure.step);
+        if let Some(warning) = outcome.runner_warning {
+            eprintln!("{warning}");
         }
+        print!("{}", raw_text(&outcome));
     } else {
         print!("{}", outcome.text(&folders));
     }
@@ -1839,6 +2061,19 @@ fn finish(
     }))
 }
 
+fn raw_text(outcome: &Outcome) -> String {
+    let mut text = String::new();
+    for note in &outcome.notes {
+        text.push_str(&note.text);
+    }
+    for failure in &outcome.failures {
+        text.push_str(&failure.text);
+        text.push_str(failure.broken.as_deref().unwrap_or_default());
+        text.push_str(&format!("error: {} failed\n", failure.step));
+    }
+    text
+}
+
 /// Has Rattle's interpreter run what the tests compare with, as `prove --check` does.
 #[cfg(all(unix, feature = "rs"))]
 fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
@@ -1849,6 +2084,10 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
     } else {
         words.crates.clone()
     };
+    if !words.allow_stale_mir {
+        glue::stage_for_names(&host.repo, &host.manifest, &names)?;
+        ensure_named_fresh(&host.repo, &host.manifest, &names)?;
+    }
     let chains = host.crates().chains(&names, Folders::Each)?;
     for (name, chain) in names.iter().zip(&chains) {
         ensure!(
@@ -1863,12 +2102,13 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
         Policy::Reuse
     };
     let mode = Mode::Prove { executable: None };
-    let ran = host.run(&chains, &mode, policy, Answers::Check);
+    let ran = host.run(&chains, &mode, policy, Answers::Check, O3Options::default());
     tidy(&host.store, limits);
     finish(ran?, false, false)
 }
 
 fn run(cli: Cli) -> Result<ExitCode> {
+    jobs::configure(cli.keep.jobs)?;
     let limits = cli.keep.limits();
     match cli.command {
         Task::Check { chosen, only, raw } => cmd::check::run(chosen, only, raw, limits),
@@ -1883,6 +2123,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             check,
             executable,
             o3,
+            notes,
+            no_fallback,
             tests,
             unproved,
             foreign,
@@ -1901,6 +2143,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             check,
             executable,
             o3,
+            notes,
+            no_fallback,
             tests,
             unproved,
             foreign,
@@ -1926,8 +2170,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             cmd::inspect::wide(catalog, programs)
         }
         Task::List { program } => cmd::host::list(program),
-        Task::Toolchain { can_prove: true } => Ok(ExitCode::from(u8::from(!can_prove()))),
-        Task::Toolchain { can_prove: false } => cmd::host::toolchain(),
+        Task::Toolchain {
+            can_prove: true, ..
+        } => Ok(ExitCode::from(u8::from(!can_prove()))),
+        Task::Toolchain {
+            can_prove: false,
+            selection,
+        } => cmd::host::toolchain(selection),
         Task::Pins { name } => cmd::host::pins(name),
         #[cfg(all(unix, feature = "rs"))]
         Task::Test(words) => {
@@ -1974,6 +2223,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Js(task) => js::run(task).map(|()| ExitCode::SUCCESS),
         #[cfg(feature = "llvm")]
         Task::C(task) => c::run(task).map(|()| ExitCode::SUCCESS),
+        #[cfg(feature = "tv")]
+        Task::Tv(task) => tv::run(task),
         #[cfg(feature = "ffi")]
         Task::Ffi(task) => ffi::run(task).map(|()| ExitCode::SUCCESS),
     }
@@ -2045,10 +2296,15 @@ fn main() -> ExitCode {
             }
         };
     }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = checked::open_own() {
+        eprintln!("error: {error:#}");
+        return ExitCode::from(2);
+    }
     let cli = if scale() {
-        if std::env::var_os("SNEK_RUNNER").as_deref() != Some("rust".as_ref())
+        if std::env::args().nth(3).as_deref() != Some("--unsafe-rust-runner")
             || !matches!(std::env::args().nth(2).as_deref(), Some("prove" | "status"))
-            || std::env::args_os().len() != 3
+            || std::env::args_os().len() != 4
         {
             eprintln!("invalid scale harness invocation");
             return ExitCode::from(2);
@@ -2069,7 +2325,7 @@ fn main() -> ExitCode {
         Err(error) => {
             json_error(&format!("{error:#}"));
             eprintln!("error: {error:#}");
-            ExitCode::from(2)
+            ExitCode::from(if error.is::<Undeclared>() { 1 } else { 2 })
         }
     }
 }

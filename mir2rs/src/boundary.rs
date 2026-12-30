@@ -1,23 +1,18 @@
 //! Writes functions that safe Rust can call. It refuses one that asks a caller for more than its types say.
 
 use crate::emit::{Emitter, number, short};
-use crate::interface::{self, Form, Interface};
+use crate::interface::{self, Form, Interface, Variance};
 use crate::surface::{Callback, Surface};
 use crate::types::{Id, Type};
 use rattle_lower::export::ExportedFunction;
+use rattle_lower::library::LIBRARY;
 use rattle_lower::mono::{Dispatch, Purpose};
 use rattle_lower::safe::{Conversion, Inspect, Kind, Part, Value};
+use rattle_lower::stand_ins::CONDITIONAL;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
-
-/// How the pinned Rattle names its closure traits in MIR.
-const FN: &str = "#439e1941fee4bcdf";
-const FN_MUT: &str = "#3021f60df3e50959";
-
-/// The crates that come with Rattle. It proves them for 64 bits.
-const LIBRARY: [&str; 7] = ["access", "alloc", "core", "global", "heap", "os", "std"];
 
 /// What the wrappers' own code uses.
 const TAKEN: [&str; 16] = [
@@ -131,17 +126,22 @@ impl Emitter<'_, '_> {
         ))
     }
 
-    /// The pin fixes these names, but a new pin could change them.
+    /// A closure in MIR must agree with the identities printed from the compiler’s ItemIds.
     fn check_closure_traits(&self) -> Result<()> {
+        if self.modules.all.is_empty() {
+            return Ok(());
+        }
+        let fn_trait = &self.interface.fn_trait;
+        let fn_mut_trait = &self.interface.fn_mut_trait;
         for (path, it) in &self.unit.program.source.impls {
             let expected = if path.ends_with("::FnMut") {
-                FN_MUT
+                fn_mut_trait
             } else if path.ends_with("::Fn") {
-                FN
+                fn_trait
             } else {
                 continue;
             };
-            if it.trait_name != expected {
+            if it.trait_name != *expected {
                 return Err(format!(
                     "the closure {path} has the trait {}, which isn't the one that mir2rs knows",
                     it.trait_name
@@ -222,6 +222,11 @@ impl Emitter<'_, '_> {
         } else {
             ""
         };
+        // Which of them the function calls, nobody here says.
+        let trust = match self.stand_ins.is_empty() {
+            true => String::new(),
+            false => format!(" This Rust is {CONDITIONAL}."),
+        };
         let generics = lifetimes(&signature.lifetimes);
         let (start, end) = match (&signature.owner, owner) {
             (Some(it), Some(surface)) => (
@@ -235,7 +240,7 @@ impl Emitter<'_, '_> {
             _ => (String::new(), ""),
         };
         let text = format!(
-            "{start}{docs}/// `{path}`. Rattle proved that its MIR has no undefined behavior{ends}, whatever the arguments.\n#[inline]\npub fn {}{generics}({}) -> {} {{\n{binding}    \
+            "{start}{docs}/// `{path}`. Rattle proved that its MIR has no undefined behavior{ends}, whatever the arguments.{trust}\n#[inline]\npub fn {}{generics}({}) -> {} {{\n{binding}    \
              // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.\n    unsafe {{ {value} }}\n}}\n{end}\n",
             short(path),
             parameters.join(", "),
@@ -317,9 +322,22 @@ impl Emitter<'_, '_> {
         };
 
         let generics = lifetimes(&shape.lifetimes);
+        // It takes `Send` and `Sync` away, and lets each lifetime vary only as Rattle's logic does.
         let mut marker = "*mut ()".to_string();
-        for it in &shape.lifetimes {
-            let _ = write!(marker, ", fn(&{it} ()) -> &{it} ()");
+        let (names, variances) = (&shape.lifetimes, &shape.variances);
+        if names.len() != variances.len() {
+            return Err(format!(
+                "the package has {} variances for its {} lifetimes",
+                variances.len(),
+                names.len()
+            ));
+        }
+        for (it, variance) in names.iter().zip(variances) {
+            let _ = match variance {
+                Variance::Covariant => write!(marker, ", &{it} ()"),
+                Variance::Contravariant => write!(marker, ", fn(&{it} ())"),
+                Variance::Invariant => write!(marker, ", fn(&{it} ()) -> &{it} ()"),
+            };
         }
         let ty = self.ty(id)?;
         let (derive, field) = match destructor {
@@ -327,7 +345,6 @@ impl Emitter<'_, '_> {
             // Its methods may write through a `&`, which only this lets them. `mir::` types have no destructor.
             Some(_) => ("", format!("core::cell::UnsafeCell<mir::{ty}>")),
         };
-        // The marker takes `Send` and `Sync` away, and keeps a longer lifetime from becoming shorter.
         let docs = docs(&shape.docs, "");
         let mut text = format!(
             "{docs}/// `{path}`. Only translated code makes one, so it has the invariant that Rattle proved.{reason}\n{derive}#[repr(transparent)]\n\
@@ -622,7 +639,7 @@ impl Emitter<'_, '_> {
         let [parameter] = parameters[..] else {
             return Err("a conversion takes one argument".into());
         };
-        let names = it.arguments.iter().chain([&it.ty]);
+        let names = it.arguments.iter().chain([&it.ty]).chain(&it.error);
         let mut names: BTreeSet<&str> = names.flat_map(interface::Type::lifetimes).collect();
         names.retain(|it| !interface::is_elided(it) && *it != "'static");
         let generics = lifetimes(&names.into_iter().map(str::to_owned).collect::<Vec<_>>());
@@ -670,20 +687,46 @@ impl Emitter<'_, '_> {
         ))
     }
 
-    /// The arms of a dispatch that call Rust's closures. An impl that Rust's don't have gets none, and aborts. The library
-    /// has names for the crate's types, so what converts them is there.
+    /// The arms for Rust's closures of a dispatch that their tables can get to. Such a table is of a borrowed `dyn Fn` or `dyn FnMut`,
+    /// which have no supertraits, so any other trait but `Drop` is of the program's own tables. Rattle's compound witness has its
+    /// first bound at part 2.
     pub fn external_arms(&mut self, dispatch: &Dispatch) -> Result<String> {
         let mut arms = String::new();
-        let Purpose::Call(method) = &dispatch.purpose else {
+        let own = &self.interface;
+        if ![&own.fn_trait, &own.fn_mut_trait, &own.drop_trait].contains(&&dispatch.trait_name) {
             return Ok(arms);
+        }
+        let Purpose::Call(method) = &dispatch.purpose else {
+            return Err(format!(
+                "no translation for external callback {:?} dispatch",
+                dispatch.purpose
+            ));
         };
+        let closure = dispatch.trait_name == self.interface.fn_trait
+            || dispatch.trait_name == self.interface.fn_mut_trait;
+        if !closure || !matches!(dispatch.part, None | Some(2)) {
+            return Err(format!(
+                "no translation for external callback Drop or compound dispatch `{}`",
+                dispatch.trait_name
+            ));
+        }
+        if method.index != 0 || !method.more.is_empty() || method.parameters.len() != 2 {
+            return Err(format!(
+                "no translation for external callback method {} of `{}`",
+                method.index, dispatch.trait_name
+            ));
+        }
         for (index, (module, callback)) in self.modules.externals.clone().into_iter().enumerate() {
             self.modules.at = module;
-            let name = if callback.is_mut { FN_MUT } else { FN };
+            let name = if callback.is_mut {
+                &self.interface.fn_mut_trait
+            } else {
+                &self.interface.fn_trait
+            };
             let [_, tuple] = method.parameters[..] else {
                 continue;
             };
-            if dispatch.trait_name != name || method.index != 0 || !method.more.is_empty() {
+            if dispatch.trait_name != *name {
                 continue;
             }
             let fields = match self.types.get(tuple).clone() {
@@ -731,6 +774,7 @@ impl Emitter<'_, '_> {
                 self.modules.path(module)
             );
         }
+        // Without one, it only calls closures of other types, which are the program's own.
         Ok(arms)
     }
 
@@ -787,22 +831,70 @@ impl Emitter<'_, '_> {
 
     /// What has to stop a build for a target that Rattle's proof says nothing of.
     pub fn target_check(&self) -> Result<String> {
+        use rattle_lower::mono::Item;
+        let program = &self.unit.program;
+        let items = program.items.iter().map(|item| match *item {
+            Item::Function(id) => program[id].path,
+            Item::Static(id) => program[id].path,
+            Item::ThreadLocal(id) => program[id].path,
+            Item::Dispatch(id) => &program[id].dispatch.trait_name,
+        });
+        let types = self.types.ids().filter_map(|id| match self.types.get(id) {
+            Type::Named(path, _) | Type::Witness(path, _) => Some(path.as_str()),
+            _ => None,
+        });
+        let interface = self
+            .interface
+            .functions
+            .keys()
+            .chain(self.interface.imports.keys())
+            .chain(self.interface.types.keys());
+        let mut crates: BTreeSet<_> = items
+            .chain(types)
+            .chain(interface.map(String::as_str))
+            .filter_map(|path| path.split_once("::").map(|(name, _)| name))
+            .collect();
+        crates.extend(self.modules.all.iter().map(|module| module.of.as_str()));
         let mut text = String::new();
-        for name in &self.crates {
-            if LIBRARY.contains(&name.as_str()) || self.stand_ins.contains_key(name) {
+        if !self.interface.needs_64bit.is_empty() {
+            let message = format!(
+                "Rattle recorded 64-bit layout-sensitive code: {}",
+                self.interface.needs_64bit.join(", ")
+            );
+            let _ = writeln!(
+                text,
+                "#[cfg(target_pointer_width = \"32\")]\ncompile_error!({message:?});\n"
+            );
+        }
+        for name in crates {
+            if LIBRARY.contains(&name) || self.stand_ins.contains_key(name) {
                 continue;
             }
-            let targets = self.interface.targets.get(name);
-            if !self.modules.is_own(name) && targets.is_none() {
+            let Some(targets) = self.interface.targets.get(name) else {
+                // Raw MIR translation has no package interface. An unrestricted root omits its own targets.
+                if self.modules.all.is_empty() || self.modules.is_own(name) {
+                    continue;
+                }
                 return Err(format!(
                     "no translation for the crate {name}, which has no interface here"
                 ));
+            };
+            // BuildTarget::named in the pinned compiler accepts just this one target.
+            // Its MIR proof constrains the layout, including on other hosts using that layout.
+            for target in targets {
+                if target != "x86_64-linux" {
+                    return Err(format!(
+                        "unknown target `{target}` in #![targets(...)] of `{name}`"
+                    ));
+                }
             }
-            if let Some(targets) = targets.filter(|it| !it.is_empty()) {
+            if !targets.is_empty() {
+                let message = format!(
+                    "Rattle proved `{name}` only for x86_64-linux, which is 64-bit little-endian"
+                );
                 let _ = writeln!(
                     text,
-                    "#[cfg(not(all(target_pointer_width = \"64\", target_endian = \"little\")))]\ncompile_error!(\"Rattle proved `{name}` only for {}, which is 64-bit little-endian\");\n",
-                    targets.join(", ")
+                    "#[cfg(not(all(target_pointer_width = \"64\", target_endian = \"little\")))]\ncompile_error!({message:?});\n"
                 );
             }
         }

@@ -330,6 +330,7 @@ impl Workspace {
                     "mir2rs/src/config.rs",
                     "rattle-ir/src/proof.rs",
                     "rattle-lower/src/library.rs",
+                    "snek-manifest/src/lib.rs",
                 ];
                 found.extend(between.map(ToOwned::to_owned));
             }
