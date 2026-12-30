@@ -150,7 +150,7 @@ It found no wrong answer of `mir2llvm` or `mir2rs` so far. What it did find is f
 - **When something fails**, it takes out calls, functions and types for as long as the same thing still fails, and writes what is left to `.tmp/fuzz/ffi-<seed>`, with the command that does it again. `--whole` leaves the case as it was. [Its own tests](../snek-ffi-fuzz/src/test.rs) put a bug into a binding of C and one of the web, which it has to find and make small.
 - **How long**: `--seeds N`, `--minutes M`, `--start SEED`, and `--lang c,web` for only some languages. `just ci` runs those tests and two fixed seeds in all languages. A scheduled workflow can run `just fuzz-ffi --start "$GITHUB_RUN_ID" --minutes 20` on a Linux runner with Nix, and keep `.tmp/fuzz/ffi-*` when that fails.
 
-What it found so far is fixed: `snek ffi` hashed a value whose type is `Eq` but not `Hash`, which Rattle refuses, and panicked on a tuple within a tuple in Python.
+What it found so far is fixed: `snek ffi` hashed a value whose type is `Eq` but not `Hash`, which Rattle refuses, panicked on a tuple within a tuple in Python, and wrote glue for Node that Rattle refuses for a `MaybeNan`.
 
 ## Programs that others wrote
 
