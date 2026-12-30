@@ -185,6 +185,14 @@ fn a_mistake_is_refused_and_named() {
             Error::NoStandIn("a".to_owned(), "a".to_owned()),
         ),
         (
+            &[("a", "model-only = true\n[rs]\nexports = []")],
+            Error::TranslatedModel("a".to_owned()),
+        ),
+        (
+            &[("a", "model-only = true\n[c]\nexports = {}")],
+            Error::TranslatedModel("a".to_owned()),
+        ),
+        (
             &[("a", &*foreign("image.sh", "../x"))],
             Error::BadPath("a".to_owned(), "../x".to_owned()),
         ),
@@ -492,7 +500,13 @@ fn a_crate_of_another_repository_is_none_of_ours() {
         from.path = alloc::format!("rattle/{name}");
         let deps = deps.iter().map(|it| (*it).to_owned()).collect();
         let files = BTreeMap::new();
-        (name.to_owned(), Outside { from, deps, files })
+        let it = Outside {
+            from,
+            deps,
+            is_model_only: name == "bits",
+            files,
+        };
+        (name.to_owned(), it)
     };
     let resolve = |all: Vec<_>| {
         let manifest = Manifest::new(root(), ours()).unwrap();
@@ -504,6 +518,8 @@ fn a_crate_of_another_repository_is_none_of_ours() {
         ["external/bits", "external/rbsp", "a"]
     );
     assert_eq!(whole.below("a").unwrap(), ["bits", "rbsp"]);
+    assert_eq!(whole.model_only(), ["bits"]);
+    assert!(whole.is_model_only("external/bits") && !whole.is_model_only("a"));
     // What is hashed of our own files is the same on a host without the others.
     assert_eq!(whole.declared("a"), manifest.declared("a"));
     // The stand-in is for one that `rbsp` doesn't use after all.
@@ -593,7 +609,7 @@ fn both_dispatch_modes_run_on_cpus_missing_a_feature() {
     let manifest = of(&[
         (
             "parser",
-            "[rs]\nexports = []\navx2 = \"leaves\"\navx2_roots = [\"parser::scan\"]",
+            "[rs]\nexports = []\navx2 = \"leaves\"\navx2-roots = [\"parser::scan\"]",
         ),
         ("kernel", "[rs]\nexports = []\navx2 = true"),
         ("other", "[rs]\nexports = []\navx2 = false"),
@@ -601,10 +617,10 @@ fn both_dispatch_modes_run_on_cpus_missing_a_feature() {
     .unwrap();
     assert_eq!(manifest.tested_on(Runner::Avx2), ["kernel", "parser"]);
     assert!(
-        of(&[("other", "[rs]\nexports = []\navx2_roots = [\"other::f\"]")])
+        of(&[("other", "[rs]\nexports = []\navx2-roots = [\"other::f\"]")])
             .unwrap_err()
             .to_string()
-            .contains("avx2_roots")
+            .contains("avx2-roots")
     );
     assert!(toml::from_str::<Rs>("exports = []\navx2 = \"leaf\"").is_err());
 }

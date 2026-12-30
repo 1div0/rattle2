@@ -74,7 +74,7 @@ fn agrees(name: &str, exports: Option<Vec<String>>) {
     let exports = exports.unwrap_or(own.exports.clone());
     let read = |file: &str| fs::read_to_string(folder.join("mir").join(file)).unwrap_or_default();
     let mut cases = own.recorded().expect("its cases");
-    // The interpreter's own way to `comb`, whose exports `calls.txt` has.
+    // The interpreter's own way to a crate, whose exports `calls.txt` has.
     cases.retain(|it| exports.contains(it));
     let cases = ends(&cases);
     let is_ours = |it: &&str| cases.contains(&it.split(' ').next().unwrap_or_default());
@@ -108,8 +108,8 @@ fn agrees(name: &str, exports: Option<Vec<String>>) {
             build(source, level, out.path());
             let given = json!({
                 "run": "replay", "folder": out.path(), "crate": folder, "cases": cases, "hasCalls": has_calls,
-                // Its recording has a `Window`, which no export makes.
-                "makesOpaque": name == "comb",
+                // Its recording has a `Weights`, which no export makes.
+                "makesOpaque": name == "fir",
             });
             for (engine, seen) in engines.iter().zip(everywhere(engines, &given)) {
                 assert_eq!(&seen, wanted, "{name} in {engine:?} with {level:?}");
@@ -135,8 +135,8 @@ fn varint() {
 }
 
 #[test]
-fn comb() {
-    agrees("comb", None);
+fn fir() {
+    agrees("fir", None);
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn operators() -> Source {
         }
     }
     let package = rattle_fixtures::package("ops", &interface, &mir).expect("a package");
-    Source::new(package, exports, &[]).expect("a source")
+    Source::new(package, exports, vec![]).expect("a source")
 }
 
 /// LLVM never gets to count on what Rattle proved for 64 bits: a number that doesn't fit in fewer traps, and so does each other mistake.
@@ -582,7 +582,7 @@ fn a_borrow_ends_with_its_memory() {
     type alloc::alloc::Global { variant() }";
     let package = rattle_fixtures::package("t", interface, mir).expect("a package");
     let exports = vec!["t::same".into(), "t::all".into()];
-    let source = Source::new(package, exports, &[]).expect("a source");
+    let source = Source::new(package, exports, vec![]).expect("a source");
     let out = tempfile::tempdir().expect("a folder");
     build(&source, Level::Speed, out.path());
     let given = json!({ "run": "borrows", "folder": out.path() });
@@ -596,7 +596,7 @@ fn a_borrow_ends_with_its_memory() {
 fn passes(run: &str, interface: &str, mir: &str) {
     let package = rattle_fixtures::package("t", interface, mir).expect("a package");
     let exports = package.interface.functions.keys().cloned().collect();
-    let source = Source::new(package, exports, &[]).expect("a source");
+    let source = Source::new(package, exports, vec![]).expect("a source");
     let out = tempfile::tempdir().expect("a folder");
     build(&source, Level::Speed, out.path());
     let given = json!({ "run": run, "folder": out.path() });
@@ -764,7 +764,7 @@ fn aliases() {
 #[test]
 fn the_contract() {
     let out = [(); 2].map(|()| tempfile::tempdir().expect("a folder"));
-    for (name, out) in ["varint", "comb"].into_iter().zip(&out) {
+    for (name, out) in ["varint", "fir"].into_iter().zip(&out) {
         let folder = source(name);
         let exports = Crate::read(&folder).expect("its MIR").exports;
         let source = Source::read(&folder, exports).expect("its sources");

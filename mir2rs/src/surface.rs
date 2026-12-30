@@ -61,7 +61,7 @@ impl Emitter<'_, '_> {
     /// MIR's types for this `Vec`, its header and its allocator. The pin fixes what the header's numbers are: the
     /// capacity, and then the length.
     fn vec_types(&mut self, id: Id) -> Result<[String; 3]> {
-        if !self.unit.exports.has_own_heap {
+        if !self.unit.exports.has_own_heap() {
             return Err("no translation for its `Vec`, as the crate has a `#[global_allocator]`, and Rust another".into());
         }
         let changed = || "its `Vec` isn't the one that mir2rs knows".to_string();
@@ -377,7 +377,10 @@ impl Emitter<'_, '_> {
             }
             Surface::NonZero(_) => {
                 self.non_zero(id)?;
-                format!("core::num::NonZero::new_unchecked({value}.f0.f0)")
+                // Rattle proves it for 64 bits alone, and wrapping arithmetic can give zero on 32.
+                format!(
+                    "core::num::NonZero::new({value}.f0.f0).unwrap_or_else(|| rt::unreachable())"
+                )
             }
             Surface::Range(_) => {
                 format!("{{ let it: {ty} = {value}; it.f0..it.f1 }}")

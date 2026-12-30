@@ -33,7 +33,7 @@ use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 
 pub use package::{Level, Package as Built, linker};
-pub use source::{Source, check_text};
+pub use source::Source;
 
 /// The C that a module for wasm32 is linked with.
 pub const RUNTIME: &str = include_str!("wasm32.c");
@@ -358,9 +358,11 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         &mono::Request {
             entries: &entries,
             hooks: &[RuntimeHook::HasKept],
+            model_only: &source.model_only,
             ..mono::Request::default()
         },
-    );
+    )
+    .finalize()?;
 
     let unit = &lowered;
     let mut emitter = Emitter::new(unit, &request, &options, false);

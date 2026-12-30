@@ -126,11 +126,13 @@ type cpython_raw::Python {
     term t0 = non_null
     term t1 = core::marker::PhantomData<t0>
     variant(t1)
+    discriminants [0]
 }
 
 type core::slice::RefSlice<t0> {
     term t1 = non_null
     variant(non_null, usize)
+    discriminants [0]
 }
 
 type cpython_raw::Owned {
@@ -139,23 +141,28 @@ type cpython_raw::Owned {
     term t2 = impl "alloc::alloc::impl-Allocator-for-Global"
     term t3 = alloc::boxed::Box<t0, t1, t2>
     variant(t3)
+    discriminants [0]
 }
 
 type cpython_raw::Raised {
     variant(unit)
+    discriminants [0]
 }
 
 type core::result::Result<t0, t1> {
     variant(t0)
     variant(t1)
+    discriminants [0, 1]
 }
 
 type cpython_raw::Length {
     variant(isize)
+    discriminants [0]
 }
 
 type core::marker::PhantomData<t0> {
     variant()
+    discriminants [0]
 }
 
 type cpython_raw::Object {
@@ -165,29 +172,35 @@ type cpython_raw::Object {
     term t3 = alloc::vec::Vec<t0, t1, t2>
     term t4 = core::option::Option<t3>
     variant(t4)
+    discriminants [0]
 }
 
 type alloc::alloc::Global {
     variant()
+    discriminants [0]
 }
 
 type alloc::boxed::Box<t0, t1, t2> {
     term t3 = non_null
     variant(non_null, t1)
+    discriminants [0]
 }
 
 type alloc::vec::Vec<t0, t1, t2> {
     term t3 = alloc::vec::Header<t0>
     variant(t3, t1)
+    discriminants [0]
 }
 
 type core::option::Option<t0> {
     variant()
     variant(t0)
+    discriminants [0, 1]
 }
 
 type alloc::vec::Header<t0> {
     term t1 = non_null
     variant(non_null, usize, usize)
+    discriminants [0]
 }
 
