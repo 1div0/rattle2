@@ -951,9 +951,11 @@ fn borrowed_toolchains_and_remote_directories_are_untouched() {
 fn a_held_lock_goes_with_its_guard() {
     let root = TempDir::new().unwrap();
     let path = root.path().join("lock");
-    let held = extras::Held(crate::store::open_lock(&path).unwrap());
-    held.0.lock().unwrap();
-    let inherited = held.0.try_clone().unwrap();
+    let lock = crate::store::open_lock(&path).unwrap();
+    let held = crate::store::Held::take(lock)
+        .unwrap()
+        .expect("nobody has it");
+    let inherited = held.file().try_clone().unwrap();
     let other = crate::store::open_lock(&path).unwrap();
     assert!(other.try_lock().is_err());
     drop(held);

@@ -2,7 +2,7 @@
 //! taking opening. Detach frozen tools under it, then walk and thaw them outside it.
 
 use super::*;
-use crate::store::{open_lock, thaw};
+use crate::store::{Held, open_lock, thaw};
 use std::fs::File;
 
 struct Candidate {
@@ -242,21 +242,18 @@ impl Extras {
             // on.sh truncates this file before each command. rsync may have
             // restored the directory's old mtime even on a very recent upload.
             let used = Version::read(&lock_path)?;
-            let lock = if dry && used.is_none() {
+            // Held until its folder is gone.
+            let _held = if dry && used.is_none() {
                 None
             } else {
-                Some(Held(open_lock(&lock_path)?))
-            };
-            if let Some(lock) = &lock {
-                match lock.0.try_lock() {
-                    Ok(()) => {}
-                    Err(fs::TryLockError::WouldBlock) => continue,
-                    Err(fs::TryLockError::Error(error)) => return Err(error.into()),
-                }
-                if used.is_some() && !is_old(lock.0.metadata()?.modified()?, limits, now) {
+                let Some(held) = Held::take(open_lock(&lock_path)?)? else {
+                    continue;
+                };
+                if used.is_some() && !is_old(held.file().metadata()?.modified()?, limits, now) {
                     continue;
                 }
-            }
+                Some(held)
+            };
             // Keep the lock file in place. A waiter may already have opened it.
             if dir.version.unchanged(&dir.path)? {
                 done.tree(&dir.path, dry)?;
@@ -277,17 +274,6 @@ impl Extras {
         }
         done.left = done.left.saturating_add(left);
         Ok(())
-    }
-}
-
-/// A lock that goes with this. Closing its file isn't enough: a process that another thread is just starting has that file too, and
-/// would keep the lock until it runs its own program.
-pub(super) struct Held(pub(super) File);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        // Closing it is all that is left if this fails.
-        let _ = self.0.unlock();
     }
 }
 
