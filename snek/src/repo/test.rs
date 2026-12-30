@@ -13,6 +13,7 @@ fn checkout() -> (TempDir, Repo, Store) {
         ("README.md", "no part"),
         ("src/generated/lib.rs", "no part"),
         ("src/generated/snek.toml", "no part"),
+        ("src/generated/manifest.sha256", "no part"),
     ] {
         let path = root.join("rattle/a").join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -198,12 +199,14 @@ fn program() -> (TempDir, Repo) {
             "deps = [\"a\"]\n[rs]\nexports = [\"p::f\"]",
         ),
         ("rattle/p/src/main.rt", "fn main() {}"),
+        ("rattle/p/stand-ins.axioms", ""),
         ("rattle/p/mir/cases.txt", "00"),
         // The package of its Rust.
         ("rattle/p/Cargo.toml", ""),
         ("rattle/p/build.rs", ""),
         ("rattle/p/src/generated/lib.rs", ""),
         ("rattle/p/src/generated/snek.toml", ""),
+        ("rattle/p/src/generated/manifest.sha256", ""),
         // What `cargo package` leaves, whose name no crate can have.
         ("rattle/a/target/package/a-0.1.0/snek.toml", ""),
         ("rattle/other/snek.toml", ""),
@@ -247,6 +250,7 @@ fn the_sources_are_all_that_the_mir_comes_from() {
         "rattle/a/proofs/lib/f.antt",
         "rattle/a/src/lib.rt",
         "rattle/p/src/main.rt",
+        "rattle/p/stand-ins.axioms",
     ]);
     expected.sort_unstable();
     expected.insert(0, "snek.toml");
@@ -281,6 +285,14 @@ fn the_sources_are_all_that_the_mir_comes_from() {
             "deps = [\"a\"]\n[rs]\nexports = [\"p::f\"]\ntargets = [\"host\", \"asan\"]",
             true,
         ),
+        (
+            "rattle/p/snek.toml",
+            "deps = [\"a\"]\n[rs]\nexports = [\"p::f\"]\nstand-ins = { a = \"ours::a\" }",
+            false,
+        ),
+        ("rattle/p/stand-ins.axioms", "axiom a::f", false),
+        ("rattle/a/snek.toml", "model-only = true", false),
+        ("rattle/a/snek.toml", "model-only = false", true),
         ("rattle/other/src/lib.rt", "fn g() {}", true),
         ("rattle/p/inner/src/lib.rt", "fn g() {}", true),
         ("snek.toml", &ROOT.replace("3237c149", "4237c149"), false),
@@ -633,7 +645,7 @@ fn another_library_makes_the_mir_of_every_program_stale() {
     let before = sources_of_p(&repo);
     let manifest = repo.manifest().unwrap();
     let mut sources = repo.sources().unwrap();
-    assert_eq!(sources.stdlib, stdlib::digest().unwrap());
+    assert_eq!(sources.stdlib, stdlib_digest().unwrap());
     sources.stdlib = Digest::of(b"one with another crate");
     let after = sources.of(&manifest, "p").unwrap();
     let rest = |text: &str| text.split_once('\n').unwrap().1.to_owned();

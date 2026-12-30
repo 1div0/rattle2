@@ -774,6 +774,7 @@ paths = [
   "rattle/spike/mir/**",
   "rattle/spike/snek.toml",
   "rattle/spike/src/**",
+  "rattle/steps.py",
   "rattle/varint/mir/**",
   "rattle/varint/snek.toml",
   "rattle/wire_simd/mir/**",
@@ -983,6 +984,7 @@ paths = [
   "rattle/*_py/**",
   "rattle/*_pyraw/**",
   "rattle/*_raw/**",
+  "rattle/steps.py",
   "rust-toolchain.toml",
   "snek-ffi/**",
   "snek-ts/**",
@@ -1465,7 +1467,8 @@ else
 fi
 '''
 
-# What three proven crates export, called from three versions of CPython with AddressSanitizer.
+# What three proven crates export, called from three versions of CPython with AddressSanitizer, and the
+# asynchronous calls of a fourth also with ThreadSanitizer.
 [tests.snek-ffi-python]
 tier = "gate"
 paths = [
@@ -1531,6 +1534,7 @@ paths = [
   "snek-ffi/**",
   "snek-ts/**",
   "nix/pythons.nix",
+  "nix/python-tsan.nix",
   "snek.toml",
   "snek/**",
   "stand-ins/**",
@@ -1567,6 +1571,7 @@ export SNEK_FFI_TEST=snek-ffi-python
 export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 snek-ffi/python/test.sh
+snek-ffi/python/tsan.sh
 '''
 
 [tests.snek-ffi-kotlin]
