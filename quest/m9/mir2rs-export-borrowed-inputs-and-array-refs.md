@@ -1,36 +1,51 @@
-# [M] Export fixed-array refs, Option refs, borrowed Value-with-Vec inputs, Copy-struct slices, and disjoint mut-Vec borrows in mir2rs
+# [M] Export Option refs, const-len array refs, disjoint mut-Vec borrows, and remaining borrowed struct/slice shapes in mir2rs
 
 ## Goal
 
-Close the three downstream `mir2rs` safe-export ergonomics and zero-copy gaps filed by `moq-dev/kodecs` (`kodecs-rtmp`, `kodecs-srt`, `kodecs-h265`) so Rust shells stop cloning parsed headers or weakening fixed-length/sans-IO signatures:
+Close the **remaining** `mir2rs` safe-export refusals on `main` behind [#731](https://github.com/kixel-ai/snek/issues/731), [#732](https://github.com/kixel-ai/snek/issues/732), and [#733](https://github.com/kixel-ai/snek/issues/733) (filed by `moq-dev/kodecs` against `snek-v0.2.0`, where several cases already landed on `main`) so `kodecs-rtmp`, `kodecs-srt`, and `kodecs-h265` get clean zero-copy Rust exports without workarounds:
 
-1. **Fixed-size array references (`#731`):** accept `&[T; N]` parameters directly where `T` is `exact` (preserving the compile-time length `N` in the generated Rust signature instead of forcing a slice or by-value copy).
-2. **Disjoint `&mut Vec<T>` alongside borrowed results (`#731`):** use declared lifetime parameters in [`mir2rs/src/boundary.rs:168-199`](/mir2rs/src/boundary.rs#L168-L199) so signatures like `receive<'a>(&mut self, data: &'a [u8], out: &mut Vec<u8>) -> Result<Event<'a>, Fault>` are accepted when the return lifetime provably cannot borrow from the transient `&mut Vec<T>` bridge, while still refusing any result whose lifetime could alias a temporary MIR bridge.
-3. **`&Option<T>` parameters where `T` is a transparent/value struct (`#732`):** accept `&Option<T>` by reference without forcing callers to clone or pass by value.
-4. **Borrowed `&T` inputs for `Value` structs with `Vec` fields and `&[T]` outputs for `exact` `Copy` structs (`#733`):** allow exported functions to take `&T` (converting/borrowing without forcing caller-side clones of `Sps`/`Pps`/`SliceHeader`, or accepting `&T` / `TRef<'_>` cleanly alongside [`mir2rs-borrowed-value-views.md`](/quest/m9/mir2rs-borrowed-value-views.md)) and return `&[T]` where `T` is an `exact` `Copy` struct (e.g. `&[CodingUnit]`, `&[Coefficient]`).
+1. **`&Option<T>` parameters (`#732`):** accept `&Option<T>` where `T` is a transparent/value struct (currently refused in [`rattle-ir/src/surface.rs:300-315`](/rattle-ir/src/surface.rs#L300-L315) with `"no rule for what its reference leads to"`).
+2. **Disjoint `&mut Vec<T>` alongside a borrowed result (`#731`):** refine [`mir2rs/src/boundary.rs:198-199`](/mir2rs/src/boundary.rs#L198-L199) (`if !before.is_empty() && self.unit.may_borrow(&result)`) to inspect declared lifetimes so `receive<'a>(&mut self, data: &'a [u8], out: &mut Vec<u8>) -> Result<Event<'a>, Fault>` is accepted when the result's lifetime cannot alias the transient `&mut Vec<T>` bridge, while still refusing results that could borrow a transient bridge.
+3. **Named-constant array lengths in `&[T; CONST]` (`#731`):** resolve named constant lengths (e.g. `&[u8; KEY]`, currently refused in [`mir2rs/tests/refuse.rs:1583`](/mir2rs/tests/refuse.rs#L1583) with `"no rule for the length \`KEY\`"`) from MIR's concrete `Type::Array(elem, len)` instead of requiring an integer literal token in the written signature.
+4. **Remaining `&T` and `&[T]` refusals (`#733`):**
+   - Allow named-lifetime `&'a T` parameters on shallow `lent` value structs ([`mir2rs/src/boundary.rs:268`](/mir2rs/src/boundary.rs#L268)) when the return type does **not** borrow `'a` (refusing only when the result could keep `'a`).
+   - Audit `kodecs-h265`'s exact `&Sps`/`&Pps`/`&SliceHeader` and `&[CodingUnit]`/`&[Coefficient]` signatures against `main`: close any remaining refusal where a `Value` struct holds nested non-exact `Vec` fields (only via zero-copy or explicit views consistent with `AGENTS.md` — never silent O(N) deep clones!) or where a `Copy` value struct fails `check_element` ([`rattle-lower/src/safe.rs:1061`](/rattle-lower/src/safe.rs#L1061)) alongside [`mir2rs-borrowed-value-views.md`](/quest/m9/mir2rs-borrowed-value-views.md).
 
-Non-goals: introducing hidden deep clones on `&T` returns, accepting unsound lifetime aliasing across temporary MIR `Vec` conversions, or relying on unspecified Rust `Option<T>` layouts via pointer casts.
+Non-goals: duplicating lowering paths that already work on `main` (literal `&[T; N]`, elided shallow `&T` with `Vec<exact>`/`String`, and `&[T]` of `exact` `Copy` structs), introducing hidden O(N) element clones on `&T` parameters, accepting unsound lifetime aliasing across temporary MIR bridges, or relying on unspecified `core::option::Option<T>` layouts via pointer casts.
 
 ## Plan
 
 Decided 2026-12-30 (maintainer, `/quest-plan` 24h PR audit):
-- ✅ Group the three tightly coupled `mir2rs` safe-surface export issues (`#731`, `#732`, `#733`) into one `[M]` quest over `mir2rs/src/{boundary,surface}.rs` and `rattle-lower/src/safe.rs` so `kodecs-rtmp`, `kodecs-srt`, and `kodecs-h265` get clean zero-copy Rust exports without overlapping edits across three PRs (rejected: leaving these ergonomics gaps untriaged).
+- ✅ Group the remaining `mir2rs` safe-surface export refusals from `#731`, `#732`, and `#733` into one `[M]` quest over `rattle-ir/src/surface.rs`, `rattle-lower/src/safe.rs`, and `mir2rs/src/{boundary,surface}.rs` (rejected: leaving these downstream blockers untriaged).
+
+Verified baseline on `main` (do **not** rebuild what already works since `snek-v0.2.0`):
+- **Already supported on `main`:**
+  - Literal `&[T; N]` / `&mut [T; N]` parameters with zero copy ([`docs/mir2rs.md`](/docs/mir2rs.md#what-safe-rust-can-call), [`rattle/boundary/src/direct.rt:7`](/rattle/boundary/src/direct.rt#L7) `checksum(&[u8; 16])`, [`mir2rs/tests/refuse.rs:1576`](/mir2rs/tests/refuse.rs#L1576)).
+  - Elided `&T` parameters for `Value` structs with shallow `String` / `Vec<exact>` fields via `lent()` / `incoming_shared()` ([`mir2rs/tests/refuse.rs:965`](/mir2rs/tests/refuse.rs#L965) `references_to_structs_that_rust_lays_out_itself`).
+  - Returning `&[T]` of `exact` `Copy` structs with zero copy ([`rattle/boundary/src/crossing.rt:48`](/rattle/boundary/src/crossing.rt#L48) `after(&[Acked], usize) -> &[Acked]`).
+- **Exact refusals still present on `main`:**
+  - `&Option<T>` → `"no rule for what its reference leads to"` ([`rattle-ir/src/surface.rs:300-315`](/rattle-ir/src/surface.rs#L300-L315)).
+  - `&mut Vec<T>` + any borrowing return → `"its result could keep a value that MIR only has for the call"` ([`mir2rs/src/boundary.rs:198-199`](/mir2rs/src/boundary.rs#L198-L199)).
+  - `&[T; CONST]` with a named const length → `"no rule for the length \`KEY\`"` ([`mir2rs/tests/refuse.rs:1583`](/mir2rs/tests/refuse.rs#L1583)).
+  - `&'a T` with a named lifetime on a `lent` value struct → `"`&'a T` could be kept after the call"` ([`mir2rs/src/boundary.rs:268`](/mir2rs/src/boundary.rs#L268)).
+  - `&T` with nested `Vec<NonExact>` fields (e.g. `Vec<String>`) → `"each call would convert every element of a \`Vec\` in \`&T\`"` ([`mir2rs/src/boundary.rs:274`](/mir2rs/src/boundary.rs#L274)), and `&[T]` for non-`exact` `Copy` value structs → `"a reference to elements of \`T\` would need a copy"` ([`rattle-lower/src/safe.rs:1061`](/rattle-lower/src/safe.rs#L1061)).
 
 Implementation steps:
 
-1. **`&[T; N]` parameters and `&[T]` returns of `exact` `Copy` structs (`#731`, `#733`):**
-   - Lift the `&[T; N]` refusal in `rattle-lower/src/safe.rs` / `mir2rs/src/surface.rs` when `T` is `exact` (forwarding the pointer directly into MIR with compile-time layout assertions matching `[T; N]` across all three target layouts: 64-bit, 32-bit 4-byte-aligned `i686`, 32-bit 8-byte-aligned `wasm32`/`armv7`, and big-endian).
-   - Lift `&[T]` return restrictions for `exact` `Copy` structs (`#[repr(C)]` structs with verified size/align/field-offset assertions matching MIR on all three layouts), returning `&'a [T]` directly with zero copy.
-2. **Lifetime-aware temporary-bridge check for `&mut Vec<T>` + borrowed return (`#731`):**
-   - Refine [`mir2rs/src/boundary.rs:168-199`](/mir2rs/src/boundary.rs#L168-L199) so a temporary MIR bridge (such as `&mut Vec<T>`) only triggers `"its result could keep a value that MIR only has for the call"` when the result type actually mentions the temporary argument's lifetime (or has an elided/unconstrained lifetime that could unify with it).
-   - Keep fail-closed refusal whenever the result could borrow from the `&mut` argument (adding explicit negative refusal tests in [`mir2rs/tests/refuse.rs`](/mir2rs/tests/refuse.rs)).
-3. **`&Option<T>` parameters (`#732`) and `&T` parameters for `Value` structs with `Vec` fields (`#733`):**
-   - Lower `&Option<T>` where `T` is an exported `Value` / transparent struct into a temporary MIR `Option<mir::T>` on the stack for the call (borrowing `T` by reference if `exact`, or marshaling fields without cloning `Vec` buffers when `Vec` fields are only read via MIR slice/borrowed representation; never mutating caller-owned Rust `Vec` headers).
-   - For `&T` where `T` is a `Value` struct containing `Vec` fields (`#733`), either accept `TRef<'_>` (when [`mir2rs-borrowed-value-views.md`](/quest/m9/mir2rs-borrowed-value-views.md) has landed) AND/OR construct a read-only stack `mir::T` borrowing the Rust `Vec`'s `(ptr, len, cap)` for the duration of the call (refusing `&mut T` and refusing any return lifetime borrowing from that stack temporary unless proven safe), verifying under Miri that no provenance/aliasing rules are violated.
-   - Update `snek-semver` if any new exported signature shape needs tracking, and document supported parameter/return shapes in [`docs/mir2rs.md`](/docs/mir2rs.md).
-4. **Verification (proven vs tested):**
+1. **`&Option<T>` parameters (`#732`):**
+   - Permit `Surface::Option(inner)` behind a shared `Surface::Reference` in [`rattle-ir/src/surface.rs:300-315`](/rattle-ir/src/surface.rs#L300-L315) (keeping `&mut Option<T>` refused unless explicitly handled) and lower it through `lent()` / `incoming_shared()` in [`mir2rs/src/boundary.rs`](/mir2rs/src/boundary.rs) and [`mir2rs/src/surface.rs`](/mir2rs/src/surface.rs) when `inner` is shallow and free of non-`Copy` opaque handles (building a stack `mir::Option<mir::T>` for the call without copying any `Vec` backing store).
+2. **Lifetime-aware temporary-bridge check for `&mut Vec<T>` and `&'a T` (`#731`, `#733`):**
+   - Replace the blanket `!before.is_empty() && self.unit.may_borrow(&result)` check at [`mir2rs/src/boundary.rs:198-199`](/mir2rs/src/boundary.rs#L198-L199) and the blanket named-lifetime rejection at [`mir2rs/src/boundary.rs:268`](/mir2rs/src/boundary.rs#L268) with an explicit lifetime-set check: collect the lifetimes carried by every `lent` (temporary-bridge) argument (treating elided lifetimes per Rust's elision rules conservatively), and refuse **only** if the result type mentions one of those temporary-bridge lifetimes (or has an elided/anonymous borrow that could unify with it).
+   - Keep fail-closed refusal tests in [`mir2rs/tests/refuse.rs`](/mir2rs/tests/refuse.rs) proving that `fn bad<'a>(out: &'a mut Vec<u8>) -> &'a [u8]` and `fn bad_elided(out: &mut Vec<u8>) -> &[u8]` are still rejected.
+3. **Named-constant array lengths `&[T; CONST]` (`#731`):**
+   - Where the written signature names a constant length identifier (e.g. `[u8; KEY]`), resolve the concrete length from MIR's `Type::Array(_, len)` during surface/MIR matching (verifying the constant matches MIR's array length and emitting the concrete `[T; N]` in Rust, refusing non-array MIR mismatches fail-closed).
+4. **Verify `#733` (`kodecs-h265` `&Sps`/`&Pps`/`&SliceHeader` and `&[CodingUnit]`/`&[Coefficient]`) against `main`:**
+   - Check the exact field graphs of `Sps`, `Pps`, `SliceHeader`, `CodingUnit`, and `Coefficient` in `moq-dev/kodecs#870` against `main` + [`mir2rs-borrowed-value-views.md`](/quest/m9/mir2rs-borrowed-value-views.md).
+   - Add regression tests confirming literal `&[u8; 32]`, shallow `&StructWithVec`, and `&[ExactCopyStruct]` pass (so `#731`/`#733` are verified end-to-end on `main`), and if `kodecs-h265`'s `Copy` structs or `Value`-with-`Vec` structs hit a remaining non-`exact` layout refusal (such as `#[repr(C)]` enum fields or nested `Vec` of `exact` structs), close that exact refusal cleanly without hidden O(N) element conversions.
+   - Update [`docs/mir2rs.md`](/docs/mir2rs.md) and `snek-semver` if any new exported signature shape needs tracking.
+5. **Verification (proven vs tested):**
    - **Proven:** unchanged 64-bit Rattle MIR proofs.
-   - **Tested only:** add boundary round-trip and negative refusal tests in `mir2rs/tests/` (covering `&[u8; 32]`, `receive<'a>(&mut self, &'a [u8], &mut Vec<u8>) -> Result<Event<'a>, Fault>`, `&Option<TransparentStruct>`, `&StructWithVec`, `&[CopyStruct]`, and lifetime-aliasing refusals), verify differential agreement against Rattle's interpreter, and run ASan, 32-bit targets (`wasm32`, `armv7`), **Miri** (`i686` + `s390x`), and `just ci`.
+   - **Tested only:** round-trip and negative refusal tests in `mir2rs/tests/` (covering `&Option<TransparentStruct>`, `receive<'a>(&mut self, &'a [u8], &mut Vec<u8>) -> Result<Event<'a>, Fault>`, `&[u8; KEY]`, `&'a ShallowStruct` with non-borrowing return, lifetime-aliasing refusals, plus `#731`/`#733` regression coverage), differential agreement against Rattle's interpreter, ASan, 32-bit targets (`wasm32`, `armv7`), **Miri** (`i686` + `s390x`), and `just ci`.
 
 ## Closes
 
@@ -40,4 +55,4 @@ Implementation steps:
 
 ## Related
 
-- [Layout-match mir2rs enums and emit TRef<'a> views for Value structs](/quest/m9/mir2rs-borrowed-value-views.md) - complementary borrowed-return views for `Value` structs
+- [Layout-match mir2rs enums and emit TRef<'a> views for Value structs](/quest/m9/mir2rs-borrowed-value-views.md) - complementary borrowed-return views and expanded `exact` layout matching for `Value` structs
