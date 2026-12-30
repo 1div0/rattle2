@@ -20,7 +20,7 @@ check-changed: toolchain
 [positional-arguments]
 lookup +words:
     # Looking up lemmas must still work while the runner's own proofs are open.
-    SNEK_RUNNER=rust quest gate rattle/snek.sh toolchain
+    quest gate rattle/snek.sh toolchain --unsafe-rust-runner
     rattle/snek.sh lookup "$@"
 
 # Prove crates of Rattle, by name or folder. A program's MIR goes to .tmp/proofs/NAME.mir.
@@ -63,7 +63,7 @@ mir *arguments: toolchain
 lines +programs: toolchain
     quest gate rattle/snek.sh lines {{ programs }}
 
-# Upload the MIR that this host proved to mir_url (`SNEK_R2_*`), for hosts that can't run Rattle. `just ci` on x86-64 Linux, ARM64 Linux or ARM64 macOS fails if the store lacks some.
+# Upload the MIR that this host proved to mir-url (`SNEK_R2_*`), for hosts that can't run Rattle. `just ci` on x86-64 Linux, ARM64 Linux or ARM64 macOS fails if the store lacks some.
 [group('core')]
 upload *programs: toolchain
     quest gate rattle/snek.sh upload {{ programs }}
