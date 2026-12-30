@@ -153,8 +153,9 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          packaging/render-brew.py "$VERSION" release | tee snek.rb
+          packaging/render-brew.py "$VERSION" release >snek.rb
           ruby -c snek.rb
+          cat snek.rb
 
   publish:
     needs: [build, formula]
