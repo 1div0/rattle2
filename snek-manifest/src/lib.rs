@@ -615,7 +615,7 @@ pub struct Release {
     /// `plan` enforces by default.
     #[serde(default)]
     pub policy: BTreeMap<String, Ceiling>,
-    /// What `snek ffi pack` reads for each library, by its name.
+    /// What `snek ffi pack` and `snek ffi publish` read for each library, by its name.
     #[serde(default, rename = "ffi")]
     pub ffi: BTreeMap<String, LibraryRelease>,
 }
@@ -656,7 +656,14 @@ impl std::str::FromStr for Ceiling {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LibraryRelease {
+    /// The Maven group, or `ai.kixel` without one.
     pub maven_group: Option<String>,
+    /// Where Maven uploads to, or `MAVEN_REPOSITORY_URL` without one.
+    pub maven_url: Option<String>,
+    /// The Git repository that gets the SwiftPM package.
+    pub swift_repo: Option<String>,
+    /// The Git repository that gets the Go module.
+    pub go_repo: Option<String>,
 }
 
 /// Classify a manifest found while walking ancestors. Both branches parse the entire schema.
