@@ -63,6 +63,12 @@ pub(super) fn parts(
 ) -> Result<BTreeSet<Part>> {
     let is_chosen = |it: &str| packages.is_empty() || packages.contains(it);
     let members = checkout.workspace.members();
+    let asked = if packages.is_empty() {
+        &members
+    } else {
+        packages
+    };
+    checkout.workspace.check_layout(asked)?;
     let tools: BTreeSet<_> = members
         .iter()
         .filter(|it| checkout.workspace.is_tool(it))
@@ -82,9 +88,7 @@ pub(super) fn parts(
             checkout
                 .manifest
                 .programs()
-                .filter(|(package, folder)| {
-                    members.contains(*package) && checkout.manifest.test_32bit(folder)
-                })
+                .filter(|(_, folder)| checkout.manifest.test_32bit(folder))
                 .map(|(package, _)| package.to_owned())
                 .collect()
         })
@@ -101,6 +105,10 @@ pub(super) fn parts(
             }
         })
         .collect();
+    // Only the repository of `mir2rs` has its runtime and the crates that a target refuses.
+    if !checkout.workspace.has_translator() {
+        return Ok(parts);
+    }
     if target.runtime.is_some() && is_chosen(TRANSLATOR) {
         parts.insert(Part::Runtime);
     }

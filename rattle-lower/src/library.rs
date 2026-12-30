@@ -460,10 +460,19 @@ pub mod config {
 
     use snek_manifest::Root;
 
-    /// The root of the repository that has this folder, which isn't a proven crate's.
+    /// The root of the repository that has this folder, which may be a proven crate's.
     pub fn root(here: &Path) -> Result<&Path> {
-        let root = here.ancestors().find(|it| it.join("snek.toml").exists());
-        Ok(root.ok_or("no folder above it has a snek.toml")?)
+        for folder in here.ancestors() {
+            let config = folder.join("snek.toml");
+            if config.exists()
+                && snek_manifest::repository(&read(&config)?)
+                    .map_err(|error| format!("{}: {error}", config.display()))?
+                    .is_some()
+            {
+                return Ok(folder);
+            }
+        }
+        Err("no folder above it has the snek.toml of a repository".into())
     }
 
     /// The folder of the proven crates in the repository that has this one.
