@@ -59,6 +59,7 @@ fn main() -> u8
     (double(3) - 6) as u8
 }
 RATTLE
+printf 'rattle/** -text\n' >.gitattributes
 git init -q .
 git add .
 

@@ -5,13 +5,19 @@ fn paths_ignore_generic_arguments_and_tuple_members() {
     assert_eq!(parts("Result<foo::Bar, baz::Error>"), ("types", "Result"));
     assert_ne!(qualified("Option<&m::T>"), qualified("Option<m::T>"));
     assert_ne!(qualified("Option<[u8]>"), qualified("Option<u8>"));
+    assert_eq!(qualified("Vec<[u8; 4]>"), "Vec_Array_u8_4");
+    assert_eq!(
+        qualified("([[u8; 4]], [u8])"),
+        "Tuple_Slice_Array_u8_4_Slice_u8"
+    );
+    assert_eq!(qualified("[[u8; 4]; 2]"), "Array_Array_u8_4_2");
     assert_eq!(parts("Option<foo::Bar>"), ("types", "Option"));
     assert_eq!(parts("foo::Map<bar::Key>"), ("foo", "Map"));
     assert_eq!(parts("(foo::Bar, baz::Qux)"), ("types", "Tuple"));
 }
 
 #[test]
-fn every_list_layout_has_its_own_binding() {
+fn duplicate_qualified_names_fail_closed() {
     let names = ["u8", "Vec<u8>", "Vec<u8>", "Vec<u8>"].map(String::from);
     let list = || Type::List {
         element: 0,
@@ -20,18 +26,29 @@ fn every_list_layout_has_its_own_binding() {
         can_split: true,
     };
     let types = [Type::Integer(8, false), list(), list(), list()];
-    let (out, bindings) = generate(&names, &types, []).unwrap();
-    let tree = serde_json::to_value(bindings).unwrap();
-    assert!(out.contains("copyOut(value: Owned): Field[] | Uint8Array;"));
-    for (index, name) in [(1, "Vec_u8"), (2, "Vec_u8_2"), (3, "Vec_u8_3")] {
-        assert_eq!(
-            tree["types"][name]["make"],
-            serde_json::json!(["copyIn", index])
-        );
-        assert!(out.contains(&format!("readonly {name}:")));
-        assert!(out.contains(&format!("\"make\"(values: Iterable<number>): {name};")));
-        assert!(out.contains(&format!("\"split\"(value: {name}): Uint8Array;")));
-    }
+    assert!(
+        matches!(generate(&names, &types, []), Err(error) if error.contains("duplicate TypeScript name Vec_u8"))
+    );
+}
+
+/// Its promise takes a signal last, which no web function has.
+#[test]
+fn an_async_function_takes_a_signal() {
+    let function = |is_async| Function {
+        export: "demo::run",
+        call: "run",
+        parameters: vec![Parameter::Value(0)],
+        result: 0,
+        is_async,
+    };
+    let made = |is_async| {
+        let made = generate(&["bool".into()], &[Type::Bool], [function(is_async)]);
+        made.expect("a function").0
+    };
+    let text = made(true);
+    let own = "(arg0: boolean, signal?: AbortSignal): Promise<boolean>;";
+    assert!(text.contains(own), "{text}");
+    assert!(!made(false).contains("AbortSignal"));
 }
 
 #[test]
@@ -48,6 +65,7 @@ fn refuses_an_export_that_would_overwrite_a_helper() {
         call: "Item::make",
         parameters: vec![],
         result: 0,
+        is_async: false,
     };
     assert!(
         matches!(generate(&["demo::Item".into()], &[ty], [function]), Err(e) if e.contains("demo.Item.make"))
@@ -80,4 +98,68 @@ fn qualified_names_survive_a_different_export_order() {
         assert!(out.contains("\"split\"(value: Vec_u64): U64[];"));
         assert!(!out.contains("readonly Vec:"));
     }
+}
+
+#[test]
+fn a_fixed_size_array_is_a_typed_array() {
+    let mut names: Vec<String> = TypedArray::ALL
+        .map(|it| format!("[{}; 4]", it.name()))
+        .into();
+    let mut types: Vec<Type> = TypedArray::ALL.map(Type::Array).into();
+    let fields = (0..types.len()).map(|at| (None, at)).collect();
+    names.extend(["t::Held", "t::Uint8Array"].map(String::from));
+    types.push(Type::Struct(Variant { tag: "", fields }, true));
+    // A type of Rattle's with the name of one of JavaScript's.
+    types.push(Type::Hidden);
+    let functions = (0..TypedArray::ALL.len()).map(|of| Function {
+        export: "t::same",
+        call: TypedArray::ALL[of].name(),
+        parameters: vec![Parameter::Value(of)],
+        result: of,
+        is_async: false,
+    });
+    let (out, _) = generate(&names, &types, functions).unwrap();
+    for (at, it) in TypedArray::ALL
+        .map(TypedArray::name)
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            out.contains(&format!("\"{it}\"(arg0: {it}): {it};")),
+            "{out}"
+        );
+        assert!(out.contains(&format!("readonly \"_{at}\": {it};")), "{out}");
+    }
+    assert!(!out.contains("interface Uint8Array "));
+    assert!(out.contains("interface t_Uint8Array extends Owned"));
+}
+
+#[test]
+fn a_later_export_renames_nothing() {
+    let list = |element| Type::List {
+        element,
+        text: false,
+        can_make: true,
+        can_split: true,
+    };
+    let names = ["u8", "Vec<u8>", "u64", "Vec<u64>"].map(String::from);
+    let types = [
+        Type::Integer(8, false),
+        list(0),
+        Type::Integer(64, false),
+        list(2),
+    ];
+    let (before, old) = generate(&names[..2], &types[..2], []).unwrap();
+    let (after, new) = generate(&names, &types, []).unwrap();
+    let declared = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|it| it.contains("Vec_u8"));
+        lines.map(String::from).collect()
+    };
+    assert!(!declared(&before).is_empty());
+    assert_eq!(declared(&before), declared(&after));
+
+    let path = |it| serde_json::to_value(it).unwrap()["types"]["Vec_u8"].clone();
+    let (old, new) = (path(old), path(new));
+    assert!(old.is_object());
+    assert_eq!(old, new);
 }
