@@ -48,6 +48,29 @@ messages() {
 	program "$1" "snek-ffi/replay/$1"
 	run "$1"
 }
+# A header of another ABI than the library's fails to link, though the program calls nothing.
+skew() {
+	local language=$1 header=slab.h own=$out/skew.$1 hash other=0123456789abcdef it
+	[ "$language" = c ] || header=slab.hpp
+	mkdir -p "$own/same"
+	cp -r "$out/headers/slab_c/include/." "$own/same"
+	cp -r "$own/same" "$own/other"
+	hash=$(sed -nE 's/^void slab_abi_([0-9a-f]{16})\(void\);$/\1/p' "$own/same/slab.h")
+	[ "${#hash}" = 16 ] || { echo "slab.h names no witness" >&2 && return 1; }
+	sed -i.old "s/$hash/$other/g" "$own/other/"slab.h*
+	printf '#include "%s"\nint main(void) { return 0; }\n' "$header" >"$own/main.$language"
+	for it in same other; do
+		"compile_$language" -fsanitize=address -I "$own/$it" -c "$own/main.$language" -o "$own/$it.o"
+	done
+	link() { "compile_$language" -fsanitize=address "$own/$1.o" "$out/lib/libslab_c.$extension" "-Wl,-rpath,$out/lib" -o "$own/$1.run"; }
+	link same && "$own/same.run"
+	if link other >"$own/log" 2>&1; then
+		echo "$language linked a library of another ABI" >&2
+		return 1
+	fi
+	grep -q "slab_abi_$other" "$own/log" || { cat "$own/log" >&2 && return 1; }
+	echo "$language refuses to link another ABI"
+}
 go() {
 	mkdir "$out/go"
 	cp -r snek-ffi/go/. "$out/go"
@@ -83,6 +106,12 @@ for it in "${all[@]}"; do
 	esac
 	jobs+=($!)
 done
+if wants slab; then
+	for it in c cpp; do
+		skew "$it" &
+		jobs+=($!)
+	done
+fi
 failed=0
 for job in "${jobs[@]}"; do wait "$job" || failed=1; done
 [ "$failed" = 0 ] || exit 1
