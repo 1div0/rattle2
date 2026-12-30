@@ -165,9 +165,9 @@ fn finds_a_marshal_bug() {
 fn finds_a_mistake_that_nobody_refuses() {
     finds("moved", Language::Web, |path, text| {
         if path == "web/index.mjs" {
-            let right = "if (access === \"move\") handles.delete(token);";
+            let right = "removeHandle(token);\n\t\t\t\t\tmoved.push(item);";
             assert!(text.contains(right), "the runtime changed");
-            *text = text.replace(right, "if (access === \"move\") item.loan = null;");
+            *text = text.replace(right, "item.loan = null;\n\t\t\t\t\tmoved.push(item);");
         }
     });
 }
