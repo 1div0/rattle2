@@ -17,8 +17,8 @@ mod simulate;
 mod transcript;
 
 use crates::{
-    Subject, both, full, made_again, pick, proving, rests_on_these, spoiled_aim, spoiled_plan,
-    spoiled_subject, subject, tells,
+    Subject, both, diagnosed, full, made_again, pick, proving, rests_on_these, spoiled_aim,
+    spoiled_plan, spoiled_subject, subject, tells,
 };
 use ledger::{Standing, settle};
 use plan::{Aim, Claim, Crate, Level, Mode, Plan};
@@ -60,8 +60,11 @@ fn plans() -> Vec<Planned> {
     ];
     let mut plans = Vec::new();
     for crates in chains.map(|it| stacked(&it)) {
-        for mode in &modes {
-            let mut plan = Plan::new();
+        let all = modes
+            .iter()
+            .flat_map(|mode| diagnosed(mode).map(move |it| (mode, it)));
+        for (mode, (notes, no_fallback)) in all {
+            let mut plan = Plan::new().o3_options(notes, no_fallback);
             let made = plan.add(
                 &crates,
                 mode,
@@ -256,4 +259,58 @@ fn proven_is_said_only_of_the_plan_for_these_crates() {
     assert!(!seen.contains_key("another step's output"), "{seen:?}");
     assert!(never.is_empty(), "{seen:?}");
     assert_eq!(deciding.len(), 26, "{seen:?}");
+}
+
+/// The ledger takes the words of a proof in any order, and the plan's own check takes only those of a plan that `snek` makes.
+#[test]
+fn diagnostics_are_taken_only_as_a_plan_has_them() {
+    let crates = stacked(&[library("a"), program("b")]);
+    let fast = Mode::Prove {
+        executable: Some(Level::O3),
+    };
+    let flags = |words: &[&str]| -> Vec<String> { words.iter().map(|&it| it.into()).collect() };
+    let whole = "--whole-program";
+    let mut random = Random(1);
+    let mut asks = |made: (bool, bool), command: Option<&[&str]>| {
+        let mut plan = Plan::new().o3_options(made.0, made.1);
+        let added = plan.add(&crates, &fast, &simulate::logic(), &tools(), None);
+        added.expect("a plan");
+        if let Some(command) = command {
+            let (id, step) = plan
+                .steps()
+                .find(|it| it.1.command.iter().any(|it| it == whole))
+                .expect("the executable's step");
+            let mut step = step.clone();
+            let is_ours = |it: &String| it == whole || it == "--notes" || it == "--no-fallback";
+            let at = step.command.iter().position(is_ours).expect("a flag");
+            step.command.retain(|it| !is_ours(it));
+            step.command.splice(at..at, flags(command));
+            plan = plan.replaced(id, step);
+        }
+        let aim = plan.aims().last().expect("the program's claim").clone();
+        let of = subject(&crates, &aim);
+        let asked = [Asked {
+            what: "it",
+            aim,
+            of,
+        }];
+        let mut seen = Seen::new();
+        let mut world = World::default();
+        compare(&plan, &mut world, &asked, &mut random, &mut seen);
+        seen["it"]
+    };
+    for made in diagnosed(&fast) {
+        assert_eq!(asks(made, None), [1, 0], "{made:?}");
+    }
+    let refused: [&[&str]; 6] = [
+        &[whole, "--no-fallback", "--notes"],
+        &["--notes", whole],
+        &[whole, "--notes", "--notes"],
+        &[whole, "--no-fallback", "--no-fallback"],
+        &[whole, "--notes", "--mir"],
+        &[whole, whole],
+    ];
+    for words in refused {
+        assert_eq!(asks((false, false), Some(words)), [0, 1], "{words:?}");
+    }
 }

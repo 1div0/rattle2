@@ -269,6 +269,11 @@ if [ "$(uname -m)" = x86_64 ]; then
 	"$snek" prove --o3 --notes --json rattle/test_program >"$work/notes.first" 2>"$work/log" || fail "first notes run"
 	"$snek" prove --o3 --notes --json rattle/test_program >"$work/notes.second" 2>"$work/log" || fail "repeated notes run"
 	jq -e '.ran | length > 0' "$work/notes.second" >/dev/null || fail "notes did not rerun a diagnostic step"
+	for options in --no-fallback '--notes --no-fallback'; do
+		# shellcheck disable=SC2086 # They are words.
+		prove --o3 $options || fail "prove --o3 $options"
+		says 'rattle/test_program: proven'
+	done
 fi
 
 # Hosted ARM64 refuses the native-only diagnostics before it reads a crate.
@@ -811,7 +816,8 @@ if "$snek" ffi ffi_plain --lang c >"$work/log" 2>&1; then fail "a proof by hand 
 cp rattle/ffi_bytes_c/proofs/Invariants.antt "$stale"
 "$snek" ffi ffi_plain --lang c >"$work/log" 2>&1 || fail "the C functions of ffi_plain again"
 [ ! -e rattle/ffi_plain_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for plain values"
-[ ! -e rattle/ffi_handle_c/proofs/Invariants.antt ] || fail "a proof about the runtime's types for a handle alone"
+# C can borrow any handle with its `_as_ref`, which begins a use of it.
+[ "$(goals ffi_handle)" = cross-Packed ] || fail "ffi_handle has the proofs of $(goals ffi_handle)"
 [ "$(goals ffi_part)" = cross-Packed ] || fail "ffi_part has the proofs of $(goals ffi_part)"
 [ "$(goals ffi_read)" = 'cross-Packed cross-Single' ] || fail "ffi_read has the proofs of $(goals ffi_read)"
 [ "$(goals ffi_lend)" = cross-Packed ] || fail "ffi_lend has the proofs of $(goals ffi_lend)"
