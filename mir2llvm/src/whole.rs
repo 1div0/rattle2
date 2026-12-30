@@ -6,7 +6,7 @@
 use crate::tools::{self, Image, run_within, save};
 use crate::{Options, RUNTIME, Target};
 use mir2llvm_ir::AttributeSet;
-use sha2::{Digest, Sha256};
+use snek_manifest::Digest;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -44,37 +44,27 @@ pub(crate) fn runtime_key(
     image: Image,
     limit: Duration,
 ) -> Result<String, String> {
-    let mut hash = Sha256::new();
-    hash.update(RUNTIME.as_bytes());
-    hash.update(RUNTIME_CACHE_VERSION);
-    for name in OPAQUE {
-        hash.update(name.as_bytes());
-        hash.update([0]);
-    }
-    hash.update(options.target.triple().as_bytes());
-    hash.update(options.cpu.as_bytes());
-    hash.update(options.features.as_bytes());
-    hash.update([
+    let flags = [
         u8::from(options.is_sanitized),
         u8::from(image == Image::Executable),
-    ]);
-    hash.update(tools::clang_identity(options.target, limit)?.as_bytes());
-    Ok(hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    ];
+    let clang = tools::clang_identity(options.target, limit)?;
+    let own: [&[u8]; 7] = [
+        RUNTIME.as_bytes(),
+        RUNTIME_CACHE_VERSION,
+        options.target.triple().as_bytes(),
+        options.cpu.as_bytes(),
+        options.features.as_bytes(),
+        &flags,
+        clang.as_bytes(),
+    ];
+    let parts = own.into_iter().chain(OPAQUE.map(str::as_bytes));
+    Ok(Digest::of_parts(parts).to_string())
 }
 
 fn file_hash(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut hash = Sha256::new();
-    hash.update(bytes);
-    Ok(hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(Digest::of(&bytes).to_string())
 }
 
 /// Builds the runtime's bitcode beside its checked textual form. The stamp

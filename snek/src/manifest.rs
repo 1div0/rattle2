@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
+use rattle_ir::stdlib::LIBRARY;
 pub use snek_manifest::{
     Avx2, Bench, Binaries, C, Entry, External, Ffi, Foreign, Generated, Glue, Host, Js, Oracle,
     Rattle, Rs, Runner, Upstream, crates_dir,
@@ -17,17 +18,6 @@ pub type Root = snek_manifest::Root<Rattle>;
 
 #[cfg(test)]
 mod test;
-
-/// The crates of the standard library, each with those that it uses.
-pub const LIBRARY: [(&str, &[&str]); 7] = [
-    ("core", &[]),
-    ("os", &["core"]),
-    ("access", &["core", "os"]),
-    ("heap", &["core", "access", "os"]),
-    ("global", &["core"]),
-    ("alloc", &["core", "global"]),
-    ("std", &["core", "access", "alloc", "global", "heap", "os"]),
-];
 
 pub trait CheckExternal {
     fn check(&self, name: &str) -> Result<(), Error>;
@@ -69,6 +59,8 @@ pub struct Outside {
     pub from: External,
     /// The names of the crates that it uses: of other repositories too, or ones that `snek` can bring, which it shares with ours.
     pub deps: Vec<String>,
+    /// Whether its `snek.toml` says that its bodies are only for proofs.
+    pub is_model_only: bool,
     /// The hash of each file that decides its proof, by Git's name for that, such as `COMMIT:rattle/a/src/lib.rt`.
     pub files: BTreeMap<String, Digest>,
 }
@@ -140,6 +132,8 @@ pub enum Error {
     Cycle(Vec<String>),
     /// This crate has a stand-in for one that it doesn't use.
     NoStandIn(String, String),
+    /// This crate is `model-only`, and something is made of its MIR.
+    TranslatedModel(String),
     /// This crate names a file or folder that could be anywhere.
     BadPath(String, String),
     /// We would translate this crate, which calls foreign code.
@@ -187,6 +181,10 @@ impl fmt::Display for Error {
             }
             Error::Duplicate(it, dep) => write!(f, "`{it}` repeats `{dep}` in program-deps"),
             Error::Cycle(it) => write!(f, "these crates use each other: {}", it.join(", ")),
+            Error::TranslatedModel(it) => write!(
+                f,
+                "{it} is `model-only`, so its bodies are only for proofs, and it can have no [rs], [c], [js] or [ffi]"
+            ),
             Error::NoStandIn(it, name) => {
                 write!(
                     f,
@@ -460,6 +458,7 @@ impl Manifest {
             let it = Outside {
                 from: from.clone(),
                 deps: Vec::new(),
+                is_model_only: false,
                 files: BTreeMap::new(),
             };
             (name.clone(), it)
@@ -506,6 +505,14 @@ impl Manifest {
                     || entry.foreign.is_some())
             {
                 return Err(Error::BadJs(folder.clone()));
+            }
+            if entry.model_only
+                && (entry.rs.is_some()
+                    || entry.c.is_some()
+                    || entry.js.is_some()
+                    || entry.ffi.is_some())
+            {
+                return Err(Error::TranslatedModel(folder.clone()));
             }
             if let Some(it) = &entry.generated {
                 check_path(folder, &it.from)?;
@@ -561,6 +568,7 @@ impl Manifest {
                         false => it.clone(),
                     })
                     .collect(),
+                model_only: it.is_model_only,
                 ..Entry::default()
             };
             let folder = outside_folder(&name);
@@ -782,6 +790,17 @@ impl Manifest {
     /// Whether this folder in rattle/ has a `snek.toml`.
     pub fn has(&self, folder: &str) -> bool {
         self.crates.contains_key(folder) && !self.outside.contains_key(folder)
+    }
+
+    /// The names of the crates whose bodies are only for proofs, of other repositories too.
+    pub fn model_only(&self) -> Vec<String> {
+        let all = self.crates.iter().filter(|it| it.1.model_only);
+        all.map(|it| name_of(it.0).to_owned()).collect()
+    }
+
+    /// Whether this folder's crate is one.
+    pub fn is_model_only(&self, folder: &str) -> bool {
+        self.crates.get(folder).is_some_and(|it| it.model_only)
     }
 
     /// The Rust that is made of this folder's crate, if any is.

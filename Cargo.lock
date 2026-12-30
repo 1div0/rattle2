@@ -719,6 +719,7 @@ dependencies = [
 name = "mir2llvm"
 version = "0.0.0"
 dependencies = [
+ "jni-sys",
  "mir2llvm-ir",
  "mir2rs",
  "rattle-fixtures",
@@ -726,7 +727,6 @@ dependencies = [
  "rattle-lower",
  "serde",
  "serde_json",
- "sha2",
  "snek-manifest",
  "snek-ts",
  "tempfile",
@@ -783,6 +783,7 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "serde",
+ "snek-manifest",
  "tempfile",
  "toml",
 ]
@@ -995,6 +996,7 @@ dependencies = [
  "kio",
  "rand",
  "rand_pcg",
+ "rattle-ir",
  "snek",
  "snek_ledger",
  "snek_plan",
@@ -1614,6 +1616,7 @@ dependencies = [
  "mir2llvm",
  "mir2llvm-tv",
  "mir2rs",
+ "rattle-fixtures",
  "rattle-ir",
  "rattle-lower",
  "regex-lite",
