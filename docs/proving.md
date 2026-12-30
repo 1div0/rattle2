@@ -10,6 +10,9 @@
 
 **Contents:** [ARM64 bundle](#the-arm64-bundle) · [Benchmarks](#how-fast-a-crate-is) · [`snek.toml`](#a-crates-snektoml) · [Packages (`.rpkg`)](#the-package-of-a-crate) · [crates.io](#a-proven-crate-on-cratesio) · [MIR distribution](#mir-for-hosts-without-rattle) · [External repos](#in-another-repository) · [Rattle compiler](#the-rattle-compiler) · [Cargo releases](#releases-of-cargo-crates) · [32-bit stdlib](#the-standard-library-at-32-bits)
 
+Rattle's proof covers the MIR produced by its pinned compiler. The translator, generated Rust, CLI freshness checks and package
+materialization are tested, and never extend that proof.
+
 [`snek`](../snek) checks and proves crates. Each command has a short answer that starts with what failed, and `--json`:
 
 ```bash
@@ -217,10 +220,10 @@ A crate of Rattle can be a package of Rust in the same folder: a `Cargo.toml` be
 | Where | What `build.rs` does | What it needs |
 |---|---|---|
 | A Git checkout | runs `snek rs emit`, with `--size` at `opt-level` `s` or `z` | `snek` on `PATH`, and the MIR from `snek fetch` |
-| A published package | takes `src/generated`, which it has, and fails if that isn't of the `mir/rpkg.sha256` and `snek.toml` beside it | nothing: no `snek`, no `mir2rs` and no network |
-| A checkout with `src/generated` | the same, and fails if the `snek` on `PATH` has another translator | a `snek` only for that last check |
+| A published package | takes `src/generated`, which it has, and fails if that isn't of the `mir/rpkg.sha256`, `mir/sources.sha256` and `snek.toml` beside it | nothing: no `snek`, no `mir2rs` and no network |
+| A checkout with `src/generated` | requires `SNEK_ALLOW_MATERIALIZED=1`, then checks the same files and fails if the `snek` on `PATH` has another translator | a `snek` only for that last check |
 
-**Rattle proved the MIR, for a 64-bit `core` and `alloc`.** `mir2rs`, `rustc` and the package are only **tested**, which the crate's docs and what is generated say too.
+**Rattle proved the MIR, for a 64-bit `core` and `alloc`.** `mir2rs`, `rustc` and the package are only **tested**, which the crate's docs and what is generated say too. Translation and materialization paths check the source ledger and refuse stale `.rt`, `specs/`, `lemmas/`, `proofs/`, dependency or active `[rattle]` pin inputs. `--allow-stale-mir` is available only for local debugging with `snek rs emit`, `snek c`, `snek js`, `snek ffi` or `snek test`. Materialization, package verification, FFI packing and `snek upload --check` always fail closed.
 
 `snek rs emit` keeps the Rust in `~/.cache/snek/rs`, by the hash of the MIR, the crate's `snek.toml`, the translator, `--size` and each `--export`. So the same again needs no MIR, also after an edit of the rest of `snek`. `snek rs translator-digest` prints the hash of that translator, which is of the manifests and sources of `mir2rs`, `rattle-ir`, `rattle-lower` and, when present, `mir2rs-rt`. That may have a tenth of `--cache-gb`, and `snek cache prune` tidies it too. Cargo runs `build.rs` again once the `snek` that it found on `PATH` changes. With a `build.rs` from before it did that, or another `PATH`, run `cargo clean -p CRATE`.
 
@@ -232,10 +235,11 @@ snek rs verify-package CRATE  # packs it, then checks and tests that offline, wi
 cargo publish --allow-dirty   # or `release-plz release`, with `publish_allow_dirty = true`
 ```
 
-- **Delete `src/generated` after a local try.** While it is there, a build takes it. It fails once `mir/rpkg.sha256`, `snek.toml` or the translator of the `snek` on `PATH` is another one, but an edit of a `.rt` alone changes none of these.
+- **Delete `src/generated` after a local try.** While it is there, a build takes it. A Git checkout must set `SNEK_ALLOW_MATERIALIZED=1` explicitly, and it fails once `mir/rpkg.sha256`, `mir/sources.sha256`, `snek.toml`, any generated-file checksum or the translator of the `snek` on `PATH` is another one.
+- `--allow-stale-mir` is a local debugging opt-out for `snek rs emit`, `snek c`, `snek js`, `snek ffi` and `snek test`. With this flag, `snek test` builds the translated Rust in a private workspace, leaves proof files untouched and neither reuses nor records test passes. Ordinary Cargo builds always verify sources.
 - **A published package never asks the `snek` on `PATH`**, as whoever builds it can't write its Rust again. Its `build.rs` knows it by the `Cargo.toml.orig` that Cargo adds, so `cargo publish` doesn't check the translator either: `verify-package` does.
 - **The materialized-package test runs Clippy with warnings denied and checks the generated crate with `--cfg mir2rs_scalar` outside the workspace.** This catches generated-code lint, configuration and scalar-build regressions.
-- **`verify-package` refuses** Rust that isn't of the committed MIR, a package that lacks the Rust or what was proven (`.rt`, `specs/`, `proofs/`, `mir/rpkg.sha256`), any other file of `mir/`, and more than the 10 MiB that crates.io takes. `--offline` binds only Cargo: nothing stops a build script from using the network.
+- **`verify-package` refuses** Rust that isn't of the committed MIR, a package that lacks the Rust or what was proven (`.rt`, `specs/`, `proofs/`, `mir/rpkg.sha256`, `mir/sources.sha256`), any other file of `mir/`, a changed generated-file checksum, and more than the 10 MiB that crates.io takes. `--offline` binds only Cargo: nothing stops a build script from using the network.
 - **The published Rust is always the one for speed**, as a package can't have both. `opt-level = "s"` still works there, and gives a larger program than in a checkout.
 - **release-plz** needs `materialize` only before `release-plz release`. `release-plz update` and `release-pr` copy the repository without what Git ignores, so to them each package differs from the published one. They then take only the commits since the release's tag, so keep `git_tag_enable` on. We read that in [its source](https://github.com/release-plz/release-plz/blob/d83d34eb6021baaffb11851f20b1a1ad244f39b6/crates/release_plz_core/src/command/update/updater.rs#L734), and didn't run it.
 - **A new version makes no MIR stale.** `sources.sha256` has no `Cargo.toml`, `Cargo.lock` or `.rs` of a crate. It has all else that Git knows there, such as data in `tests/`.
@@ -257,7 +261,7 @@ cargo publish --allow-dirty   # or `release-plz release`, with `publish_allow_di
 | `SNEK_PRINT_DIGEST`, `rattle/mirtext/` | what prints the MIR |
 | `SNEK_INTERPRET_DIGEST`, `rattle/interpret/` | what runs the interpreter, only for a program with `interpreted`, `calls` or `shown` |
 
-- **The standard library** is there by what defines it: `LIBRARY` in [`manifest.rs`](../snek/src/manifest.rs), and each function of [`steps.py`](../rattle/steps.py) that [`make_stdlib` uses](../snek/src/stdlib.rs). A new crate or proof option there makes all MIR stale. Another tool in the script doesn't.
+- **The standard library** is there by what defines it: `LIBRARY` in [`stdlib.rs`](../rattle-ir/src/stdlib.rs), and each function of [`steps.py`](../rattle/steps.py) that `make_stdlib` uses. A new crate or proof option there makes all MIR stale. Another tool in the script doesn't.
 - **No bundle's hash is there.** A new host in `[rattle.hosts]`, or a new bundle of the same library, changes no `sources.sha256`. That host's own `compiler` and `stdlib` are in the key of each step, so it proves everything again, and `just ci` compares the MIR with Git.
 - **Tested, not proven**: no proof covers that this list is whole. A bundle that is built from the same commit and definitions with another library in it stales no MIR in Git. Only a host that proves with it notices, if the MIR or an answer differs.
 
@@ -306,7 +310,7 @@ mir-url = "https://mir.moq.dev" # public MIR and line maps
 - **`snek ffi CRATE --lang kotlin`** writes the JNI crate to `rattle/CRATE_kt` and the wrappers to `.tmp/ffi/CRATE/kotlin`. Run `snek prove --write CRATE_kt` and `snek c CRATE_kt` to build the [direct JNI library](snek-ffi.md#kotlinjvm-and-android).
 - **`mir/cases.txt`** has the inputs that the interpreter runs, with a line `FUNCTION INPUT` for each. `snek record` picks them only in this repository, so write them by hand: `snek prove --write` adds the answers. At least one line of each function has to end in ` miri`, [for Miri to run](testing.md#which-cases-miri-runs), or `snek prove --check` refuses it.
 - **Git should ignore `.tmp/`**, where `snek` writes.
-- **`rattle/** -text` in `.gitattributes`** keeps Git for Windows from changing line endings, as `snek` hashes the files as they are. Without it, `fetch` there takes all MIR for that of other sources.
+- **`rattle/** -text` in `.gitattributes`** keeps Git from changing line endings, as `snek` hashes the files as they are. `snek prove --write` requires this attribute on every host. Without it, `fetch` there takes all MIR for that of other sources.
 
 | Where | How to get it | What it does |
 | --- | --- | --- |
