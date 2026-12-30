@@ -88,6 +88,44 @@ pub fn run(task: Task) -> Result<()> {
     if name.is_empty() || !name.chars().all(is_plain) {
         bail!("no library can be named `{name}`");
     }
+    if task.python.is_some() && task.programs.len() > 1 {
+        bail!("--python accepts one program so its module symbol cannot be overwritten");
+    }
+    if task.python.is_some() || task.node {
+        for program in &task.programs {
+            let (_, c) = of(&manifest, program)?;
+            if !c.sources.is_empty() {
+                bail!("{program} has c.sources, which --python/--node would ignore");
+            }
+            if c.jni {
+                bail!("{program} has c.jni, which conflicts with --python/--node");
+            }
+            let expected = match (&task.python, task.node) {
+                (Some(_), false) => {
+                    let extension = c
+                        .python
+                        .as_ref()
+                        .with_context(|| format!("{program} has no [c.python]"))?;
+                    python_exports(extension)
+                }
+                (None, true) => {
+                    let addon = c
+                        .node
+                        .as_ref()
+                        .with_context(|| format!("{program} has no [c.node]"))?;
+                    addon_exports(addon)
+                }
+                _ => unreachable!(),
+            };
+            if let Some(path) = c
+                .exports
+                .keys()
+                .find(|path| !expected.contains(path.as_str()))
+            {
+                bail!("{program} has c.exports entry {path}, which --python/--node does not use");
+            }
+        }
+    }
     let out = match &task.out {
         Some(it) => it.clone(),
         None => repo.root.join(".tmp/c").join(&name),
@@ -160,7 +198,9 @@ fn build(
                 &c.host,
                 abi,
             );
-            library.extend(entry.map_err(|it| anyhow!("{program}: {it}"))?);
+            library
+                .extend(entry.map_err(|it| anyhow!("{program}: {it}"))?)
+                .map_err(|it| anyhow!("{program}: {it}"))?;
             library.modules.push(module);
             continue;
         }
@@ -255,4 +295,32 @@ fn of<'t>(manifest: &'t Manifest, program: &str) -> Result<(&'t str, &'t C)> {
     let c = manifest.c(folder);
     let c = c.with_context(|| format!("{}/snek.toml has no [c]", manifest.path(folder)))?;
     Ok((folder, c))
+}
+
+fn python_exports(extension: &mir2llvm::python::Extension) -> BTreeSet<&str> {
+    let mut paths = BTreeSet::from(["cpython::init"]);
+    paths.extend(extension.execute.iter().map(String::as_str));
+    paths.extend(extension.end.iter().map(String::as_str));
+    paths.extend(extension.buffer.iter().map(String::as_str));
+    paths.extend(extension.release.iter().map(String::as_str));
+    paths.extend(extension.functions.iter().map(|it| it.path.as_str()));
+    paths.extend(extension.attached.iter().map(|it| it.path.as_str()));
+    for class in &extension.classes {
+        paths.extend(class.methods.iter().map(|it| it.path.as_str()));
+        paths.extend(class.repr.iter().map(String::as_str));
+        paths.extend(class.compare.iter().map(String::as_str));
+        paths.extend(class.hash.iter().map(String::as_str));
+        paths.extend(class.len.iter().map(String::as_str));
+    }
+    paths
+}
+
+fn addon_exports(addon: &mir2llvm::node::Addon) -> BTreeSet<&str> {
+    addon
+        .functions
+        .values()
+        .map(String::as_str)
+        .chain(addon.end.iter().map(String::as_str))
+        .chain((addon.tasks.iter()).flat_map(|it| it.paths().map(String::as_str)))
+        .collect()
 }

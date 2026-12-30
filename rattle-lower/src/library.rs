@@ -2,12 +2,14 @@
 
 use crate::export::{self, ExportSchema};
 use crate::mono::{self, LoweredUnit, RuntimeHook};
+use crate::safe::Boundary;
 use rattle_ir::interface::Interface;
 use rattle_ir::pkg::{Package, UnverifiedPackage, VerifiedPackage};
 use rattle_ir::proof::{self, HASH, read};
 use rattle_ir::syntax::Program;
 use rattle_ir::types::Types;
 use serde::Deserialize;
+use snek_manifest::Aliases;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -60,6 +62,8 @@ pub struct Library {
     stand_ins: BTreeMap<String, String>,
     /// The crates whose bodies are only for proofs.
     model_only: Vec<String>,
+    /// What bindings call the modules of its crates.
+    aliases: Aliases,
 }
 
 /// A lone crate exports at the root. Every module of a multi-crate library has a name.
@@ -125,6 +129,9 @@ impl Library {
     pub fn stand_ins(&self) -> &BTreeMap<String, String> {
         &self.stand_ins
     }
+    pub fn aliases(&self) -> &Aliases {
+        &self.aliases
+    }
     pub fn crate_folders(&self) -> &BTreeMap<String, PathBuf> {
         &self.crate_folders
     }
@@ -152,8 +159,27 @@ impl Library {
     /// The library of this folder, which has a `library.toml` or is a proven crate's. [`proof::package`] has its package.
     pub fn read(folder: &Path) -> Result<Library> {
         let read = || match folder.join(MANIFEST).exists() {
-            true => Library::several(folder, &|folder| Ok(proof::load(folder)?.into_package())),
+            true => Library::several(folder, &|folder, model_only| {
+                Self::one(
+                    folder,
+                    proof::load(folder)?.into_package(),
+                    None,
+                    model_only,
+                )
+            }),
             false => Library::of_crate(proof::load(folder)?, None),
+        };
+        read().map_err(|error| format!("{}: {error}", folder.display()))
+    }
+
+    /// The library that this folder of an older checkout was, whose packages this gives, to compare its exports with those of now.
+    /// Nothing translates it, so no stand-in's contract is checked again.
+    pub fn baseline(folder: &Path, package: &dyn Fn(&Path) -> Result<Package>) -> Result<Library> {
+        let one =
+            |folder: &Path, model_only| Self::declared(folder, package(folder)?, None, model_only);
+        let read = || match folder.join(MANIFEST).exists() {
+            true => Library::several(folder, &one),
+            false => one(folder, config::model_only(folder)?),
         };
         read().map_err(|error| format!("{}: {error}", folder.display()))
     }
@@ -192,9 +218,27 @@ impl Library {
         exports: Option<&[String]>,
         model_only: Vec<String>,
     ) -> Result<Self> {
+        let mut library = Self::declared(folder, package, exports, model_only)?;
+        // The file is of all that the crate exports, whichever of it this library has.
+        library.check_stand_ins(folder)?;
+        if let (Some(exports), LibraryModules::Root(root)) = (exports, &mut library.modules) {
+            root.exports = exports.to_vec();
+        }
+        Ok(library)
+    }
+
+    /// What its manifest says, with no check of what stands in for a crate.
+    fn declared(
+        folder: &Path,
+        package: Package,
+        exports: Option<&[String]>,
+        model_only: Vec<String>,
+    ) -> Result<Self> {
         let own = config::of(folder)?.ok_or("its snek.toml has no [rs]")?;
-        let exports = exports.unwrap_or(&own.exports);
-        let first = exports.first().ok_or("the config has no exports")?;
+        let first = exports
+            .unwrap_or(&own.exports)
+            .first()
+            .ok_or("the config has no exports")?;
         let (name, _) = first
             .split_once("::")
             .ok_or("an export has to be a path that starts at its crate")?;
@@ -211,7 +255,7 @@ impl Library {
             ));
         }
         crate::stand_ins::check(name, &own.stand_ins)?;
-        let mut library = Library {
+        Ok(Library {
             name: name.to_string(),
             program,
             interface,
@@ -227,13 +271,8 @@ impl Library {
             }),
             stand_ins: own.stand_ins,
             model_only,
-        };
-        // The file is of all that the crate exports, whichever of it this library has.
-        library.check_stand_ins(folder)?;
-        if let LibraryModules::Root(root) = &mut library.modules {
-            root.exports = exports.to_vec();
-        }
-        Ok(library)
+            aliases: config::aliases(folder)?,
+        })
     }
 
     fn check_stand_ins(&self, folder: &Path) -> Result<()> {
@@ -249,10 +288,15 @@ impl Library {
         folder: &Path,
         package: &dyn Fn(&Path) -> Result<UnverifiedPackage>,
     ) -> Result<Self> {
-        Self::several(folder, &|path| Ok(package(path)?.into_package()))
+        Self::several(folder, &|path, model_only| {
+            Self::one(path, package(path)?.into_package(), None, model_only)
+        })
     }
 
-    fn several(folder: &Path, read_package: &dyn Fn(&Path) -> Result<Package>) -> Result<Self> {
+    fn several(
+        folder: &Path,
+        read_crate: &dyn Fn(&Path, Vec<String>) -> Result<Self>,
+    ) -> Result<Self> {
         let manifest: Manifest = toml::from_str(&read(&folder.join(MANIFEST))?)
             .map_err(|error| format!("{MANIFEST}: {error}"))?;
         let here = folder.canonicalize().map_err(|error| error.to_string())?;
@@ -261,15 +305,15 @@ impl Library {
         let mut library: Option<Library> = None;
         let mut configs = Vec::new();
         let mut crate_folders = BTreeMap::new();
+        let mut aliases = Aliases::default();
         for it in &manifest.crates {
             let folder = config::named(&rattle, &it.of)?;
             crate_folders.insert(it.of.clone(), folder.clone());
             let own = config::of(&folder)?;
+            aliases = aliases.join(config::aliases(&folder)?)?;
             if folder.join(HASH).exists() {
                 let failed = |error| format!("{}: {error}", it.of);
-                let one = read_package(&folder)
-                    .and_then(|it| Self::one(&folder, it, None, model_only.clone()))
-                    .map_err(failed)?;
+                let one = read_crate(&folder, model_only.clone()).map_err(failed)?;
                 library = Some(match library {
                     None => one,
                     Some(all) => all.join(one).map_err(failed)?,
@@ -292,6 +336,7 @@ impl Library {
             }
         }
         library.crate_folders = crate_folders;
+        library.aliases = aliases;
         library.modules =
             LibraryModules::Named(modules(&manifest.name, &manifest.crates, &configs)?);
         for it in library.modules.iter() {
@@ -321,6 +366,7 @@ impl Library {
         self.interface.join(more.interface)?;
         self.crates.extend(more.crates);
         self.crate_folders.extend(more.crate_folders);
+        self.aliases = self.aliases.join(more.aliases)?;
         Ok(self)
     }
 
@@ -338,7 +384,13 @@ impl Library {
             })
             .collect();
         let mut exports = ExportSchema::new(modules, None, self.stand_ins.keys());
-        let entries = crate::safe::prepare(self, &mut types, &mut exports)?;
+        exports.aliases = self.aliases.clone();
+        let boundary = Boundary {
+            interface: &self.interface,
+            modules: &self.modules,
+            stand_ins: &self.stand_ins,
+        };
+        let entries = crate::safe::prepare(boundary, &mut types, &mut exports)?;
         let request = mono::Request {
             entries: &entries,
             hooks,
@@ -526,6 +578,11 @@ pub mod config {
             it.avx2.check(&it.avx2_roots)?;
         }
         Ok(rs)
+    }
+
+    /// What the bindings of the crate in this folder call the modules of others.
+    pub fn aliases(folder: &Path) -> Result<snek_manifest::Aliases> {
+        Ok(parse_config(&folder.join("snek.toml"))?.aliases)
     }
 
     /// The folders of all crates that have a `snek.toml`.
