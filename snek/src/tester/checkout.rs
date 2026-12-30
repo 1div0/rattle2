@@ -104,6 +104,7 @@ impl Checkout {
                 "mir2rs-rt/",
                 "rattle-ir/",
                 "rattle-lower/",
+                "snek-manifest/",
                 "snek/",
             ];
             let is_source = folders.iter().any(|it| file.starts_with(it))

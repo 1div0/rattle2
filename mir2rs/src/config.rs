@@ -1,14 +1,15 @@
 //! Writes a whole crate's Rust from the `[rs]` of its `snek.toml`.
 
 use crate::emit::Goal;
-use crate::modules::Module;
 use crate::{DOC_LINTS, LINTS, runtime};
 use rattle_ir::modules;
-use rattle_ir::pkg::Package;
+use rattle_ir::pkg::VerifiedPackage;
 use rattle_ir::proof::{self, HASH, read};
 use rattle_ir::stdlib;
 use rattle_lower::library::Library;
+use rattle_lower::library::LibraryModules;
 use serde::Deserialize;
+use snek_manifest::{Entry, External, Root};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -74,7 +75,7 @@ pub fn build() -> ExitCode {
         let folder = find(&here, package)?;
         // It may name the folder.
         println!("cargo::rerun-if-changed={}", here.join(CARGO).display());
-        // Its `crates_dir` says where that is.
+        // Its `crates-dir` says where that is.
         let config = root(&here)?.join("snek.toml");
         println!("cargo::rerun-if-changed={}", config.display());
         // Cargo itself runs a build script again when the translator changes.
@@ -218,16 +219,17 @@ fn source_paths(folder: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn local_chain(folder: &Path, repository: &Path) -> Result<Vec<PathBuf>> {
-    let root_text = read(&repository.join("snek.toml"))?;
-    let root: toml::Table = toml::from_str(&root_text).map_err(|error| error.to_string())?;
-    let crates_root = repository.join(
-        root.get("crates_dir")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("rattle"),
-    );
+    let root: Root = manifest(repository)?;
+    let crates_root = repository.join(&root.crates_dir);
     let crates = crate_paths(&crates_root, repository)?;
-    let external = root.get("external").and_then(toml::Value::as_table);
-    let names = chain(folder, &crates_root, &crates, external, repository, true)?;
+    let names = chain(
+        folder,
+        &crates_root,
+        &crates,
+        &root.external,
+        repository,
+        true,
+    )?;
     Ok(names
         .into_iter()
         .filter_map(|name| crates.get(&name).cloned())
@@ -302,9 +304,9 @@ fn repository_root(here: &Path) -> Result<PathBuf> {
             continue;
         }
         let text = read(&snek)?;
-        let table: toml::Table =
-            toml::from_str(&text).map_err(|error| format!("{}: {error}", snek.display()))?;
-        if table.contains_key("repository") && path.is_file() {
+        let found = snek_manifest::repository(&text)
+            .map_err(|error| format!("{}: {error}", snek.display()))?;
+        if found.is_some_and(|it| it.repository.is_some()) && path.is_file() {
             return Ok(ancestor.to_owned());
         }
     }
@@ -328,34 +330,35 @@ fn verify_settings(folder: &Path, repository: &Path, sources: &str) -> Result<()
 }
 
 fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
-    let root_text = read(&repository.join("snek.toml"))?;
-    let root: toml::Table = toml::from_str(&root_text).map_err(|error| error.to_string())?;
-    let bundled: toml::Table =
-        toml::from_str(include_str!("../../snek.toml")).map_err(|error| error.to_string())?;
-    let rattle = root
-        .get("rattle")
-        .and_then(toml::Value::as_table)
-        .or_else(|| bundled.get("rattle").and_then(toml::Value::as_table))
-        .ok_or("snek.toml has no [rattle]")?;
+    let root: Root = manifest(repository)?;
+    let rattle = match root.rattle {
+        Some(rattle) => rattle,
+        None => toml::from_str::<Root>(include_str!("../../snek.toml"))
+            .map_err(|error| error.to_string())?
+            .rattle
+            .ok_or("snek.toml has no [rattle]")?,
+    };
     // Not the bundle of any host, as in `settings` of `snek/src/repo.rs`.
     let mut parts = vec![
-        string(rattle, "commit")?,
+        rattle.commit,
         stdlib::digest(include_str!("../../rattle/steps.py"))?,
     ];
-    let crates_root = repository.join(
-        root.get("crates_dir")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("rattle"),
-    );
+    let crates_root = repository.join(&root.crates_dir);
     let crates = crate_paths(&crates_root, repository)?;
-    let external = root.get("external").and_then(toml::Value::as_table);
-    let chain = chain(folder, &crates_root, &crates, external, repository, true)?;
+    let chain = chain(
+        folder,
+        &crates_root,
+        &crates,
+        &root.external,
+        repository,
+        true,
+    )?;
     let own = relative_crate(folder, &crates_root, repository)?;
     for item in &chain {
         parts.push(item.clone());
         let item_path = crates.get(item);
         let declared = match item_path {
-            Some(path) => library_chain(path, &crates_root, &crates, external, repository)?,
+            Some(path) => library_chain(path, &crates_root, &crates, &root.external, repository)?,
             None => vec![item.clone()],
         };
         parts.push(if item == &own {
@@ -364,56 +367,28 @@ fn settings_digest(folder: &Path, repository: &Path) -> Result<String> {
             declared.join(" ")
         });
         let external_name = item.strip_prefix("external/").unwrap_or(item);
-        if let Some(value) = external.and_then(|all| all.get(external_name)) {
-            let value = value.as_table().ok_or("an external pin is not a table")?;
-            parts.push(format!(
-                "{}:{}",
-                string(value, "rev")?,
-                string(value, "path")?
-            ));
-        }
+        parts.extend(root.external.get(external_name).map(External::place));
     }
-    let own_manifest: toml::Table =
-        toml::from_str(&read(&folder.join("snek.toml"))?).map_err(|error| error.to_string())?;
-    let wanted = own_manifest
-        .get("rs")
-        .or_else(|| own_manifest.get("c"))
-        .or_else(|| own_manifest.get("js"))
-        .and_then(toml::Value::as_table);
-    if let Some(wanted) = wanted {
-        for key in ["exports", "interpreted", "shown"] {
-            let values = match wanted.get(key) {
-                Some(toml::Value::Array(values)) => values
-                    .iter()
-                    .filter_map(toml::Value::as_str)
-                    .collect::<Vec<_>>(),
-                Some(toml::Value::Table(values)) if key == "exports" => {
-                    values.keys().map(String::as_str).collect()
-                }
-                _ => Vec::new(),
-            };
-            parts.push(values.join(" "));
-        }
-        if let Some(toml::Value::Array(values)) = wanted.get("calls") {
-            parts.extend(
-                values
-                    .iter()
-                    .filter_map(toml::Value::as_str)
-                    .map(str::to_owned),
-            );
-        } else if let Some(value) = wanted.get("calls").and_then(toml::Value::as_str) {
-            parts.push(value.to_owned());
-        }
+    // The same tables in the same order as `Manifest::wanted` of `snek`.
+    let own: Entry = manifest(folder)?;
+    let names = |exports: &BTreeMap<String, String>| exports.keys().cloned().collect();
+    let wanted = match (own.c, own.rs, own.js) {
+        (Some(it), _, _) => Some((names(&it.exports), it.interpreted, it.shown, it.calls)),
+        (_, Some(it), _) => Some((it.exports, it.interpreted, it.shown, it.calls)),
+        (_, _, Some(it)) => Some((names(&it.exports), Vec::new(), Vec::new(), it.calls)),
+        _ => None,
+    };
+    if let Some((exports, interpreted, shown, calls)) = wanted {
+        parts.extend([exports, interpreted, shown].map(|it| it.join(" ")));
+        parts.extend(calls);
     }
     Ok(proof::hash_of_parts(&parts))
 }
 
-fn string(table: &toml::Table, name: &str) -> Result<String> {
-    table
-        .get(name)
-        .and_then(toml::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| format!("missing text `{name}`"))
+/// The `snek.toml` in this folder, by the one schema that refuses an unknown key.
+fn manifest<T: serde::de::DeserializeOwned>(folder: &Path) -> Result<T> {
+    let path = folder.join("snek.toml");
+    toml::from_str(&read(&path)?).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn crate_paths(root: &Path, repository: &Path) -> Result<BTreeMap<String, PathBuf>> {
@@ -463,26 +438,10 @@ fn relative_crate(folder: &Path, crates_root: &Path, repository: &Path) -> Resul
 }
 
 fn manifest_deps(folder: &Path, include_program: bool) -> Result<Vec<String>> {
-    let table: toml::Table =
-        toml::from_str(&read(&folder.join("snek.toml"))?).map_err(|error| error.to_string())?;
-    let mut deps = table
-        .get("deps")
-        .and_then(toml::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(toml::Value::as_str)
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let entry: Entry = manifest(folder)?;
+    let mut deps = entry.deps;
     if include_program {
-        deps.extend(
-            table
-                .get("program-deps")
-                .and_then(toml::Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(toml::Value::as_str)
-                .map(str::to_owned),
-        );
+        deps.extend(entry.program_deps);
     }
     Ok(deps)
 }
@@ -491,7 +450,7 @@ fn chain(
     folder: &Path,
     crates_root: &Path,
     crates: &BTreeMap<String, PathBuf>,
-    external: Option<&toml::Table>,
+    external: &BTreeMap<String, External>,
     repository: &Path,
     include_program: bool,
 ) -> Result<Vec<String>> {
@@ -512,7 +471,7 @@ fn walk_chain(
     folder: &Path,
     crates_root: &Path,
     crates: &BTreeMap<String, PathBuf>,
-    external: Option<&toml::Table>,
+    external: &BTreeMap<String, External>,
     repository: &Path,
     include_program: bool,
     found: &mut Vec<String>,
@@ -530,7 +489,7 @@ fn walk_chain(
                     found,
                 )?;
             }
-        } else if external.is_some_and(|all| all.contains_key(&dep)) {
+        } else if external.contains_key(&dep) {
             let dep = format!("external/{dep}");
             if !found.contains(&dep) {
                 found.push(dep);
@@ -550,7 +509,7 @@ fn library_chain(
     folder: &Path,
     crates_root: &Path,
     crates: &BTreeMap<String, PathBuf>,
-    external: Option<&toml::Table>,
+    external: &BTreeMap<String, External>,
     repository: &Path,
 ) -> Result<Vec<String>> {
     chain(folder, crates_root, crates, external, repository, false)
@@ -573,7 +532,7 @@ fn write_crate(
     goal: Goal,
     exports: Option<&[String]>,
 ) -> Result<[&'static str; 6]> {
-    let files = proof::package(folder).and_then(|it| generate(folder, it, goal, exports));
+    let files = proof::load(folder).and_then(|it| generate(it, goal, exports));
     let files = files.map_err(|error| format!("{}: {error}", folder.display()))?;
     let names = files.each_ref().map(|(name, _)| *name);
     for (name, text) in files {
@@ -584,26 +543,25 @@ fn write_crate(
     Ok(names)
 }
 
-/// The names and the text of the files that the Rust of this folder's crate has, if this is its package. Safe Rust can call these
-/// exports, or those of its `snek.toml`.
+/// Generate from the same folder whose committed hash authenticated this package.
 pub fn generate(
-    folder: &Path,
-    package: Package,
+    package: VerifiedPackage,
     goal: Goal,
     exports: Option<&[String]>,
 ) -> Result<[(&'static str, String); 6]> {
-    files(&Library::of_crate(folder, package, exports)?, goal)
+    files(&Library::of_crate(package, exports)?, goal)
 }
-
 /// The names and the text of the files of a library's Rust.
 pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
-    let unit = own.lower(&[rattle_lower::mono::RuntimeHook::HasKept])?;
+    let unit = own
+        .lower(&[rattle_lower::mono::RuntimeHook::HasKept])?
+        .finalize()?;
     let output = crate::emit::emit(
         &unit,
         &crate::emit::Request {
-            interface: &own.interface,
-            stand_ins: &own.stand_ins,
-            modules: &own.modules,
+            interface: own.interface(),
+            stand_ins: own.stand_ins(),
+            modules: own.modules(),
             entries: &[],
             goal,
         },
@@ -617,8 +575,8 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
          mod simd;\n\npub use api::*;\n"
         .to_owned();
     // Each module has its own.
-    let uses = match own.modules[..] {
-        [Module { name: None, .. }] => "use crate::mir::{self, *};\nuse crate::rt;\n\n",
+    let uses = match own.modules() {
+        LibraryModules::Root(_) => "use crate::mir::{self, *};\nuse crate::rt;\n\n",
         _ => "",
     };
     let api = format!(
