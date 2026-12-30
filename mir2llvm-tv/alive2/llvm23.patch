@@ -1,0 +1,108 @@
+diff --git a/llvm_util/known_fns.cpp b/llvm_util/known_fns.cpp
+index ce32ed80..079a16c0 100644
+--- a/llvm_util/known_fns.cpp
++++ b/llvm_util/known_fns.cpp
+@@ -509,8 +509,8 @@ namespace llvm_util {
+ bool llvm_implict_attrs(llvm::Function &f, const llvm::TargetLibraryInfo &TLI,
+                         FnAttrs &attrs, vector<ParamAttrs> &param_attrs,
+                         const vector<Value*> &args) {
+-  llvm::LibFunc libfn = TLI.getLibFunc(f);
+-  if (!TLI.has(libfn))
++  llvm::LibFunc libfn;
++  if (!TLI.getLibFunc(f, libfn) || !TLI.has(libfn))
+     return false;
+   return implict_attrs_(libfn, attrs, param_attrs,
+                         f.getReturnType()->isVoidTy(), args);
+@@ -536,8 +536,8 @@ known_call(llvm::CallInst &i, const llvm::TargetLibraryInfo &TLI,
+   if (!decl)
+     RETURN_EXACT();
+ 
+-  llvm::LibFunc libfn = TLI.getLibFunc(*decl);
+-  if (libfn == llvm::NotLibFunc)
++  llvm::LibFunc libfn;
++  if (!TLI.getLibFunc(*decl, libfn))
+     RETURN_EXACT();
+ 
+   auto tci = parse_fn_tailcall(i);
+diff --git a/llvm_util/llvm2alive.cpp b/llvm_util/llvm2alive.cpp
+index 11fb40d8..5e71b5e5 100644
+--- a/llvm_util/llvm2alive.cpp
++++ b/llvm_util/llvm2alive.cpp
+@@ -879,9 +879,7 @@ public:
+     case llvm::Intrinsic::scmp:
+     case llvm::Intrinsic::clmul:
+     case llvm::Intrinsic::pext:
+-    case llvm::Intrinsic::pdep:
+-    case llvm::Intrinsic::umulh:
+-    case llvm::Intrinsic::smulh: {
++    case llvm::Intrinsic::pdep: {
+       PARSE_BINOP();
+       handleIntrinsicArgAttrs(i, {&a, &b});
+       BinOp::Op op;
+@@ -910,8 +908,6 @@ public:
+       case llvm::Intrinsic::clmul:    op = BinOp::Clmul; break;
+       case llvm::Intrinsic::pext:     op = BinOp::PExt; break;
+       case llvm::Intrinsic::pdep:     op = BinOp::PDep; break;
+-      case llvm::Intrinsic::umulh:    op = BinOp::UMulH; break;
+-      case llvm::Intrinsic::smulh:    op = BinOp::SMulH; break;
+       default: UNREACHABLE();
+       }
+       ret = make_unique<BinOp>(*ty, value_name(i), *a, *b, op);
+@@ -973,9 +969,7 @@ public:
+     case llvm::Intrinsic::vector_reduce_fmin:
+     case llvm::Intrinsic::vector_reduce_fmax:
+     case llvm::Intrinsic::vector_reduce_fminimum:
+-    case llvm::Intrinsic::vector_reduce_fmaximum:
+-    case llvm::Intrinsic::vector_reduce_fminimumnum:
+-    case llvm::Intrinsic::vector_reduce_fmaximumnum: {
++    case llvm::Intrinsic::vector_reduce_fmaximum: {
+       PARSE_UNOP();
+       handleIntrinsicArgAttrs(i, {&val});
+       FpUnaryReductionOp::Op op;
+@@ -984,12 +978,6 @@ public:
+       case llvm::Intrinsic::vector_reduce_fmax:     op = FpUnaryReductionOp::FMax; break;
+       case llvm::Intrinsic::vector_reduce_fminimum: op = FpUnaryReductionOp::FMinimum; break;
+       case llvm::Intrinsic::vector_reduce_fmaximum: op = FpUnaryReductionOp::FMaximum; break;
+-      case llvm::Intrinsic::vector_reduce_fminimumnum:
+-        op = FpUnaryReductionOp::FMinimumnum;
+-        break;
+-      case llvm::Intrinsic::vector_reduce_fmaximumnum:
+-        op = FpUnaryReductionOp::FMaximumnum;
+-        break;
+       default: UNREACHABLE();
+       }
+       ret = make_unique<FpUnaryReductionOp>(*ty, value_name(i), *val, op,
+@@ -1841,10 +1829,6 @@ public:
+         attrs.set(ParamAttrs::NoFree);
+         break;
+ 
+-      case llvm::Attribute::NoFreeObj:
+-        attrs.set(ParamAttrs::NoFreeObj);
+-        break;
+-
+       default:
+         // If it is call site, it should be added at approximation list
+         if (!is_callsite)
+diff --git a/llvm_util/llvm_optimizer.cpp b/llvm_util/llvm_optimizer.cpp
+index 02fb9b23..41b3f429 100644
+--- a/llvm_util/llvm_optimizer.cpp
++++ b/llvm_util/llvm_optimizer.cpp
+@@ -29,8 +29,7 @@ string optimize_module(llvm::Module &M, string_view optArgs) {
+   Triple ModuleTriple(M.getTargetTriple());
+   unique_ptr<llvm::TargetMachine> TM;
+   if (ModuleTriple.getArch()) {
+-    auto ETM = codegen::createTargetMachineForTriple(
+-        M.getContext().getLibraryOptions(), ModuleTriple);
++    auto ETM = codegen::createTargetMachineForTriple(ModuleTriple);
+     if (auto E = ETM.takeError())
+       return toString(std::move(E));
+     TM = std::move(*ETM);
+@@ -40,7 +39,7 @@ string optimize_module(llvm::Module &M, string_view optArgs) {
+   FunctionAnalysisManager FAM;
+   CGSCCAnalysisManager CGAM;
+   ModuleAnalysisManager MAM;
+-  PassBuilder PB(M.getContext(), TM.get());
++  PassBuilder PB(TM.get());
+   ModulePassManager MPM;
+ 
+   PB.registerModuleAnalyses(MAM);

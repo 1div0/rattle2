@@ -33,6 +33,7 @@ in
     // import ./kotlin.nix { inherit pkgs; }
     // import ./llvm.nix { inherit pkgs lib isLinux; }
     // import ./tv.nix { inherit pkgs; }
+    // import ./alive2.nix { inherit pkgs; }
     // import ./platforms.nix {
       inherit
         pkgs
