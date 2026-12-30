@@ -2,8 +2,10 @@
 //! instruction, a flag, an attribute, metadata or a declaration.
 
 mod features;
+mod units;
 
 use std::collections::{HashMap, HashSet};
+pub use units::parse_units;
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -11,19 +13,38 @@ pub type Result<T> = std::result::Result<T, String>;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Target {
     #[default]
-    X64,
-    Arm64,
-    Win64,
+    LinuxX64,
+    LinuxArm64,
+    MacX64,
+    MacArm64,
+    IosArm64,
+    IosSimulatorArm64,
+    AndroidX64,
+    AndroidArm64,
+    WindowsX64,
+    WindowsArm64,
     Wasm32,
 }
 
 impl Target {
-    const ALL: [Target; 4] = [Target::X64, Target::Arm64, Target::Win64, Target::Wasm32];
+    const ALL: [Target; 11] = [
+        Target::LinuxX64,
+        Target::LinuxArm64,
+        Target::MacX64,
+        Target::MacArm64,
+        Target::IosArm64,
+        Target::IosSimulatorArm64,
+        Target::AndroidX64,
+        Target::AndroidArm64,
+        Target::WindowsX64,
+        Target::WindowsArm64,
+        Target::Wasm32,
+    ];
 
     pub fn extends(self, ty: &Ty) -> bool {
         match self {
-            Target::Arm64 => false,
-            Target::Win64 => *ty == Ty::Int(1),
+            Target::LinuxArm64 | Target::AndroidArm64 | Target::WindowsArm64 => false,
+            Target::WindowsX64 => *ty == Ty::Int(1),
             _ => matches!(ty, Ty::Int(1 | 8 | 16)),
         }
     }
@@ -31,8 +52,8 @@ impl Target {
     /// The bits of an address, and of a `usize`.
     pub fn pointer_bits(self) -> u32 {
         match self {
-            Target::X64 | Target::Arm64 | Target::Win64 => 64,
             Target::Wasm32 => 32,
+            _ => 64,
         }
     }
 
@@ -48,18 +69,80 @@ impl Target {
     /// The lines before the functions and after them that say nothing of one.
     fn header(self) -> [&'static str; 2] {
         match self {
-            Target::X64 => X64,
-            Target::Arm64 => ARM64,
-            Target::Win64 => WIN64,
+            Target::LinuxX64 => LINUX_X64,
+            Target::LinuxArm64 => LINUX_ARM64,
+            Target::MacX64 => MAC_X64,
+            Target::MacArm64 => MAC_ARM64,
+            Target::IosArm64 => IOS_ARM64,
+            Target::IosSimulatorArm64 => IOS_SIMULATOR_ARM64,
+            Target::AndroidX64 => ANDROID_X64,
+            Target::AndroidArm64 => ANDROID_ARM64,
+            Target::WindowsX64 => WINDOWS_X64,
+            Target::WindowsArm64 => WINDOWS_ARM64,
             Target::Wasm32 => WASM32,
         }
     }
 
+    pub(crate) fn matches(self, requested: mir2llvm::Target) -> bool {
+        use mir2llvm::Target as T;
+        matches!(
+            (self, requested),
+            (Self::LinuxX64, T::LinuxX64)
+                | (Self::LinuxArm64, T::LinuxArm64)
+                | (Self::MacArm64, T::MacArm64)
+                | (Self::MacX64, T::MacX64)
+                | (Self::IosArm64, T::IosArm64)
+                | (Self::IosSimulatorArm64, T::IosSimulatorArm64)
+                | (Self::AndroidX64, T::AndroidX64)
+                | (Self::AndroidArm64, T::AndroidArm64)
+                | (Self::WindowsX64, T::WindowsX64)
+                | (Self::WindowsArm64, T::WindowsArm64)
+                | (Self::Wasm32, T::Wasm32)
+        )
+    }
+
+    fn of(text: &str) -> Result<Self> {
+        let only = |prefix: &str| {
+            let mut lines = text.lines().filter(|line| line.starts_with(prefix));
+            let line = lines.next().ok_or_else(|| format!("missing {prefix}"))?;
+            match lines.next() {
+                None => Ok(line),
+                Some(_) => Err(format!("duplicate {prefix}")),
+            }
+        };
+        let triple = only("target triple")?;
+        let layout = only("target datalayout")?;
+        Self::ALL
+            .into_iter()
+            .find(|it| it.header() == [layout, triple])
+            .ok_or_else(|| {
+                format!("no rule for the line (unsupported target headers: {layout}, {triple})")
+            })
+    }
+
     fn declarations(self) -> &'static [&'static str] {
         match self {
-            Target::X64 | Target::Arm64 | Target::Win64 => &DECLARATIONS,
             Target::Wasm32 => &WASM32_DECLARATIONS,
+            _ => &DECLARATIONS,
         }
+    }
+
+    pub fn is_arm(self) -> bool {
+        matches!(
+            self,
+            Self::LinuxArm64
+                | Self::MacArm64
+                | Self::IosArm64
+                | Self::IosSimulatorArm64
+                | Self::AndroidArm64
+                | Self::WindowsArm64
+        )
+    }
+    pub fn is_x86(self) -> bool {
+        self.is_sysv() || self == Self::WindowsX64
+    }
+    pub fn is_sysv(self) -> bool {
+        matches!(self, Self::LinuxX64 | Self::MacX64 | Self::AndroidX64)
     }
 }
 
@@ -405,6 +488,8 @@ pub struct Module {
     pub target_cpu: Option<String>,
     pub effective_features: HashSet<String>,
     pub target: Target,
+    /// The raw `target-features`, as `mir2llvm` was asked for them.
+    pub features: String,
     pub functions: Vec<Function>,
     pub declarations: HashMap<String, Declaration>,
     pub names: HashMap<String, usize>,
@@ -441,6 +526,7 @@ impl Module {
                 .split_once('"')
                 .ok_or("unterminated target-features")?;
             flags = Some(list);
+            self.features = list.into();
             rest = tail;
         }
         if rest != " }" {
@@ -1299,19 +1385,45 @@ pub fn own_align(ty: &Ty, target: Target) -> Result<u64> {
     })
 }
 
-const X64: [&str; 2] = [
+const LINUX_X64: [&str; 2] = [
     r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#,
     r#"target triple = "x86_64-unknown-linux-gnu""#,
 ];
 
-const WIN64: [&str; 2] = [
+const WINDOWS_X64: [&str; 2] = [
     r#"target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#,
     r#"target triple = "x86_64-pc-windows-msvc""#,
 ];
 
-const ARM64: [&str; 2] = [
+const LINUX_ARM64: [&str; 2] = [
     r#"target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32""#,
     r#"target triple = "aarch64-unknown-linux-gnu""#,
+];
+
+const MAC_X64: [&str; 2] = [
+    r#"target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128""#,
+    r#"target triple = "x86_64-apple-macosx12.3.0""#,
+];
+const MAC_ARM64: [&str; 2] = [
+    r#"target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32""#,
+    r#"target triple = "arm64-apple-macosx12.3.0""#,
+];
+const IOS_ARM64: [&str; 2] = [MAC_ARM64[0], r#"target triple = "arm64-apple-ios16.0.0""#];
+const IOS_SIMULATOR_ARM64: [&str; 2] = [
+    MAC_ARM64[0],
+    r#"target triple = "arm64-apple-ios16.0.0-simulator""#,
+];
+const ANDROID_X64: [&str; 2] = [
+    LINUX_X64[0],
+    r#"target triple = "x86_64-unknown-linux-android24""#,
+];
+const ANDROID_ARM64: [&str; 2] = [
+    LINUX_ARM64[0],
+    r#"target triple = "aarch64-unknown-linux-android24""#,
+];
+const WINDOWS_ARM64: [&str; 2] = [
+    r#"target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-p:64:64-i32:32-i64:64-i128:128-n32:64-S128-Fn32""#,
+    r#"target triple = "aarch64-pc-windows-msvc""#,
 ];
 
 const WASM32: [&str; 2] = [
@@ -1329,22 +1441,11 @@ pub(crate) fn parse_imports<'a>(
     imports: impl Iterator<Item = &'a String>,
 ) -> Result<Module> {
     let imports: std::collections::HashSet<_> = imports.map(String::as_str).collect();
-    let mut triples = text
-        .lines()
-        .filter(|line| line.starts_with("target triple"));
-    let triple = triples.next().ok_or("missing target triple")?;
-    let target = Target::ALL
-        .into_iter()
-        .find(|it| it.header()[1] == triple)
-        .ok_or_else(|| format!("no rule for the line: {triple}"))?;
-    if triples.next().is_some() {
-        return Err("duplicate target triple".into());
-    }
+    let target = Target::of(text)?;
     let mut module = Module {
         target,
         ..Module::default()
     };
-    let mut layout = false;
     let mut attributes = false;
     let mut path = None;
     let mut lines = text.lines().enumerate();
@@ -1352,12 +1453,7 @@ pub(crate) fn parse_imports<'a>(
         let place = |error: String| format!("line {}: {error}: {line}", number + 1);
         if let Some(it) = line.strip_prefix("; ") {
             path = Some(it.to_string());
-        } else if line.is_empty() || line == triple {
-        } else if line == target.header()[0] {
-            if layout {
-                return Err(place("duplicate target datalayout".into()));
-            }
-            layout = true;
+        } else if line.is_empty() || target.header().contains(&line) {
         } else if line.starts_with("define ") {
             let mut function = header(line, target).map_err(place)?;
             function.0.path = path.take();
@@ -1370,7 +1466,12 @@ pub(crate) fn parse_imports<'a>(
             }
         } else if line.starts_with("declare ") {
             let runtime = target.declarations().contains(&line);
-            let declaration = declaration(line, target, runtime)
+            let kind = if runtime {
+                Prototype::Runtime
+            } else {
+                Prototype::Import
+            };
+            let declaration = declaration(line, target, kind)
                 .map_err(|e| place(format!("no rule for the line ({e})")))?;
             let name = &declaration.name;
             if !runtime && !imports.contains(name.as_str()) {
@@ -1400,9 +1501,6 @@ pub(crate) fn parse_imports<'a>(
         } else {
             return Err(place("no rule for the line".into()));
         }
-    }
-    if !layout {
-        return Err("missing target datalayout".into());
     }
     if !attributes {
         return Err("missing attributes #0".into());
@@ -1575,7 +1673,15 @@ fn extension(attributes: &[Attribute]) -> Option<String> {
     })
 }
 
-fn declaration(line: &str, target: Target, runtime: bool) -> Result<Declaration> {
+/// Who defines what a `declare` names.
+#[derive(Clone, Copy, PartialEq)]
+enum Prototype {
+    Import,
+    Runtime,
+    CrossUnit,
+}
+
+fn declaration(line: &str, target: Target, kind: Prototype) -> Result<Declaration> {
     let mut registers = HashMap::new();
     let mut reader = Reader {
         target,
@@ -1583,10 +1689,17 @@ fn declaration(line: &str, target: Target, runtime: bool) -> Result<Declaration>
         at: 1,
         registers: &mut registers,
     };
-    // Runtime declarations have already matched the exact target allowlist,
-    // including function attributes. Read their types for call-site checks.
-    if runtime {
-        reader.takes("noalias");
+    match kind {
+        Prototype::Import => {}
+        // Already matched the exact target allowlist, including function
+        // attributes. Read its types for call-site checks.
+        Prototype::Runtime => {
+            reader.takes("noalias");
+        }
+        Prototype::CrossUnit => {
+            reader.wants("hidden")?;
+            reader.wants("fastcc")?;
+        }
     }
     let result_attributes = reader.attributes()?;
     let result = reader.ty()?;
@@ -1597,7 +1710,7 @@ fn declaration(line: &str, target: Target, runtime: bool) -> Result<Declaration>
     let mut parameters = Vec::new();
     while !reader.takes(")") {
         let ty = reader.ty()?;
-        if runtime {
+        if kind == Prototype::Runtime {
             reader.takes("allocalign");
         }
         let attributes = reader.attributes()?;
@@ -1615,9 +1728,18 @@ fn declaration(line: &str, target: Target, runtime: bool) -> Result<Declaration>
             ));
         }
     }
-    if !runtime {
-        reader.wants("nounwind")?;
-        reader.ends()?;
+    match kind {
+        Prototype::Import => {
+            reader.wants("nounwind")?;
+            reader.ends()?;
+        }
+        Prototype::Runtime => {}
+        Prototype::CrossUnit => {
+            if !reader.metadata("0") || !line.ends_with(" #0") {
+                return Err("expected cross-unit attributes #0".into());
+            }
+            reader.ends()?;
+        }
     }
     Ok(Declaration {
         name,
