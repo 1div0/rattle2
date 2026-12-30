@@ -1,6 +1,8 @@
 //! Repository and crate manifests. No translation or filesystem dependencies.
 extern crate alloc;
+mod aliases;
 mod digest;
+pub use aliases::Aliases;
 pub use digest::Digest;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -193,6 +195,9 @@ pub struct Entry {
     /// of another crate may run one, so each has to have a stand-in, and it has no translation of its own.
     #[serde(default)]
     pub model_only: bool,
+    /// What its bindings call the modules of other crates whose items it exports.
+    #[serde(default)]
+    pub aliases: Aliases,
     /// What Rust is made of its MIR, if any is.
     pub rs: Option<Rs>,
     /// What C calls of it, and what it calls in C, if LLVM makes a library of its MIR.
@@ -674,6 +679,7 @@ pub fn repository(text: &str) -> Result<Option<Root>, toml::de::Error> {
             "deps"
                 | "program-deps"
                 | "model-only"
+                | "aliases"
                 | "rs"
                 | "c"
                 | "js"
