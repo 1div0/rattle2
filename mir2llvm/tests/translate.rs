@@ -1155,7 +1155,11 @@ fn an_addon_has_threads_only_for_tasks() {
     ];
     let (_, calls) = addon(Host::Process, |_, _, _| ()).expect("an addon");
     assert!(threads.iter().all(|it| !calls.contains(*it)), "{calls:?}");
-    let (_, calls) = addon_of("tasks_node", Host::Process, |_, _, _| ()).expect("an addon");
+    let (text, calls) = addon_of("tasks_node", Host::Process, |_, _, _| ()).expect("an addon");
+    // Work that nobody has begun ends without its call.
+    let skip =
+        "@node.task.skip(ptr %work) {\n  call void @tasks_node_tasks_skip(ptr %work)\n  ret void";
+    assert!(text.contains(skip), "{text}");
     assert!(threads.iter().all(|it| calls.contains(*it)), "{calls:?}");
 }
 
@@ -1166,7 +1170,10 @@ fn an_addon_refuses_tasks_of_other_types() {
     fn tasks(addon: &mut Addon) -> &mut snek_manifest::Tasks {
         addon.tasks.as_mut().expect("its tasks")
     }
-    let cases: [(&str, Change); 9] = [
+    let cases: [(&str, Change); 10] = [
+        ("task signature for tasks_node::tasks::lose", |it, _, _| {
+            tasks(it).skip = "tasks_node::tasks::lose".into();
+        }),
         ("task signature for tasks_node::nothing", |it, _, _| {
             tasks(it).run = "tasks_node::nothing".into();
         }),

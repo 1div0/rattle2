@@ -22,6 +22,7 @@ end = "tasks_node::types::end"
 
 [c.node.tasks]
 run = "tasks_node::tasks::run"
+skip = "tasks_node::tasks::skip"
 deliver = "tasks_node::tasks::deliver"
 lose = "tasks_node::tasks::lose"
 
@@ -48,6 +49,7 @@ lose = "tasks_node::tasks::lose"
 "tasks_node::tasks::deliver" = "tasks_node_tasks_deliver"
 "tasks_node::tasks::lose" = "tasks_node_tasks_lose"
 "tasks_node::tasks::run" = "tasks_node_tasks_run"
+"tasks_node::tasks::skip" = "tasks_node_tasks_skip"
 "tasks_node::tasks::t0_either" = "tasks_node_tasks_t0_either"
 "tasks_node::tasks::t1_routed" = "tasks_node_tasks_t1_routed"
 "tasks_node::tasks::t2_taken" = "tasks_node_tasks_t2_taken"

@@ -539,7 +539,7 @@ const sum = await api.lent.taken_async(marks, AbortSignal.timeout(100)); // reje
 
 - **An abort rejects the promise at once.** It skips the call if that hasn't begun. Otherwise the call goes on to its end, and what it gives is dropped.
 - **It moves its arguments before it returns**, but not for a signal that has aborted already. Whatever is refused rejects the promise too, and all arguments stay the caller's.
-- **A thread may end in the middle of one.** Node frees a thread-safe function as its environment ends, whether or not the pool still has it. So the addon waits there for those of its calls that have begun, which nothing interrupts, and drops their answers. It doesn't wait for the others, as Bun never makes them then.
+- **A thread may end in the middle of one.** Node frees a thread-safe function as its environment ends, whether or not the pool still has it. So the addon waits there for those of its calls that have begun, which nothing interrupts, and drops their answers. The others are never made.
 - **The task and its cancellation are proven**, [as C's are](../rattle/ffi_runtime/README.md#tasks). [One more contract](../rattle/tasks_node/imports.axioms) is assumed, that the work gets to the pool and its answer back, or to be dropped. `mir2llvm` writes that over Node-API, and it is only **tested**, as is the JavaScript around it: by [`tasks.mjs`](../snek-ffi/javascript/tasks.mjs) in Node, Bun and Deno, with AddressSanitizer in Node, and by [a host of ours](../snek-ffi/javascript/host.c), in which each of those calls fails once, with ThreadSanitizer and LeakSanitizer. ThreadSanitizer doesn't see the addon's own accesses.
 - `snek js` has no async functions, as WebAssembly has no thread to run one.
 

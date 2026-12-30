@@ -82,7 +82,7 @@ pub fn cancel<'s>(env: &mut Env<'s>, js: &'s Js) -> Result<&'s Js, Raised> {
     give_unit(env, ())
 }
 
-/// Has the work run on another thread, and `then` get its answer. If that fails, the work is done with all the same.
+/// Has the work run on another thread, and `then` get its answer. If that fails, the work ends without its call.
 fn queue<'s>(env: &Env<'s>, then: &'s Js, work: Box<Work>) -> Result<(), Raised> {
     tasks_node_raw::queue(env, then, work).finish()
 }
@@ -118,6 +118,15 @@ pub fn run(work: Box<Work>) -> Box<Answer> {
         }
     }
     Box::new(answer)
+}
+
+/// Ends work that nobody has begun and nobody waits for. Its arguments are dropped.
+pub fn skip(work: Box<Work>) {
+    match *work {
+        Work::Call0(completion, _a0, _a1, _a2) => completion.finish(None::<bool>, move |_cancelled, _value| ()),
+        Work::Call1(completion, _a0, _a1) => completion.finish(None::<bool>, move |_cancelled, _value| ()),
+        Work::Call2(completion, _a0) => completion.finish(None::<bool>, move |_cancelled, _value| ()),
+    }
 }
 
 /// `null` of a cancelled call, and otherwise an array of what it gave.

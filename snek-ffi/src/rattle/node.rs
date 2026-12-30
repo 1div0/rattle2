@@ -63,6 +63,7 @@ struct Glue<'a> {
     work: String,
     answers: String,
     runs: String,
+    skips: String,
     delivers: String,
 }
 
@@ -102,6 +103,7 @@ pub fn files(abi: &Abi, native: &Native, sources: &Sources, names: &Names) -> Re
         work: String::new(),
         answers: String::new(),
         runs: String::new(),
+        skips: String::new(),
         delivers: String::new(),
     };
     let mut refused = Vec::new();
@@ -1097,7 +1099,7 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
             ),
         )?;
         let text = format!(
-            r#"/// Has the work run on another thread, and `then` get its answer. If that fails, the work is done with all the same.
+            r#"/// Has the work run on another thread, and `then` get its answer. If that fails, the work ends without its call.
 fn queue<'s>(env: &Env<'s>, then: &'s Js, work: Box<Work>) -> Result<(), Raised> {{
     {raw}::queue(env, then, work).finish()
 }}
@@ -1109,6 +1111,12 @@ pub fn run(work: Box<Work>) -> Box<Answer> {{
     match *work {{
 {}    }}
     Box::new(answer)
+}}
+
+/// Ends work that nobody has begun and nobody waits for. Its arguments are dropped.
+pub fn skip(work: Box<Work>) {{
+    match *work {{
+{}    }}
 }}
 
 /// `null` of a cancelled call, and otherwise an array of what it gave.
@@ -1126,7 +1134,7 @@ pub fn lose(answer: Box<Answer>) {{
     drop(answer);
 }}
 "#,
-            self.runs, self.delivers
+            self.runs, self.skips, self.delivers
         );
         self.writer.line("tasks", text);
         Ok(())
@@ -1188,6 +1196,11 @@ pub fn lose(answer: Box<Answer>) {{
              let value = if completion.cancelled() {{ None }} else {{ Some({call}) }};\n            \
              completion.finish(value, move |_cancelled, value| {{\n                \
              if let Some(it) = value {{\n                    *given = Answer::Call{n}(it);\n                }}\n            }});\n        }}"
+        );
+        let unused = names.replace(", a", ", _a");
+        let _ = writeln!(
+            self.skips,
+            "        Work::Call{n}(completion{unused}) => completion.finish(None::<bool>, move |_cancelled, _value| ()),"
         );
         let given = self.key(&result)?.to_string();
         let _ = writeln!(
@@ -1414,6 +1427,7 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
             tasks: has_tasks.then(|| Tasks {
                 run: format!("{name}::tasks::run"),
                 deliver: format!("{name}::tasks::deliver"),
+                skip: format!("{name}::tasks::skip"),
                 lose: format!("{name}::tasks::lose"),
             }),
         };
@@ -1435,8 +1449,8 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
         if let Some(it) = &addon.tasks {
             let _ = writeln!(
                 manifest,
-                "\n[c.node.tasks]\nrun = \"{}\"\ndeliver = \"{}\"\nlose = \"{}\"",
-                it.run, it.deliver, it.lose
+                "\n[c.node.tasks]\nrun = \"{}\"\nskip = \"{}\"\ndeliver = \"{}\"\nlose = \"{}\"",
+                it.run, it.skip, it.deliver, it.lose
             );
         }
         manifest += "\n[c.node.functions]\n";
@@ -1445,7 +1459,7 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
         }
         manifest += "\n[c.exports]\n";
         let tasks = addon.tasks.iter();
-        let tasks = tasks.flat_map(|it| [&it.run, &it.deliver, &it.lose]);
+        let tasks = tasks.flat_map(|it| [&it.run, &it.skip, &it.deliver, &it.lose]);
         let paths: BTreeSet<&String> = (addon.functions.values().chain(&addon.end))
             .chain(tasks)
             .collect();

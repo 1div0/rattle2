@@ -589,6 +589,8 @@ pub struct Addon {
 pub struct Tasks {
     /// Makes an answer of the work, on any thread.
     pub run: String,
+    /// Ends the work without making its call, on any thread.
+    pub skip: String,
     /// Makes a value of JavaScript's of the answer.
     pub deliver: String,
     /// Drops an answer that JavaScript is no longer there for.

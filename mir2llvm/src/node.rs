@@ -182,7 +182,7 @@ impl Writer<'_> {
     }
 
     /// The symbols of what queued work goes through. Its types have to be that of what `queue` takes, and one of the answer.
-    fn tasks(&self, tasks: &Tasks) -> Result<[&str; 3]> {
+    fn tasks(&self, tasks: &Tasks) -> Result<[&str; 4]> {
         let wrong = |path: &str| format!("unsupported Node-API task signature for {path}");
         let of = |path: &str| {
             let function = self.interface.functions.get(path).filter(|it| {
@@ -200,6 +200,11 @@ impl Writer<'_> {
             _ => None,
         }
         .ok_or_else(|| wrong(&tasks.run))?;
+        let (skip, skip_symbol) = of(&tasks.skip)?;
+        let is_skip = matches!(&skip.parameters[..], [it] if boxed(&it.ty) == Some(work));
+        if !is_skip || skip.result != Type::Unit {
+            return Err(wrong(&tasks.skip));
+        }
         let (deliver, deliver_symbol) = of(&tasks.deliver)?;
         let is_delivery = match &deliver.parameters[..] {
             [env, it] => scope(&env.ty).is_some_and(|scope| {
@@ -224,7 +229,7 @@ impl Writer<'_> {
         if takes != Some(work) {
             return Err(format!("{path} has another type than {}", tasks.run));
         }
-        Ok([run_symbol, deliver_symbol, lose_symbol])
+        Ok([run_symbol, skip_symbol, deliver_symbol, lose_symbol])
     }
 
     fn imports(&self, name: &str) -> bool {
@@ -307,9 +312,10 @@ pub fn add(
         own.out += &text;
     }
     if let Some(tasks) = &addon.tasks {
-        let [run, deliver, lose] = own.tasks(tasks)?;
+        let [run, skip, deliver, lose] = own.tasks(tasks)?;
         let text = TASKS
             .replace("RUN", run)
+            .replace("SKIP", skip)
             .replace("DELIVER", deliver)
             .replace("LOSE", lose);
         own.out += &text;
@@ -483,7 +489,7 @@ define internal void @node.tag(ptr %to) alwaysinline {
 /// `complete`. So the hook claims such work instead, and whoever gets to it later leaves the function alone. The state goes from 0 to 1
 /// as a thread begins, and to 2 as it is done, or from 0 to 3 by the hook. Both hosts settle all work before they unload the library.
 ///
-/// Whatever fails here, the work still runs, as only that ends what it owes.
+/// Work that never begins still has to end, as it owes its completion. `skip` does that without the call, which could take long.
 const TASKS: &str = "\
 %node.task = type { ptr, ptr, ptr, i32 }
 @node.text.task = private unnamed_addr constant [7 x i8] c\"rattle\\00\"
@@ -521,7 +527,7 @@ ended:
   ; The environment has ended, and the function with it.
   %late.at = getelementptr %node.task, ptr %task, i64 0, i32 2
   %late = load ptr, ptr %late.at, align 8
-  call void @node.task.lose(ptr %late)
+  call void @node.task.skip(ptr %late)
   br label %done
 run:
   %function = load ptr, ptr %task, align 8
@@ -544,9 +550,8 @@ done:
   call void @mir2llvm_wake(ptr %state, i32 1)
   ret void
 }
-define internal void @node.task.lose(ptr %work) {
-  %answer = call ptr @RUN(ptr %work)
-  call void @LOSE(ptr %answer)
+define internal void @node.task.skip(ptr %work) {
+  call void @SKIP(ptr %work)
   ret void
 }
 define internal void @node.task.wait(ptr %task) {
@@ -694,7 +699,7 @@ free:
   call void @mir2llvm_deallocate(ptr %task, i64 32, i64 8)
   br label %lost
 lost:
-  call void @node.task.lose(ptr %work)
+  call void @node.task.skip(ptr %work)
   call void @node.failed(ptr %env)
   ret i32 1
 }
