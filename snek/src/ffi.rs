@@ -33,8 +33,6 @@ enum Language {
     /// A Node-API addon for Node, Bun and Deno, as Rattle in `rattle/CRATE_node` and `rattle/CRATE_node_raw`, and the JavaScript
     /// package around it, with the API that `snek js` gives
     Node,
-    /// The package of a TurboModule for React Native, with the API that `snek js` gives, and the same Rattle as for `node`
-    ReactNative,
     /// The WebAssembly package that `snek js` writes, for npm consumers
     Web,
 }
@@ -45,7 +43,7 @@ impl Language {
             Language::C | Language::Cpp | Language::Go | Language::Swift => Caller::C,
             Language::Python => Caller::Python,
             Language::Kotlin => Caller::Kotlin,
-            Language::Node | Language::ReactNative => Caller::JavaScript,
+            Language::Node => Caller::JavaScript,
             Language::Web => Caller::JavaScript,
         }
     }
@@ -80,6 +78,13 @@ pub struct Task {
     /// NAME-ffi-vVERSION tag
     #[arg(long, value_name = "COMMIT")]
     baseline: Option<String>,
+    /// For `pack`: override release.ffi.NAME.maven_group (defaults to ai.kixel)
+    #[arg(long)]
+    maven_group: Option<String>,
+    /// Allow using stale MIR for local debugging. `ffi pack` never accepts
+    /// this bypass because it publishes artifacts.
+    #[arg(long)]
+    allow_stale_mir: bool,
 }
 
 fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
@@ -93,8 +98,8 @@ pub fn run(task: Task) -> Result<()> {
             bail!("snek ffi pack CRATE");
         };
         ensure!(
-            !task.lock && !task.check && !task.breaking,
-            "`snek ffi pack` takes no --lock, --check or --breaking"
+            !task.lock && !task.check && !task.breaking && !task.allow_stale_mir,
+            "`snek ffi pack` takes no --lock, --check, --breaking or --allow-stale-mir"
         );
         return pack::run(pack::Request {
             program,
@@ -102,11 +107,12 @@ pub fn run(task: Task) -> Result<()> {
             out: task.out,
             targets: task.targets,
             baseline: task.baseline,
+            maven_group: task.maven_group,
         });
     }
     ensure!(
-        task.targets.is_empty() && task.baseline.is_none(),
-        "only `snek ffi pack` takes --target and --baseline"
+        task.targets.is_empty() && task.baseline.is_none() && task.maven_group.is_none(),
+        "only `snek ffi pack` takes --target, --baseline and --maven-group"
     );
     let [program] = task.programs.as_slice() else {
         bail!("snek ffi CRATE --lang LANGUAGE");
@@ -120,6 +126,9 @@ pub fn run(task: Task) -> Result<()> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
     let (folder, is_several) = place(&repo, &manifest, program)?;
+    if !task.allow_stale_mir {
+        fresh_program(&repo, &manifest, program, is_several, &folder)?;
+    }
     let out = task.out.clone();
     let out = out.unwrap_or_else(|| repo.root.join(".tmp/ffi").join(program));
     let lock = folder.join(snek_ffi::lock::FILE);
@@ -178,10 +187,6 @@ pub fn run(task: Task) -> Result<()> {
                 write(&out, snek_ffi::kotlin::files(library))?;
             }
             Language::Node => write(&out.join("node"), snek_ffi::native::node(library))?,
-            Language::ReactNative => write(
-                &out.join("react-native"),
-                snek_ffi::native::react::files(library),
-            )?,
             Language::Web => bail!("web is packed by `snek ffi pack`"),
         }
         let Some(files) = crossing else {
@@ -216,6 +221,37 @@ pub fn run(task: Task) -> Result<()> {
         println!("wrote {}", lock.display());
     }
     Ok(())
+}
+
+fn fresh_program(
+    repo: &Repo,
+    manifest: &Manifest,
+    program: &str,
+    is_several: bool,
+    folder: &Path,
+) -> Result<()> {
+    if !is_several {
+        let names = [program.to_owned()];
+        crate::glue::stage_for_names(repo, manifest, &names)?;
+        return crate::ensure_named_fresh(repo, manifest, &names);
+    }
+    #[derive(serde::Deserialize)]
+    struct Library {
+        crates: Vec<CrateName>,
+    }
+    #[derive(serde::Deserialize)]
+    struct CrateName {
+        #[serde(rename = "crate")]
+        name: String,
+    }
+    let text = fs::read_to_string(folder.join(snek_ffi::MANIFEST))?;
+    let names: Vec<_> = toml::from_str::<Library>(&text)?
+        .crates
+        .into_iter()
+        .map(|it| it.name)
+        .collect();
+    crate::glue::stage_for_names(repo, manifest, &names)?;
+    crate::ensure_named_fresh(repo, manifest, &names)
 }
 
 /// The folder of this crate, or of this library of several, and whether it is one of those.

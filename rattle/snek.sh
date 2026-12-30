@@ -26,4 +26,5 @@ if [ "$#" -gt 0 ] && [[ " ${core[*]} " == *" ${1} "* ]]; then
 	fi
 	exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --no-default-features "${features[@]}" --target-dir "$target_dir" -- "$@"
 fi
-exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek -- "$@"
+target_dir="${CARGO_TARGET_DIR:-$repo/.tmp/targets}/snek-noncore"
+exec cargo run -q --manifest-path "$repo/Cargo.toml" -p snek --target-dir "$target_dir" -- "$@"

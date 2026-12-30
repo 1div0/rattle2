@@ -1,9 +1,14 @@
 # What other languages call.
 
-# Call what `snek ffi` writes for C, C++, Go and Swift, or only run these: boundary, moq_wire, slab, handles, messages, go, swift.
+# Call what `snek ffi` writes for C, C++, Go and Swift, or only run these: boundary, moq_wire, slab, async, handles, messages, go, swift.
 [group('ffi')]
 snek-ffi-c *names:
     quest gate snek-ffi/test.sh {{ names }}
+
+# Race the tasks of `snek ffi` with their cancellation and shutdown from C and C++, under ThreadSanitizer.
+[group('ffi')]
+snek-ffi-async:
+    quest gate snek-ffi/async.sh
 
 # Call the libraries of several crates, or only run these: moq, sessions.
 [group('ffi')]
@@ -14,6 +19,11 @@ snek-ffi-libraries *names:
 [group('ffi')]
 snek-ffi-python *names:
     quest gate snek-ffi/python/test.sh {{ names }}
+
+# Race the asynchronous calls of the Python that `snek ffi` writes with their cancellation, shutdown and forks under ThreadSanitizer, or only run these tests.
+[group('ffi')]
+snek-ffi-python-tsan *names:
+    quest gate snek-ffi/python/tsan.sh {{ names }}
 
 # Replay generated JNI bindings on HotSpot, including the Java caller, close races and coroutines.
 [group('ffi')]
@@ -32,15 +42,10 @@ snek-ffi-kotlin-measure runtime="hotspot":
     quest gate cargo build -q -p snek
     SNEK_BIN="${CARGO_TARGET_DIR:-target}/debug/snek" nix develop .#kotlin --command quest gate snek-ffi/kotlin/measure.sh {{ quote(runtime) }}
 
-# Test what `snek ffi` writes for Node, Bun, Deno and React Native, or only one part: replay, misuse, kept, consumer.
+# Test what `snek ffi` writes for Node, Bun and Deno, or only one part: replay, misuse, kept, consumer.
 [group('ffi')]
 snek-ffi-javascript *parts:
     quest gate snek-ffi/javascript/test.sh {{ parts }}
-
-# Run the same in an app of React Native's: `make` it on any host, then `android` in an emulator, or `ios` in a simulator on a Mac.
-[group('ffi')]
-snek-ffi-app step:
-    quest gate snek-ffi/javascript/app.sh {{ step }}
 
 # Pack a crate by `snek ffi pack` in two new checkouts, and compare the bytes: all native languages and targets, or those of these arguments.
 [group('ffi')]

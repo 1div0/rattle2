@@ -21,11 +21,11 @@ export async function borrowers({ kept, raw, table, collect }) {
 
 function api(kept) {
 	const { Page, Reader } = kept.kept;
-	const { Option, Slice, Vec } = kept.types;
+	const { Option_u8: Option, Slice_u8: Slice, Vec_u8: Vec } = kept.types;
 	return {
 		...kept.kept,
 		Vec,
-		page: (...bytes) => Page.new(kept.view(bytesOf(...bytes))),
+		page: (...bytes) => Page.new(kept.borrowBytes(bytesOf(...bytes))),
 		next: (reader) => {
 			const { tag, fields } = Option.split(Reader.next(reader));
 			return tag === "Some" ? fields._0 : undefined;
@@ -168,7 +168,7 @@ function labels(kept) {
 function arguments_(kept, raw) {
 	const { Page, Reader, Vec, label, sum, page, next, dispose } = api(kept);
 	const own = bytesOf(1, 2, 3);
-	for (const it of [own, own.buffer, kept.view(own), kept.copy(own), null, undefined, "abc"]) {
+	for (const it of [own, own.buffer, kept.borrowBytes(own), kept.copy(own), null, undefined, "abc"]) {
 		refuses(() => Reader.over(it), TypeError, "");
 		refuses(() => label(it), TypeError, "");
 		refuses(() => raw["Reader::over"](it), TypeError, "");
@@ -260,7 +260,7 @@ function native(raw) {
 	free(label);
 }
 
-// What nobody disposes of goes with a collection, in any order. LeakSanitizer looks for what is left, where host.cpp runs this.
+// What nobody disposes of goes with a collection, in any order.
 function leaves(kept, collect) {
 	const { Page, Reader, Label, label, Vec, page, next } = api(kept);
 	for (let i = 0; i < 3; i++) {

@@ -2,8 +2,8 @@
 //! item crosses the foreign boundary, and refuses what the requested language cannot represent.
 
 use crate::ir::{
-    Access, Api, Arg, Closure, Enum, Field, Form, Function, Int, Mutability, Object, Opaque, Param,
-    Receiver, Record, Type, Variant,
+    Access, Api, Arg, AsyncFunction, Closure, Enum, Field, Form, Function, Int, Mutability, Object,
+    Opaque, Param, Receiver, Record, Type, Variant,
 };
 use crate::name::{join, single, snake};
 use rattle_ir::interface::Form as Shape;
@@ -19,7 +19,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 type Result<T> = std::result::Result<T, String>;
 
 /// What safe Rust can call of a proven crate, or of a library of several.
-pub fn collect(name: &str, unit: &LoweredUnit, caller: crate::Caller) -> Result<(Api, Sources)> {
+pub fn collect(
+    name: &str,
+    unit: &rattle_lower::mono::ValidatedUnit,
+    caller: crate::Caller,
+) -> Result<(Api, Sources)> {
     let functions = unit.exports.functions().map(|(_, it)| {
         let effects = it
             .function
@@ -32,6 +36,87 @@ pub fn collect(name: &str, unit: &LoweredUnit, caller: crate::Caller) -> Result<
         check_opaque(&api)?;
     }
     Ok((api, sources(name, unit)))
+}
+
+/// Add a dispatched entry point beside each selected free function. The work outlives
+/// the call, so neither its inputs nor its outputs may depend on a caller's storage.
+pub(crate) fn asynchronous(api: &mut Api, sources: &Sources, paths: &[String]) -> Result<()> {
+    for path in paths {
+        let mut found = api
+            .all()
+            .filter(|(_, f)| sources.functions.get(&f.path) == Some(path));
+        let Some((owner, f)) = found.next() else {
+            return Err(format!("async-functions: no export at `{path}`"));
+        };
+        if found.next().is_some() {
+            return Err(format!("async-functions: ambiguous export `{path}`"));
+        }
+        if owner.is_some() {
+            return Err(format!(
+                "async method `{path}` needs a free function facade"
+            ));
+        }
+        let adapter = adapter(api, f)?;
+        drop(found);
+        api.async_functions.push(adapter);
+    }
+    Ok(())
+}
+
+pub(crate) fn adapter(api: &Api, f: &Function) -> Result<AsyncFunction> {
+    let name = f.path.join("::");
+    if f.receiver.is_some() {
+        return Err(format!("unsupported async receiver in `{name}`"));
+    }
+    if f.access != Access::Call {
+        return Err(format!(
+            "unsupported async access {:?} in `{name}`",
+            f.access
+        ));
+    }
+    if f.holds {
+        return Err(format!("unsupported async retained borrow in `{name}`"));
+    }
+    let owned = |ty: &Type| match ty {
+        Type::Object(i) => api.objects[*i].lifetimes == 0,
+        it => it.is_plain(),
+    };
+    for p in &f.params {
+        if !owned(p.ty.some()) {
+            return Err(format!(
+                "unsupported async argument `{}` of `{name}`: {:?} must be owned",
+                p.name, p.ty
+            ));
+        }
+    }
+    let slot = |ty: &Type| {
+        if !owned(ty) {
+            return Err(format!(
+                "unsupported async result of `{name}`: {ty:?} must be plain or one owned handle"
+            ));
+        }
+        Ok(if *ty == Type::Unit {
+            Type::Bool
+        } else {
+            Type::Option(Box::new(ty.clone()))
+        })
+    };
+    let error = slot(f.err.as_ref().unwrap_or(&Type::Unit))?;
+    let value = slot(&f.ok)?;
+    if !f.total {
+        return Err(format!(
+            "unsupported async function `{name}`: expected a total function"
+        ));
+    }
+    Ok(AsyncFunction {
+        function: f.clone(),
+        callback: Closure {
+            is_mut: false,
+            params: vec![Type::Bool, error, value],
+            ok: Type::Unit,
+            err: None,
+        },
+    })
 }
 
 /// Python and JavaScript keep these values inside Rattle. Only the C family passes their bytes by value.
@@ -245,6 +330,18 @@ impl<'a> Collector<'a> {
 
     /// Fills in what a type has.
     fn named(&mut self, it: &Named) -> Result<()> {
+        // Python stores plain values inside its Value enum. Check each candidate here and
+        // the final tagged layout in mir2llvm, where the generated MIR is available.
+        if self.caller == crate::Caller::Python
+            && matches!(
+                self.types.get(it.path.as_str()),
+                Some(Type::Record(_) | Type::Enum(_))
+            )
+        {
+            let layout = self.unit.layouts.get(it.ty, Abi::Wide)?;
+            mir2llvm::python::instance_size(layout.size, layout.align)
+                .map_err(|why| format!("{}: {why}", it.name))?;
+        }
         let mut variants = self.variants(it)?;
         match self.types.get(it.path.as_str()) {
             Some(&Type::Object(i)) => {

@@ -54,15 +54,19 @@ pub struct Library<'t> {
 /// The module of a proven crate, by the package that came of its proof. It is refused if [`AXIOMS`] in its folder isn't what the proof
 /// takes as given of C.
 pub fn module(folder: &Path, binding: &Binding, options: &Options) -> Result<Module> {
-    let package = proof::package(folder)?;
-    check_axioms(folder, binding, &package.interface)?;
+    let package = proof::load(folder)?;
+    let binding = binding
+        .clone()
+        .verify(package.folder(), &package.program, &package.interface)?;
     // A report does without them, and most crates have none.
     let has_lines = options.has_simd_report && folder.join(LINES).exists();
     let lines = (options.has_debug || has_lines).then(|| Lines::read(folder));
     let lines = lines.transpose()?;
+    let model_only = rattle_lower::library::config::model_only(package.folder())?;
     let request = Request {
-        binding: Some(binding),
+        binding: Some(&binding),
         interface: Some(&package.interface),
+        model_only: &model_only,
         lines: lines.as_ref(),
         ..Request::default()
     };
@@ -84,19 +88,34 @@ pub struct Built {
 }
 
 impl Library<'_> {
-    /// Has it be the extension of CPython's whose tables [`Extension::add`](crate::python::Extension::add) wrote to one of its modules.
-    pub fn extend(&mut self, entry: Entry) {
-        self.exports.insert(entry.export);
+    /// Has it be the extension of CPython's whose tables [`python::add`](crate::python::add) wrote to one of its modules.
+    pub fn extend(&mut self, entry: Entry) -> Result<()> {
+        if !self.exports.insert(entry.export.clone()) {
+            return Err(format!("duplicate library export {}", entry.export));
+        }
         match entry.dll {
             Some(it) => {
                 let dll = self.dlls.entry(it.into()).or_default();
-                dll.functions.extend(entry.functions);
-                dll.data.extend(entry.data);
+                for name in entry.functions {
+                    if !dll.functions.insert(name.clone()) || dll.data.contains(&name) {
+                        return Err(format!("duplicate DLL symbol {name}"));
+                    }
+                }
+                for name in entry.data {
+                    if !dll.data.insert(name.clone()) || dll.functions.contains(&name) {
+                        return Err(format!("duplicate DLL symbol {name}"));
+                    }
+                }
             }
-            None => self
-                .may_take
-                .extend(entry.functions.into_iter().chain(entry.data)),
+            None => {
+                for name in entry.functions.into_iter().chain(entry.data) {
+                    if !self.may_take.insert(name.clone()) {
+                        return Err(format!("duplicate library symbol {name}"));
+                    }
+                }
+            }
         }
+        Ok(())
     }
 
     /// Writes the libraries for the options' target to this folder, and all that comes before them to a folder in it. This needs
@@ -184,10 +203,10 @@ impl Library<'_> {
             llc.arg("--function-sections");
         }
         run(llc.current_dir(&work))?;
-        let names = |of: &str| -> Result<BTreeSet<String>> {
+        let names = |object: &Path, of: &str| -> Result<BTreeSet<String>> {
             let mut nm = Command::new("llvm-nm");
             nm.args(["--extern-only", "--format=just-symbols", of]);
-            let printed = run(nm.arg(&object))?;
+            let printed = run(nm.arg(object))?;
             // Apple's compilers put a `_` before each.
             let name = |it: &str| match target.is_apple() {
                 true => it.strip_prefix('_').unwrap_or(it).to_string(),
@@ -202,10 +221,23 @@ impl Library<'_> {
             let all = printed.lines().map(str::trim);
             Ok(all.filter(|it| !is_constant(it)).map(name).collect())
         };
-        self.check_names(names("--defined-only")?)?;
-        self.check_calls(options, &names("--undefined-only")?)?;
+        self.check_names(names(&object, "--defined-only")?)?;
+        let mut undefined = names(&object, "--undefined-only")?;
+        // llc introduces this call after globaldce, too late for a definition in runtime.c.
+        let emulated = target.is_android() && undefined.remove("__emutls_get_address");
+        if emulated {
+            let source = save(work.join("android.c"), include_str!("android.c"))?;
+            let support = work.join("android.o");
+            run(&mut tools::compile(&source, target, false, &support))?;
+            undefined.extend(names(&support, "--undefined-only")?);
+        }
+        self.check_calls(options, &undefined, emulated)?;
 
-        let shared = self.link(options, folder)?;
+        let shared = self.link(
+            options,
+            folder,
+            emulated || (target.is_windows() && undefined.contains("_tls_index")),
+        )?;
         let symbols = match options.has_debug {
             true => Some(self.split(target, folder, &shared)?),
             false => None,
@@ -259,12 +291,17 @@ impl Library<'_> {
     }
 
     /// Makes the shared library of the object in this folder.
-    fn link(&self, options: &Options, folder: &Path) -> Result<PathBuf> {
+    fn link(&self, options: &Options, folder: &Path, has_tls: bool) -> Result<PathBuf> {
         let (target, name) = (options.target, self.name);
         let work = folder.join("work");
         let mut linker = linker(options);
         linker.current_dir(folder).arg("work/whole.o");
-        for it in stand_ins(target, &system(options), &work, self.limit)? {
+        for it in stand_ins(
+            target,
+            &system(options, target.is_android() && has_tls),
+            &work,
+            self.limit,
+        )? {
             linker.arg(it.strip_prefix(folder).unwrap_or(&it));
         }
         if !self.dlls.is_empty() {
@@ -305,10 +342,11 @@ impl Library<'_> {
                 let file = format!("{name}.dll");
                 let source = save(work.join("windows.c"), WINDOWS)?;
                 let support = work.join("windows.o");
-                run_within(
-                    &mut tools::compile(&source, target, false, &support),
-                    self.limit,
-                )?;
+                let mut clang = tools::compile(&source, target, false, &support);
+                if has_tls {
+                    clang.arg("-DMIR2LLVM_TLS");
+                }
+                run_within(&mut clang, self.limit)?;
                 linker.args(["/dll", "/noentry", "work/windows.o"]);
                 linker.args(self.exports.iter().map(|it| format!("/export:{it}")));
                 linker.arg(format!("/implib:{}", import(Path::new(&file)).display()));
@@ -324,6 +362,10 @@ impl Library<'_> {
             _ => {
                 let file = format!("lib{name}.so");
                 linker.args(["-shared", "-soname", &file]);
+                if has_tls {
+                    // A thread can outlive dlclose and still call the pthread key destructor.
+                    linker.args(["work/android.o", "-z", "nodelete"]);
+                }
                 if options.has_debug {
                     // By this a crash report says which library it is of. No system finds the tables without their index.
                     linker.args(["--build-id=sha1", "--eh-frame-hdr"]);
@@ -340,7 +382,12 @@ impl Library<'_> {
     }
 
     /// Refuses what neither the system nor the process that loads the library has, and a name of the latter's that nothing calls.
-    fn check_calls(&self, options: &Options, undefined: &BTreeSet<String>) -> Result<()> {
+    fn check_calls(
+        &self,
+        options: &Options,
+        undefined: &BTreeSet<String>,
+        emulated: bool,
+    ) -> Result<()> {
         let target = options.target;
         if let Some(it) = self.host.difference(undefined).next() {
             return Err(format!(
@@ -365,7 +412,7 @@ impl Library<'_> {
                 dll.functions.contains(it) || variable.is_some_and(|it| dll.data.contains(it))
             })
         };
-        let system = system(options);
+        let system = system(options, emulated);
         let system: BTreeSet<&str> = system.iter().flat_map(|it| it.1).copied().collect();
         let is_there = |it: &&String| {
             system.contains(it.as_str())
@@ -409,8 +456,19 @@ impl Library<'_> {
 }
 
 /// What a library may take of its target's system.
-fn system(options: &Options) -> Vec<Part> {
+fn system(options: &Options, emulated: bool) -> Vec<Part> {
     let mut all = options.target.system().to_vec();
+    if emulated {
+        all.push((
+            "libc.so",
+            &[
+                "pthread_getspecific",
+                "pthread_key_create",
+                "pthread_once",
+                "pthread_setspecific",
+            ],
+        ));
+    }
     if options.is_sanitized && options.target.is_apple() {
         // AddressSanitizer forgets the library's variables with it.
         all.push(("/usr/lib/libSystem.B.dylib", &["__cxa_atexit"]));
@@ -426,7 +484,7 @@ const LINKER_NAMES: [&str; 3] = [
 ];
 
 /// The names of [`WINDOWS`].
-const WINDOWS_NAMES: [&str; 2] = ["__chkstk", "_fltused"];
+const WINDOWS_NAMES: [&str; 3] = ["__chkstk", "_fltused", "_tls_index"];
 
 /// What a program is linked with to call this DLL. The static library has the name without `.dll`.
 fn import(shared: &Path) -> PathBuf {
