@@ -41,13 +41,13 @@ The standalone `rattle/interpret` helper accepts a positional seed for compatibi
 
 | Miri target | Tests | Required compile errors |
 |---|---|---|
-| `i686-unknown-linux-gnu` (32-bit little-endian, four-byte `u64` alignment) | `mir2rs-rt`, `mir2rs_portability`, `moq_wire`, `slab` | `boundary` needs aligned 64-bit atomics and `spike` needs 64-bit little-endian |
+| `i686-unknown-linux-gnu` (32-bit little-endian, four-byte `u64` alignment) | `mir2rs-rt`, `mir2rs_portability`, `moq_wire`, `slab`, `views` | `boundary` needs aligned 64-bit atomics and `spike` needs 64-bit little-endian |
 | `s390x-unknown-linux-gnu` (64-bit big-endian) | The same crates plus `boundary` | `spike` needs 64-bit little-endian |
 | `i586-unknown-linux-gnu` | Compilation only | `mir2rs_portability` needs SSE2 |
 
 The [portability fixture](../rattle/mir2rs_portability/README.md) compares with Rattle's interpreter and checks vector allocation addresses, native struct strides, enum payloads, niches and scalar and SIMD byte conversions against Rust. These are tests of [the translation](mir2rs.md#target-layouts). Rattle's proof covers the 64-bit MIR.
 
-On wasm32, in wasmtime, and on armv7, natively on `pi` (`public-aarch32`), `just ci` **runs the tests of 9 crates**: `boundary`, `h264_transform`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `slab` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. On `pi`, `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name. Other hosts compile-check `armv7-gnu` and its 32-bit refusal. The only emulator is `qemu-x86_64`, used for the `no-avx2` and `no-fma` fallback targets on x86-64 Linux.
+On wasm32, in wasmtime, and on armv7, natively on `pi` (`public-aarch32`), `just ci` **runs the tests of 10 crates**: `boundary`, `h264_transform`, `kuic_base`, `moq_auth`, `moq_mux_core`, `moq_mux_fmp4`, `moq_wire`, `slab`, `views` and `wire_simd`. They reach what `mir2rs` writes differently there, or ship there. **All others only have to build there**, which shows that their layouts and constants fit, and not what they answer. On `pi`, `just test qmux --target wasm32,armv7` still runs the tests of any crate that you name. Other hosts compile-check `armv7-gnu` and its 32-bit refusal. The only emulator is `qemu-x86_64`, used for the `no-avx2` and `no-fma` fallback targets on x86-64 Linux.
 
 **Debug, wasm32 and armv7 take few random inputs**, as `snek test` sets `SNEK_SMOKE` when it compiles these tests. They still take every recorded one. Release, AddressSanitizer and each set of vector registers have all random inputs, and the last two the debug checks too. So has `cargo test` by itself.
 
@@ -87,7 +87,7 @@ Miri runs those with `miri` at the end of their line, and **all other targets ru
 - **AddressSanitizer in [Go](snek-ffi.md#go)**, which has none there. Go's tests run without it. The Go of [a library of several crates](snek-ffi.md#a-library-of-several-crates) isn't tested there.
 - **A run that is killed as it unpacks a proof**: the test locks a FIFO, which macOS can't.
 - **How many threads a futex wakes**: only Linux's own say it. The tests there run on the condition variables that [stand in for them](../mir2rs-rt/src/rt.rs).
-- **The tasks of `snek ffi` with ThreadSanitizer**: [`snek-ffi/async.sh`](../snek-ffi/async.sh) needs Linux. `snek-ffi/test.sh` runs the same programs with AddressSanitizer there.
+- **The tasks of `snek ffi` with ThreadSanitizer**: [`snek-ffi/async.sh`](../snek-ffi/async.sh) needs Linux. `snek-ffi/test.sh` runs the same programs with AddressSanitizer there. So does [`snek-ffi/python/tsan.sh`](../snek-ffi/python/tsan.sh), which also builds a CPython with ThreadSanitizer the first time.
 - **Two loom AddressSanitizer model subprocesses**: `fanout/wakes` and `lock_free/swaps` switch stacks, and ARM64 macOS AddressSanitizer reports a stack-buffer-overflow before their expected deadlock checks. `snek test` names these skips. Their surrounding crate tests still run, and the models run on the other targets.
 
 ## Rattle's own tests

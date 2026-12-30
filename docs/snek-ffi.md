@@ -145,11 +145,11 @@ const auto held = chunk.hold(); // or until the guard goes: held.span()
 - a struct without fields, an array without items, and two names that are the same in C
 - a `NonZero` and a `Range`, and a reference to a number or an array, which [only rustc checks](mir2rs.md#numbers-and-arrays-by-reference). A struct whose fields are all `pub` and that has one is refused too, so make a field private, which hides them all
 
-Three crates never crossed, as each exports one of those shapes: `comb`, `kodecs_h264` and `moq_json`. `boundary` has more shapes than any other crate, to test `mir2rs`. [Twenty-five of its exports](../snek-ffi/replay/refused.rs) are refused, [each by its reason](../snek-ffi/tests/committed.rs). The tests here replay the rest.
+Three crates never crossed, as each exports one of those shapes: `fir`, `kodecs_h264` and `moq_json`. `boundary` has more shapes than any other crate, to test `mir2rs`. [Twenty-five of its exports](../snek-ffi/replay/refused.rs) are refused, [each by its reason](../snek-ffi/tests/committed.rs). The tests here replay the rest.
 
 rust2 has futures, callback traits and constants too, which we left out, as no proven crate exports any.
 
-**A call can also run elsewhere, and be cancelled**, in C and C++. `async-functions` below `[ffi]` in a crate's `snek.toml` names free functions, and each gets an `_async` form beside its own:
+**A call can also run elsewhere, and be cancelled**, in C, C++ and [Python](#asynchronous-calls-in-python). `async-functions` below `[ffi]` in a crate's `snek.toml` names free functions, and each gets an `_async` form beside its own. In C:
 
 ```c
 static void routed(void *user_data, bool cancelled, lent_Vec_Mark *error, lent_Vec_Mark *value); // owns both, and at most one is there
@@ -437,6 +437,28 @@ cache.push(group, slab.Bytes.view(b"next"))  # ends the borrow: each later use o
 
 These are medians of nine rounds of CPU time on a shared and busy host, with CPython 3.15, so only compare them with each other. Python uses the shared handle lock. The [fast path for reads](../rattle/ffi_runtime/README.md#who-may-use-a-handle) applies to C-family callers.
 
+### Asynchronous calls in Python
+
+Each function that [`async-functions`](#other-languages-without-rust2) names is an `async def` too:
+
+```python
+kept = await waits.chosen_async(one, other, True)  # moves both lists into the call
+task = asyncio.create_task(waits.spun_async(1_000_000))
+task.cancel()  # drops what the call took, or what it gives
+```
+
+- **The running event loop runs it**, on a thread of its default executor, and gets the result through `call_soon_threadsafe`. `set_default_executor` says how many run at once. An `Err` raises as it does in any other call. Without a running loop it raises `RuntimeError`.
+- **Cancelling the awaiting task** raises `CancelledError` there at once. A call that no thread began never runs, and drops what it took. One that runs goes on to its end, then drops its result or error. `asyncio.run` waits for that thread, as it does for each of its executor.
+- **At exit, the package waits for the calls that run**, by an `atexit` hook without the GIL, and lets no other begin: a later one raises `RuntimeError`. A call that no thread began holds up nothing.
+- **Fork before the first asynchronous call, or not at all.** After that, each call of the library raises `RuntimeError` in a child of `os.fork()`, also those that aren't asynchronous. There, `free` and the loss of the last reference do nothing, so the memory stays until the child ends, and the exit hook does nothing either. The parent goes on as before. A library without asynchronous functions checks nothing, and has no such guard.
+
+| Claim | How we know |
+|---|---|
+| A call is either completed or cancelled, and shutdown waits for each that runs | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#tasks), about its MIR for 64 bits |
+| The glue of [these calls](../rattle/waits_py/src/tasks.rt) never panics, and drops what it takes once | **Proven** by Rattle, and checked by its compiler, about the MIR, if [CPython keeps its contracts and `getpid` its own](../rattle/waits_py/imports.axioms) |
+| Results, errors, races of a cancellation with a completion, the wait at exit, and what a fork may do | **Tested only**, by [`tasks.py`](../snek-ffi/python/tasks.py) on CPython 3.11, 3.15 and 3.15 without a GIL: with AddressSanitizer by [`test.sh`](../snek-ffi/python/test.sh), and with ThreadSanitizer in the extension by [`tsan.sh`](../snek-ffi/python/tsan.sh). Without a GIL, the second has it in CPython too |
+| Each function asks first whether it is in a fork | **Tested** [on what `snek ffi` writes](../snek-ffi/tests/committed.rs) |
+
 ## Kotlin/JVM and Android
 
 `snek ffi --lang kotlin` writes a direct JNI module from Rattle MIR. JNI entry points take flat `Long` words and addresses into a per-thread direct `ByteBuffer` in native byte order. A `u64` keeps its bits in a signed `Long`. The wrapper checks the range of narrower integers and rejects negative sizes. There is no C ABI or Rust glue layer. Kotlin owns handles with a synchronized close gate, retains active roots while a call is in native code, and keeps each thread’s last 64 returned handles in a nursery. Close owned handles explicitly with Kotlin’s `use` or Java’s try-with-resources. A phantom reference handles eventual cleanup after eviction. Opaque ids compare and hash through Rattle, so a copy can look up the original key in a map.
@@ -476,7 +498,7 @@ const track = api.types.Option_slab_cache_TrackId.split(Cache.open(cache)); // m
 if (track.tag !== "Some") throw new Error("no room for a track");
 const group = api.types.Option_slab_arena_GroupId.split(Cache.begin(cache, track.fields._0));
 if (group.tag !== "Some") throw new Error("no room for a group");
-Cache.push(cache, api.duplicate(group.fields._0), api.view(frame)); // a `Uint8Array` where it lies. WebAssembly only has `api.copy`
+Cache.push(cache, api.duplicate(group.fields._0), api.borrowBytes(frame)); // a `Uint8Array` where it lies. WebAssembly uses `api.copy`
 const chunk = api.types.Option_Slice_u8.split(Cache.chunk(cache, group.fields._0, 0)); // a borrow, and no copy
 if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // copies it to a `Uint8Array`
 ```
@@ -493,7 +515,8 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 | No number is rounded, and a handle that moved, was freed, or is of another type, library or thread is refused | **Tested** there too, by [`misuse.mjs`](../snek-ffi/javascript/misuse.mjs), with `u64`s up to 2^64 - 1, and forged handles below the API |
 
 - **Numbers:** 64 and 128 bits are `bigint`s, and at most 32 bits `number`s. A result of at most 32 unsigned bits has the type `U53`. No larger one has that type yet, also where a type says that it is at most 2^53 - 1. Any other argument throws, and none is converted.
-- **Each conversion is a call.** `view` lends JavaScript's bytes, `Vec_u8.make` and `String.make` copy to values of Rattle's, and `bytes` and `split` copy back.
+- **Each conversion is a call.** `borrowBytes` lends JavaScript's bytes, `Vec_u8.make` and `String.make` copy to values of Rattle's, and `bytes` and `split` copy back.
+- **WebAssembly regions are checked views.** Use `region.write` for a checked copy, `region.readBytes` for a fresh copy, and synchronous `region.fill` for a zero-copy callback. `withView` gives a writable TypedArray only inside its callback, and only of an unborrowed `Vec<T>` or `&mut [T]` of fixed-width integers or `MaybeNan` floats. Any other list takes `copyOut`. Do not retain callback views, and do not re-enter the API or return a thenable from either callback.
 - **What a value keeps is never JavaScript's memory**, which a program may change, detach or transfer at any time. So a function whose result borrows its `&[u8]` or `&str` takes a `Vec_u8` or a `String`, and no region: `Reader.over(Vec_u8.make(bytes))`. `snek js` has a region there, and its wasm32 linear-memory handles are not garbage-collected.
 - **Nobody makes a value that borrows** but a function of the crate, so its type has no `make`, and `duplicate` refuses it. `split` gives the fields of one that shows them, with what it borrows as a borrow of its own, and ends its use of the lender.
 - **WebAssembly byte staging is limited to 4 GiB per instance.** A region past 4 GiB refuses, and after one that ends there no later byte conversion has room to stage.
@@ -548,3 +571,25 @@ This is **tested**, and not proven. [Its tests](../rattle-lower/src/mono/effects
 | `Cache.chunk` | 104 ns | 136 ns | 94 ns | 116 ns |
 
 That is the thread's CPU time on one thread of a busy x86-64 host. It says nothing of what other threads gain by getting the GIL.
+
+## Publishing a packed FFI release
+
+`snek ffi publish` validates a directory made by `snek ffi pack`, checks its source commit, version, committed MIR digests, Rattle pin, complete target coverage and per-archive `snek-ffi.json` attestations, then invokes the native ecosystem CLIs. Select targets with `--lang c,cpp,go,swift,python,kotlin,node,web` and use `--artifacts DIR` to resume from a particular pack. `--dry-run` runs validation and the platform dry-run commands without uploading or pushing the source baseline tag.
+
+The command discovers the previous `<library>-ffi-v<version>` tag from `origin` and refuses a missing local baseline. `--first-release` is accepted only when no earlier FFI tag exists. `--max` tightens `[release].policy`, while `--no-check` skips that policy ceiling. FFI changes are checked against both the Rattle `Interface` reachable from the configured exports and `api.json` when it exists. A breaking change requires an incompatible package version.
+
+Node and Web use `npm publish`, Python uses `uv publish` or `twine`, Kotlin uses Maven's deploy task, C and C++ use `gh release`, and Go and Swift commit and tag their configured destination repositories. Swift and Go require `--swift-repo` or `--go-repo` when no `[release.ffi.NAME]` destination is configured. Publishing always creates `<library>-ffi-v<version>` at the attested source commit, including npm- and PyPI-only releases.
+
+Publish targets may be configured in the root `snek.toml`.
+
+```toml
+[release.ffi.NAME]
+swift_repo = "git@github.com:OWNER/NAME-swift.git"
+go_repo = "https://github.com/OWNER/NAME-go.git"
+maven_group = "ai.kixel"
+maven_url = "https://MAVEN_HOST/repository/releases"
+```
+
+`--swift-repo`, `--go-repo` and `--maven-group` override the matching per-library key. Maven can also take its upload URL from `MAVEN_REPOSITORY_URL`. Maven publication reuses the packed POM, checks that its coordinates match the requested group, library and version, attaches an Android AAR with the `android` classifier, checks the Maven DNS ownership record and performs a static AAR load preflight before upload. Direct Maven Central endpoints are refused because `snek ffi pack` does not produce signed, sources or javadoc JARs.
+
+Rattle's proof covers the MIR only. Artifact attestation, wheel RECORD validation, target coverage, baseline export, Maven coordinate parsing, npm package selection, web and Python dry runs, phase ceilings, stale MIR refusal, a non-dry C release and its GitHub Release resume with stubbed `git` and `gh`, and Go and Swift destination commits and tags against bare repositories are tested with offline fixtures. Real registry uploads and Android loading remain platform operations that are not tested here. A failed publication keeps its temporary source reservation until the operator confirms no destination was published and clears it.
