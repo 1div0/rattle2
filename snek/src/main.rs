@@ -56,6 +56,8 @@ mod runner;
 mod sandbox;
 mod seen;
 mod store;
+#[cfg(all(test, unix, any(feature = "ffi", feature = "llvm")))]
+mod stub;
 #[cfg(test)]
 mod test;
 #[cfg(all(unix, feature = "rs"))]
