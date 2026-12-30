@@ -18,8 +18,9 @@ mod typescript;
 use crate::abi;
 use crate::code::{Scalar, U32};
 use crate::emit::Emitter;
+use crate::tools::Image;
 use crate::value;
-use crate::{Module, Options, Request, Target};
+use crate::{Module, Options, Request, Target, Wasm32Options};
 use rattle_ir::interface::Shape;
 use rattle_ir::layout::Width;
 use rattle_ir::surface::Surface;
@@ -311,19 +312,13 @@ fn check_export(exports: &ExportSchema, id: ExportId) -> Result<()> {
 }
 
 /// Translates the exports of a program, and all that they call, for JavaScript.
-pub fn translate(source: &Source, options: &Options) -> Result<Web> {
+pub fn translate(source: &Source, options: &Wasm32Options) -> Result<Web> {
     emit(source, options, &[])
 }
 
 /// Include ordinary export shells in the same unit for translation validation.
 /// Only the requested JavaScript exports contribute to the description.
-pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web> {
-    if options.target != Target::Wasm32 {
-        let name = options.target.name();
-        return Err(format!(
-            "JavaScript calls a module for wasm32, not for {name}"
-        ));
-    }
+pub fn emit(source: &Source, options: &Wasm32Options, plain: &[String]) -> Result<Web> {
     let program = &source.package.program;
     let interface = &source.package.interface;
     let modules = LibraryModules::Root(LibraryModule {
@@ -333,6 +328,7 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         avx2_roots: Vec::new(),
     });
     let stand_ins = BTreeMap::new();
+    let names = BTreeMap::new();
     let mut types = Types::new(program);
     if !types.has_own_heap() {
         return Err("no translation for a program with an allocator of its own".into());
@@ -342,7 +338,8 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         interface: Some(interface),
         ..Request::default()
     };
-    let options = crate::check(&request, options)?;
+    let options = Options::from(options);
+    crate::check(program.into(), &request, &options, None)?;
 
     let own = export::Module {
         name: None,
@@ -355,6 +352,7 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         interface,
         modules: &modules,
         stand_ins: &stand_ins,
+        names: &names,
     };
     let mut entries = safe::prepare_web(boundary, &mut types, &mut exports)?;
     entries.extend(plain.iter().map(|it| (it.clone(), vec![])));
@@ -380,7 +378,7 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
     .finalize()?;
 
     let unit = &lowered;
-    let mut emitter = Emitter::new(unit, &request, &options, false);
+    let mut emitter = Emitter::new(unit, &request, &options, Image::Library);
     let mut describer = Describer {
         known: HashMap::new(),
         numbers: HashMap::new(),
