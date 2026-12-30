@@ -446,7 +446,7 @@ pub struct Ffi {
     /// The number `T` for each type that borrows a `&[T]` in a private field, and has a public `from_parts` and `into_parts` of that.
     #[serde(default)]
     pub parts: BTreeMap<String, String>,
-    /// Whether some export may panic. If not, the proof of the C functions shows that none does.
+    /// Whether an export of this crate may panic. The proof of the glue shows of every other export that it does not.
     #[serde(default)]
     pub may_panic: bool,
 }
