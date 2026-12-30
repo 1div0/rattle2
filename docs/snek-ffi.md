@@ -231,6 +231,8 @@ For private native code, have the driver's Cargo build script emit `cargo::rustc
 
 For external SDK libraries, including `dylib=NAME` or an explicitly unbundled archive, install the SDK for both the build and the consumer. Cargo's search paths apply on the build host. Static packages record the library and framework names in order. The consumer supplies its own SDK paths, for example `LIBRARY_PATH=/opt/sdk/lib` for GCC, `LIB` for MSVC or `CGO_LDFLAGS=-L/opt/sdk/lib` for Go. Shared dependencies must also be discoverable by the runtime loader. The package never ships absolute build-host search paths or redistributes installed SDKs.
 
+`snek ffi pack` builds every target itself and can't merge packages from several hosts. A driver release for all targets therefore needs one Mac with the Apple, Android, Windows and Linux SDKs. An AAR with a driver needs Android API 26, and one without needs API 24.
+
 ## Packing a release
 
 `snek ffi pack CRATE` writes the packages of the seven native languages from the MIR of one clean checkout and publishes nothing. The Rust executable packs them directly in any repository with a root `snek.toml`, committed MIR for the crate and its glue, and a package `Cargo.toml` beside the crate or under `generated/NAME`. An omitted `[rattle]` uses the pin bundled with `snek`. Even packing Python distributions requires no Python interpreter, Nix flake or repository scripts.

@@ -173,7 +173,19 @@ fn pack<'a>(root: &'a Path, facts: &'a Facts) -> Pack<'a> {
         mir: ["demo", "demo_c", "demo_py", "demo_node"]
             .map(|name| (name.into(), "mir".into()))
             .into(),
+        axioms: [("demo_c", "raw::open"), ("demo_py", "raw::other")]
+            .map(|(name, path)| (name.into(), vec![path.into()]))
+            .into(),
     }
+}
+
+#[test]
+fn an_attestation_names_the_axioms_of_its_own_language() {
+    let facts = facts();
+    let info = pack(Path::new(""), &facts).metadata(Some(Language::C));
+    assert_eq!(info["axioms"], json!({"demo_c": ["raw::open"]}));
+    let text = "head\n\naxiom raw::open, of the symbol `open`\n    // Why: it is.\n";
+    assert_eq!(super::axiom_paths(text), ["raw::open"]);
 }
 
 fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Tested {
@@ -595,6 +607,7 @@ fn kotlin_needs_coroutines_only_to_suspend_and_leaves_no_jar() -> Tested {
     assert!(aar.contains_key("classes.jar") && aar.contains_key("jni/arm64-v8a/libdemo_kt.so"));
     let manifest = String::from_utf8_lossy(&aar["AndroidManifest.xml"]);
     assert!(manifest.contains("package=\"org.kixel.rattle.demo\""));
+    assert!(manifest.contains("minSdkVersion=\"24\""));
     assert!(!pom(&unzip(&root.join(&artifacts[1]))?).contains("coroutines"));
     assert!(!fs::read_to_string(&log)?.contains("coroutines"));
     let mut left: Vec<_> = root
@@ -603,6 +616,13 @@ fn kotlin_needs_coroutines_only_to_suspend_and_leaves_no_jar() -> Tested {
         .collect::<Result<_, _>>()?;
     left.sort();
     assert_eq!(left, ["bindings", &*artifacts[0], &*artifacts[1]]);
+
+    // A driver is linked for a newer system.
+    let mut driven = native.clone();
+    driven.insert("android-arm64/native-libs".into(), b"-llog".to_vec());
+    let aar = unzip(&root.join(&pack.kotlin(&driven)?[0]))?;
+    let manifest = String::from_utf8_lossy(&aar["AndroidManifest.xml"]);
+    assert!(manifest.contains("minSdkVersion=\"26\""));
 
     // Readers have it, and so do async functions. Either is enough.
     let suspends = |readers: bool| {

@@ -27,12 +27,12 @@ git clone -q --shared --no-checkout . "$work/repo"
 (
 	cd "$work/repo"
 	git checkout -q --detach "$commit"
-	rattle/snek.sh fetch courier courier_c courier_py
+	rattle/snek.sh fetch courier courier_c courier_kt courier_node courier_py
 	if [ "$#" -gt 0 ]; then
 		rattle/snek.sh ffi pack courier --lang c --target "$targets" --out "$work/pack" >/dev/null
 		exit
 	fi
-	rattle/snek.sh ffi pack courier --lang c,go,python --target "$host" --out "$work/pack" >/dev/null
+	rattle/snek.sh ffi pack courier --lang c,go,python,node --target "$host" --out "$work/pack" >/dev/null
 	# Even on a host without the Linux sanitizer runtimes, link and call the archive.
 	mkdir "$work/c"
 	tar -C "$work/c" -xf "$work"/pack/courier-*-c.tar.gz
@@ -40,6 +40,13 @@ git clone -q --shared --no-checkout . "$work/repo"
 	# shellcheck disable=SC2086 # Rust reports a sequence of linker arguments.
 	clang -std=c11 -I "$work/c/include" snek-ffi/drivers/calls.c "$work/c/lib/$host/libcourier_c.a" $flags -o "$work/calls"
 	"$work/calls"
+	mkdir -p "$work/node/node_modules/courier"
+	tar -C "$work/node/node_modules/courier" --strip-components 1 -xf "$work"/pack/courier-*.tgz
+	cp snek-ffi/drivers/calls.mjs "$work/node"
+	node "$work/node/calls.mjs" >"$work/node/actual"
+	"$work/calls" | diff -u - "$work/node/actual"
+	# Links the JNI library and checks its exports. Nothing calls it.
+	rattle/snek.sh c courier_kt >/dev/null
 	[ "$host" = linux-x64 ] || exit 0
 
 	# Simulate a platform linker which exposed a driver symbol despite our allowlist.

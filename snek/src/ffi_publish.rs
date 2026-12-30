@@ -306,7 +306,7 @@ fn package_name(folder: &Path, library: bool) -> Result<String> {
             .map(str::to_owned)
             .context("library.toml has no name");
     }
-    Ok(rattle_lower::library::Library::read(folder)
+    Ok(rattle_lower::library::Library::read_ffi(folder)
         .map_err(anyhow::Error::msg)?
         .name()
         .to_owned())
@@ -3286,6 +3286,16 @@ mod test {
     const EDGE: &str = "session_edge::impl-Stream::serial";
     const BOTH: &str =
         "[[crates]]\ncrate = \"session_edge\"\n[[crates]]\ncrate = \"moq_session\"\n";
+
+    #[test]
+    fn a_driver_facade_can_be_published() {
+        let mut checkout = std::env::current_dir().expect("current directory");
+        while !checkout.join("rattle/courier").exists() {
+            checkout = checkout.parent().expect("repository root").to_owned();
+        }
+        let name = package_name(&checkout.join("rattle/courier"), false);
+        assert_eq!(name.expect("a facade has no [rs]"), "courier");
+    }
 
     #[test]
     fn an_unchanged_library_changes_nothing() {
