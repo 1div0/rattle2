@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -20,11 +20,28 @@ pub unsafe fn slab_StreamSlab_free(c_self: Option<slab_StreamSlab>)
     ffi_free::free(handle);
 }
 
+pub unsafe fn slab_StreamSlab_as_ref(c_self: Option<&slab_StreamSlab>, c_out: Option<&mut Slot<slab_StreamSlab_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    slab_StreamSlab_ref { lent }
+    };
+    c_out.put(result);
+    0
+}
+
 pub unsafe fn slab_StreamSlab_allocated(c_self: &mut slab_StreamSlab_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -45,7 +62,7 @@ pub unsafe fn slab_StreamSlab_append(c_self: Option<&slab_StreamSlab>, c_bytes: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -75,7 +92,7 @@ pub unsafe fn slab_StreamSlab_append_whole(c_self: Option<&slab_StreamSlab>, c_b
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -105,7 +122,7 @@ pub unsafe fn slab_StreamSlab_extend(c_self: Option<&slab_StreamSlab>, c_piece: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (c_piece ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -145,7 +162,7 @@ pub unsafe fn slab_StreamSlab_get(c_self: &mut slab_StreamSlab_ref, c_piece: &mu
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) ⊎ (¬ (IsThere c_piece.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.begin() {
@@ -193,7 +210,7 @@ pub unsafe fn slab_StreamSlab_publish(c_self: Option<&slab_StreamSlab>, c_count:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -241,7 +258,7 @@ pub unsafe fn slab_StreamSlab_slice(c_self: Option<&slab_StreamSlab>, c_piece: &
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsThere c_piece.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -271,7 +288,7 @@ pub unsafe fn slab_StreamSlab_tail(c_self: Option<&slab_StreamSlab>, c_least: u3
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {

@@ -1,14 +1,14 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use boundary_raw::calls::*;
 use boundary_raw::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -41,7 +41,7 @@ pub unsafe fn boundary_remaining(c_now: u64, c_start: u64, c_timeout: u64) -> u6
 pub unsafe fn boundary_count_if(c_bytes: boundary_Bytes_ref, c_test: Option<&'static boundary_count_if_test>, c_test_data: Option<&'static boundary_count_if_test_data>, c_out: Option<&mut Slot<usize>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -71,7 +71,7 @@ pub unsafe fn boundary_deposit(c_amount: u64) -> u64
 pub unsafe fn boundary_first_digit(c_text: boundary_String_ref, c_out: Option<&mut Slot<boundary_option_u32>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_text.lent.is_none() { missing() }
     let a0 = match c_text.lent.begin() {
@@ -110,7 +110,7 @@ pub unsafe fn boundary_reverse(c_bytes: boundary_Bytes_mut) -> i32
 pub unsafe fn boundary_operators(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -130,7 +130,7 @@ pub unsafe fn boundary_operators(c_bytes: boundary_Bytes_ref, c_out: Option<&mut
 pub unsafe fn boundary_vectors(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -150,7 +150,7 @@ pub unsafe fn boundary_vectors(c_bytes: boundary_Bytes_ref, c_out: Option<&mut S
 pub unsafe fn boundary_zoo(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -170,7 +170,7 @@ pub unsafe fn boundary_zoo(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<
 pub unsafe fn boundary_levels(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -197,7 +197,7 @@ pub unsafe fn boundary_halvings(c_number: u64) -> u32
 pub unsafe fn boundary_logged(c_log: Option<&boundary_Journal>, c_line: boundary_Bytes_ref, c_ports: Option<&boundary_Vec_tuple_u16_bool>, c_out: Option<&mut Slot<usize>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_log { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -237,9 +237,9 @@ pub unsafe fn boundary_opened(c_route: Option<&boundary_Route>, c_least: u16, c_
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     let a0 = match c_route { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -267,7 +267,7 @@ pub unsafe fn boundary_opened(c_route: Option<&boundary_Route>, c_least: u16, c_
 pub unsafe fn boundary_count_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -287,7 +287,7 @@ pub unsafe fn boundary_count_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&m
 pub unsafe fn boundary_deposit_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -307,7 +307,7 @@ pub unsafe fn boundary_deposit_cases(c_bytes: boundary_Bytes_ref, c_out: Option<
 pub unsafe fn boundary_digit_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -327,7 +327,7 @@ pub unsafe fn boundary_digit_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&m
 pub unsafe fn boundary_mask_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -347,7 +347,7 @@ pub unsafe fn boundary_mask_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mu
 pub unsafe fn boundary_remaining_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -367,7 +367,7 @@ pub unsafe fn boundary_remaining_cases(c_bytes: boundary_Bytes_ref, c_out: Optio
 pub unsafe fn boundary_reverse_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -387,8 +387,9 @@ pub unsafe fn boundary_reverse_cases(c_bytes: boundary_Bytes_ref, c_out: Option<
 pub unsafe fn boundary_after(c_acks: boundary_Vec_Acked_ref, c_count: usize, c_out: Option<&mut Slot<boundary_Vec_Acked_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
+    if c_acks.lent.view_range().is_some() { return call::code(Status::Outlived); }
     if c_acks.lent.is_none() { missing() }
     let a0 = match c_acks.lent.begin() {
         Err(why) => {
@@ -407,7 +408,7 @@ pub unsafe fn boundary_after(c_acks: boundary_Vec_Acked_ref, c_count: usize, c_o
 pub unsafe fn boundary_crossing_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -427,7 +428,7 @@ pub unsafe fn boundary_crossing_cases(c_bytes: boundary_Bytes_ref, c_out: Option
 pub unsafe fn boundary_cut(c_bytes: Option<&boundary_Bytes>, c_at: usize, c_out: Option<&mut Slot<Option<boundary_Bytes>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_bytes { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -449,9 +450,9 @@ pub unsafe fn boundary_decode(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Sl
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -498,7 +499,7 @@ pub unsafe fn boundary_encode(c_signal: boundary_Signal, c_out_: Option<&boundar
 pub unsafe fn boundary_extended(c_first: Option<&boundary_Bytes>, c_second: boundary_Bytes_ref, c_out: Option<&mut Slot<Option<boundary_Bytes>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_first { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -551,7 +552,7 @@ pub unsafe fn boundary_swapped(c_it: boundary_Only) -> boundary_Only
 pub unsafe fn boundary_turned(c_event: Option<&boundary_Event>, c_out: Option<&mut Slot<Option<boundary_Event>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_event { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -570,7 +571,7 @@ pub unsafe fn boundary_turned(c_event: Option<&boundary_Event>, c_out: Option<&m
 pub unsafe fn boundary_unused(c_acks: boundary_Vec_Acked_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_acks.lent.is_none() { missing() }
     let a0 = match c_acks.lent.begin() {
@@ -590,7 +591,7 @@ pub unsafe fn boundary_unused(c_acks: boundary_Vec_Acked_ref, c_out: Option<&mut
 pub unsafe fn boundary_weight(c_event: Option<&boundary_Event>, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_event { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -609,7 +610,7 @@ pub unsafe fn boundary_weight(c_event: Option<&boundary_Event>, c_out: Option<&m
 pub unsafe fn boundary_direct_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -629,7 +630,7 @@ pub unsafe fn boundary_direct_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&
 pub unsafe fn boundary_hash(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -649,7 +650,7 @@ pub unsafe fn boundary_hash(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot
 pub unsafe fn boundary_joined(c_first: Option<&boundary_Journal>, c_second: &mut boundary_Journal_ref, c_out: Option<&mut Slot<Option<boundary_Journal>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_first { None => None, Some(it) => Some(match call::take(&it.handle) {
         Err(why) => {
@@ -676,7 +677,7 @@ pub unsafe fn boundary_joined(c_first: Option<&boundary_Journal>, c_second: &mut
 pub unsafe fn boundary_owned_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -703,7 +704,7 @@ pub unsafe fn boundary_bag() -> Option<boundary_Bag>
 pub unsafe fn boundary_last(c_bag: &mut boundary_Bag_ref, c_out: Option<&mut Slot<boundary_Bytes_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bag.lent.is_none() { missing() }
     let mut is_some = false;
@@ -732,9 +733,9 @@ pub unsafe fn boundary_latest(c_stamps: boundary_Vec_Stamp_ref, c_out: Option<&m
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_stamps.lent.is_none() { missing() }
     let a0 = match c_stamps.lent.begin() {
@@ -770,7 +771,7 @@ pub unsafe fn boundary_paid(c_stamp: boundary_Stamp, c_days: u32) -> boundary_St
 pub unsafe fn boundary_parcels_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -797,7 +798,7 @@ pub unsafe fn boundary_price(c_weight: parcel::Weight) -> u16
 pub unsafe fn boundary_put(c_bag: Option<&boundary_Bag>, c_thing: boundary_Bytes_ref, c_out: Option<&mut Slot<usize>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_bag { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -826,7 +827,7 @@ pub unsafe fn boundary_put(c_bag: Option<&boundary_Bag>, c_thing: boundary_Bytes
 pub unsafe fn boundary_slip(c_bytes: Option<&boundary_Bytes>, c_out: Option<&mut Slot<Option<boundary_Slip>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_bytes { None => missing(), Some(it) => match call::share(&it.handle) {
         Err(why) => {
@@ -858,7 +859,7 @@ pub unsafe fn boundary_slip(c_bytes: Option<&boundary_Bytes>, c_out: Option<&mut
 pub unsafe fn boundary_slip_number(c_slip: Option<&boundary_Slip>, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let ha0 = match c_slip { None => missing(), Some(it) => match call::share(&it.handle) {
         Err(why) => {
@@ -920,7 +921,7 @@ pub unsafe fn boundary_add_sample(c_samples: Option<&boundary_Vec_Sample>, c_sam
 pub unsafe fn boundary_chosen(c_samples: Option<&boundary_Vec_Sample>, c_choose: Option<&'static boundary_chosen_choose>, c_choose_data: Option<&'static boundary_chosen_choose_data>, c_out: Option<&mut Slot<Option<boundary_Vec_Sample>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_samples { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -944,9 +945,9 @@ pub unsafe fn boundary_coded(c_bytes: boundary_Bytes_ref, c_key: boundary_array_
     requires { (it : _) → c_out1 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out0 ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out0) = c_out0 else { return 8 };
-    let Some(c_out1) = c_out1 else { return 8 };
-    let Some(c_out2) = c_out2 else { return 8 };
+    let Some(c_out0) = c_out0 else { return call::NULL_OUT };
+    let Some(c_out1) = c_out1 else { return call::NULL_OUT };
+    let Some(c_out2) = c_out2 else { return call::NULL_OUT };
     let () = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -968,7 +969,7 @@ pub unsafe fn boundary_coded(c_bytes: boundary_Bytes_ref, c_key: boundary_array_
 pub unsafe fn boundary_last_shelf(c_shelves: Option<&boundary_Vec_Shelf>, c_out: Option<&mut Slot<Option<boundary_Shelf>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_shelves { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -984,10 +985,20 @@ pub unsafe fn boundary_last_shelf(c_shelves: Option<&boundary_Vec_Shelf>, c_out:
     0
 }
 
+pub unsafe fn boundary_Bytes_callback_check(source: Option<&boundary_Bytes>) -> i32
+    requires { ⊤ }
+{
+    let Some(source) = source else { return 1 };
+    match call::take(&source.handle) {
+        Err(why) => call::code(why),
+        Ok(it) => { call::put_back(it.own()); 0 }
+    }
+}
+
 pub unsafe fn boundary_piped(c_bytes: boundary_Bytes_ref, c_pipe: Option<&'static boundary_piped_pipe>, c_pipe_data: Option<&'static boundary_piped_pipe_data>, c_out: Option<&mut Slot<Option<boundary_Bytes>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -1028,7 +1039,7 @@ pub unsafe fn boundary_repeat(c_text: Option<&boundary_String>) -> i32
 pub unsafe fn boundary_samples_number(c_samples: boundary_Vec_Sample_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_samples.lent.is_none() { missing() }
     let a0 = match c_samples.lent.begin() {
@@ -1052,10 +1063,30 @@ pub unsafe fn boundary_scaled(c_it: boundary_Scale) -> boundary_Scale
     lower_boundary_Scale(given)
 }
 
+pub unsafe fn boundary_Message_callback_check(source: Option<&boundary_Message>) -> i32
+    requires { ⊤ }
+{
+    let Some(source) = source else { return 1 };
+    match call::take(&source.handle) {
+        Err(why) => call::code(why),
+        Ok(it) => { call::put_back(it.own()); 0 }
+    }
+}
+
+pub unsafe fn boundary_String_callback_check(source: Option<&boundary_String>) -> i32
+    requires { ⊤ }
+{
+    let Some(source) = source else { return 1 };
+    match call::take(&source.handle) {
+        Err(why) => call::code(why),
+        Ok(it) => { call::put_back(it.own()); 0 }
+    }
+}
+
 pub unsafe fn boundary_sent(c_message: Option<&boundary_Message>, c_send: Option<&'static boundary_sent_send>, c_send_data: Option<&'static boundary_sent_send_data>, c_out: Option<&mut Slot<Option<boundary_Message>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_message { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -1077,7 +1108,7 @@ pub unsafe fn boundary_sent(c_message: Option<&boundary_Message>, c_send: Option
 pub unsafe fn boundary_sentence(c_words: Option<&boundary_Vec_String>, c_out: Option<&mut Slot<Option<boundary_String>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_words { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -1096,7 +1127,7 @@ pub unsafe fn boundary_sentence(c_words: Option<&boundary_Vec_String>, c_out: Op
 pub unsafe fn boundary_shelves(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<Option<boundary_Vec_Shelf>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -1134,7 +1165,7 @@ pub unsafe fn boundary_turn(c_kind: Option<&boundary_Kind>) -> i32
 pub unsafe fn boundary_values_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -1154,7 +1185,7 @@ pub unsafe fn boundary_values_cases(c_bytes: boundary_Bytes_ref, c_out: Option<&
 pub unsafe fn boundary_widest(c_all: Option<&boundary_Vec_Wide>, c_out: Option<&mut Slot<boundary_option_Wide>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_all { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -1173,7 +1204,7 @@ pub unsafe fn boundary_widest(c_all: Option<&boundary_Vec_Wide>, c_out: Option<&
 pub unsafe fn boundary_words(c_text: boundary_String_ref, c_out: Option<&mut Slot<Option<boundary_Vec_String>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_text.lent.is_none() { missing() }
     let a0 = match c_text.lent.begin() {

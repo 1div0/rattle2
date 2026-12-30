@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -18,6 +18,23 @@ pub unsafe fn moq_track_Engine_free(c_self: Option<moq_track_Engine>)
     let Some(c_self) = c_self else { return };
     let moq_track_Engine { handle } = c_self;
     ffi_free::free(handle);
+}
+
+pub unsafe fn moq_track_Engine_as_ref(c_self: Option<&moq_track_Engine>, c_out: Option<&mut Slot<moq_track_Engine_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    moq_track_Engine_ref { lent }
+    };
+    c_out.put(result);
+    0
 }
 
 pub unsafe fn moq_track_Engine_abort(c_self: Option<&moq_track_Engine>, c_group: moq_track::edge::Group) -> i32
@@ -62,7 +79,7 @@ pub unsafe fn moq_track_Engine_allocated(c_self: &mut moq_track_Engine_ref, c_ou
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -102,7 +119,7 @@ pub unsafe fn moq_track_Engine_begin(c_self: Option<&moq_track_Engine>, c_track:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -123,7 +140,7 @@ pub unsafe fn moq_track_Engine_bytes(c_self: &mut moq_track_Engine_ref, c_reader
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let mut is_some = false;
@@ -151,7 +168,7 @@ pub unsafe fn moq_track_Engine_came(c_self: &mut moq_track_Engine_ref, c_group: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -229,7 +246,7 @@ pub unsafe fn moq_track_Engine_cut(c_self: Option<&moq_track_Engine>, c_group: m
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -250,7 +267,7 @@ pub unsafe fn moq_track_Engine_demand(c_self: Option<&moq_track_Engine>, c_track
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -271,7 +288,7 @@ pub unsafe fn moq_track_Engine_due(c_self: &mut moq_track_Engine_ref, c_out: Opt
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -330,7 +347,7 @@ pub unsafe fn moq_track_Engine_finish(c_self: Option<&moq_track_Engine>, c_group
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -351,7 +368,7 @@ pub unsafe fn moq_track_Engine_finish_at(c_self: Option<&moq_track_Engine>, c_gr
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -391,7 +408,7 @@ pub unsafe fn moq_track_Engine_group_size(c_self: &mut moq_track_Engine_ref, c_t
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -412,7 +429,7 @@ pub unsafe fn moq_track_Engine_hold(c_self: Option<&moq_track_Engine>, c_group: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -441,7 +458,7 @@ pub unsafe fn moq_track_Engine_newest(c_self: &mut moq_track_Engine_ref, c_track
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -462,7 +479,7 @@ pub unsafe fn moq_track_Engine_next_key(c_self: &mut moq_track_Engine_ref, c_tra
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -483,7 +500,7 @@ pub unsafe fn moq_track_Engine_open_reader(c_self: Option<&moq_track_Engine>, c_
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -504,7 +521,7 @@ pub unsafe fn moq_track_Engine_open_session(c_self: Option<&moq_track_Engine>, c
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -525,7 +542,7 @@ pub unsafe fn moq_track_Engine_open_track(c_self: Option<&moq_track_Engine>, c_s
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -546,7 +563,7 @@ pub unsafe fn moq_track_Engine_park_encoder(c_self: Option<&moq_track_Engine>, c
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -567,7 +584,7 @@ pub unsafe fn moq_track_Engine_pin(c_self: Option<&moq_track_Engine>, c_track: m
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -588,7 +605,7 @@ pub unsafe fn moq_track_Engine_pinned(c_self: &mut moq_track_Engine_ref, c_out: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -609,7 +626,7 @@ pub unsafe fn moq_track_Engine_poll(c_self: Option<&moq_track_Engine>, c_reader:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -630,7 +647,7 @@ pub unsafe fn moq_track_Engine_pop_event(c_self: Option<&moq_track_Engine>, c_ou
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -651,7 +668,7 @@ pub unsafe fn moq_track_Engine_pop_woken(c_self: Option<&moq_track_Engine>, c_ou
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -672,7 +689,7 @@ pub unsafe fn moq_track_Engine_record(c_self: Option<&moq_track_Engine>, c_reade
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -750,7 +767,7 @@ pub unsafe fn moq_track_Engine_retry(c_self: Option<&moq_track_Engine>, c_group:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -771,7 +788,7 @@ pub unsafe fn moq_track_Engine_room(c_self: Option<&moq_track_Engine>, c_group: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -906,7 +923,7 @@ pub unsafe fn moq_track_Engine_tab(c_self: &mut moq_track_Engine_ref, c_session:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -927,7 +944,7 @@ pub unsafe fn moq_track_Engine_take_encoder(c_self: Option<&moq_track_Engine>, c
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -948,7 +965,7 @@ pub unsafe fn moq_track_Engine_time(c_self: &mut moq_track_Engine_ref, c_reader:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -988,7 +1005,7 @@ pub unsafe fn moq_track_Engine_used(c_self: &mut moq_track_Engine_ref, c_out: Op
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -1009,7 +1026,7 @@ pub unsafe fn moq_track_Engine_write(c_self: Option<&moq_track_Engine>, c_group:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -1039,7 +1056,7 @@ pub unsafe fn moq_track_Engine_write_timed(c_self: Option<&moq_track_Engine>, c_
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {

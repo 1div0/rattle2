@@ -18,14 +18,14 @@ int main(void) {
 	// The session of moq-transport takes the start of a message on it, and has no copy of the stream.
 	const sessions_Bytes_ref start = sessions_Bytes_view((const uint8_t *)"\3", 1);
 	count_allocations(0);
-	const sessions_Bytes_ref asked = VALUE(sessions_Bytes_ref, sessions_ietf_Endpoint_bytes, sessions_ietf_Endpoint_as_ref(ietf), one.value);
+	const sessions_Bytes_ref asked = VALUE(sessions_Bytes_ref, sessions_ietf_Endpoint_bytes, VALUE(sessions_ietf_Endpoint_ref, sessions_ietf_Endpoint_as_ref, ietf), one.value);
 	CHECK(status == 0 && allocations == 0);
-	const sessions_Bytes_ref own = VALUE(sessions_Bytes_ref, sessions_ietf_Endpoint_bytes, sessions_ietf_Endpoint_as_ref(ietf), other.value);
-	CHECK(status == 0 && asked.ptr == own.ptr && asked.len == own.len);
+	const sessions_Bytes_ref own = VALUE(sessions_Bytes_ref, sessions_ietf_Endpoint_bytes, VALUE(sessions_ietf_Endpoint_ref, sessions_ietf_Endpoint_as_ref, ietf), other.value);
+	CHECK(status == 0 && AT(asked) == AT(own) && LEN(asked) == LEN(own));
 	CHECK(VALUE(size_t, sessions_ietf_Endpoint_recv, ietf, one.value, start) == 1 && status == 0);
 	// And the other way around.
 	CHECK(VALUE(size_t, sessions_lite_Endpoint_recv, lite, other.value, start) == 1 && status == 0);
-	CHECK(VALUE(sessions_Bytes_ref, sessions_lite_Endpoint_bytes, sessions_lite_Endpoint_as_ref(lite), other.value).len == 0 && status == 0);
+	CHECK(LEN(VALUE(sessions_Bytes_ref, sessions_lite_Endpoint_bytes, VALUE(sessions_lite_Endpoint_ref, sessions_lite_Endpoint_as_ref, lite), other.value)) == 0 && status == 0);
 	sessions_ietf_Endpoint_free(ietf);
 	sessions_lite_Endpoint_free(lite);
 }

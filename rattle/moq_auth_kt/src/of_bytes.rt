@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -24,7 +24,7 @@ pub unsafe fn moq_auth_Bytes_as_ref(c_self: Option<&moq_auth_Bytes>, c_out: Opti
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { c_self ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let Some(c_self) = c_self else { missing() };
     let lent = match call::lend_whole(&c_self.handle, |it| it.as_slice()) {
@@ -43,7 +43,7 @@ pub unsafe fn moq_auth_Bytes_as_mut(c_self: Option<&moq_auth_Bytes>, c_out: Opti
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { c_self ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let Some(c_self) = c_self else { missing() };
     let own = match call::take(&c_self.handle) {
@@ -70,7 +70,7 @@ pub unsafe fn moq_auth_Bytes_clone(c_self: moq_auth_Bytes_ref, c_out: Option<&mu
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_self.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.begin() {
@@ -91,7 +91,7 @@ pub unsafe fn moq_auth_Bytes_eq(c_self: moq_auth_Bytes_ref, c_other: moq_auth_By
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_self.lent)) ⊎ (¬ (IsSome c_other.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.begin() {

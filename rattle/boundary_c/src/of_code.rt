@@ -1,14 +1,14 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use boundary_raw::calls::*;
 use boundary_raw::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -50,9 +50,9 @@ pub unsafe fn boundary_Code_try_from_bytes(c_value: boundary_Bytes_ref, c_out: O
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_value.lent.is_none() { missing() }
     let a0 = match c_value.lent.begin() {

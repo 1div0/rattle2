@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -16,7 +16,7 @@ pub unsafe fn moq_track_ahead_trace(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -37,7 +37,7 @@ pub unsafe fn moq_track_asked_trace(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -58,7 +58,7 @@ pub unsafe fn moq_track_datagram_trace(c_bytes: moq_track_Bytes_ref, c_out: Opti
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -103,7 +103,7 @@ pub unsafe fn moq_track_heads_trace(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -124,7 +124,7 @@ pub unsafe fn moq_track_late_trace(c_bytes: moq_track_Bytes_ref, c_out: Option<&
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -145,7 +145,7 @@ pub unsafe fn moq_track_moves_trace(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -166,7 +166,7 @@ pub unsafe fn moq_track_cache_trace(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -195,7 +195,7 @@ pub unsafe fn moq_track_wanted_trace(c_bytes: moq_track_Bytes_ref, c_out: Option
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -216,7 +216,7 @@ pub unsafe fn moq_track_ahead_cases(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -237,7 +237,7 @@ pub unsafe fn moq_track_asked_cases(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -258,7 +258,7 @@ pub unsafe fn moq_track_datagram_cases(c_bytes: moq_track_Bytes_ref, c_out: Opti
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -279,7 +279,7 @@ pub unsafe fn moq_track_heads_cases(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -300,7 +300,7 @@ pub unsafe fn moq_track_late_cases(c_bytes: moq_track_Bytes_ref, c_out: Option<&
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -321,7 +321,7 @@ pub unsafe fn moq_track_moves_cases(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -342,7 +342,7 @@ pub unsafe fn moq_track_engine_cases(c_bytes: moq_track_Bytes_ref, c_out: Option
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -363,7 +363,7 @@ pub unsafe fn moq_track_quiet_cases(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -384,7 +384,7 @@ pub unsafe fn moq_track_cache_cases(c_bytes: moq_track_Bytes_ref, c_out: Option<
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -405,7 +405,7 @@ pub unsafe fn moq_track_settled_cases(c_bytes: moq_track_Bytes_ref, c_out: Optio
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -426,7 +426,7 @@ pub unsafe fn moq_track_wanted_cases(c_bytes: moq_track_Bytes_ref, c_out: Option
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {

@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -20,13 +20,30 @@ pub unsafe fn moq_auth_Grant_free(c_self: Option<moq_auth_Grant>)
     ffi_free::free(handle);
 }
 
+pub unsafe fn moq_auth_Grant_as_ref(c_self: Option<&moq_auth_Grant>, c_out: Option<&mut Slot<moq_auth_Grant_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    moq_auth_Grant_ref { lent }
+    };
+    c_out.put(result);
+    0
+}
+
 pub unsafe fn moq_auth_Grant_validate(c_self: Option<&moq_auth_Grant>, c_wall: u64, c_err: Option<&mut Slot<Option<moq_auth_Refused>>>, c_matched: Option<&mut Slot<bool>>) -> i32
     requires { (it : _) → c_matched ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -54,7 +71,7 @@ pub unsafe fn moq_auth_Grant_debug(c_self: &mut moq_auth_Grant_ref, c_out: Optio
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -75,7 +92,7 @@ pub unsafe fn moq_auth_Grant_from_fields(c_publish: Option<&moq_auth_Vec_String>
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_publish ≡ None) ⊎ (c_subscribe ≡ None) ⊎ (c_dial ≡ None) ⊎ (c_accept ≡ None) ⊎ (c_mounts ≡ None) ⊎ (c_metadata ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_publish { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -187,7 +204,7 @@ pub unsafe fn moq_auth_Grant_get_publish(c_self: &mut moq_auth_Grant_ref, c_out:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let lent = match c_self.lent.lend(move |it| it.publish.as_slice()) {
@@ -206,7 +223,7 @@ pub unsafe fn moq_auth_Grant_get_subscribe(c_self: &mut moq_auth_Grant_ref, c_ou
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let lent = match c_self.lent.lend(move |it| it.subscribe.as_slice()) {
@@ -225,7 +242,7 @@ pub unsafe fn moq_auth_Grant_get_dial(c_self: &mut moq_auth_Grant_ref, c_out: Op
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let lent = match c_self.lent.lend(move |it| it.dial.as_slice()) {
@@ -244,7 +261,7 @@ pub unsafe fn moq_auth_Grant_get_accept(c_self: &mut moq_auth_Grant_ref, c_out: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let lent = match c_self.lent.lend(move |it| it.accept.as_slice()) {
@@ -263,7 +280,7 @@ pub unsafe fn moq_auth_Grant_get_root(c_self: &mut moq_auth_Grant_ref, c_out: Op
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let mut is_some = false;
@@ -291,7 +308,7 @@ pub unsafe fn moq_auth_Grant_get_mounts(c_self: &mut moq_auth_Grant_ref, c_out: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let lent = match c_self.lent.lend(move |it| it.mounts.as_slice()) {
@@ -310,7 +327,7 @@ pub unsafe fn moq_auth_Grant_get_expires(c_self: &mut moq_auth_Grant_ref, c_out:
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -331,7 +348,7 @@ pub unsafe fn moq_auth_Grant_get_revalidate(c_self: &mut moq_auth_Grant_ref, c_o
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -352,7 +369,7 @@ pub unsafe fn moq_auth_Grant_get_tier(c_self: &mut moq_auth_Grant_ref, c_out: Op
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let mut is_some = false;
@@ -380,7 +397,7 @@ pub unsafe fn moq_auth_Grant_get_label(c_self: &mut moq_auth_Grant_ref, c_out: O
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let mut is_some = false;
@@ -408,7 +425,7 @@ pub unsafe fn moq_auth_Grant_get_metadata(c_self: &mut moq_auth_Grant_ref, c_out
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let lent = match c_self.lent.lend(move |it| it.metadata.as_slice()) {
@@ -437,17 +454,17 @@ pub unsafe fn moq_auth_Grant_into_fields(c_self: Option<&moq_auth_Grant>, c_out0
     requires { (it : _) → c_out0 ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out0) = c_out0 else { return 8 };
-    let Some(c_out1) = c_out1 else { return 8 };
-    let Some(c_out2) = c_out2 else { return 8 };
-    let Some(c_out3) = c_out3 else { return 8 };
-    let Some(c_out4) = c_out4 else { return 8 };
-    let Some(c_out5) = c_out5 else { return 8 };
-    let Some(c_out6) = c_out6 else { return 8 };
-    let Some(c_out7) = c_out7 else { return 8 };
-    let Some(c_out8) = c_out8 else { return 8 };
-    let Some(c_out9) = c_out9 else { return 8 };
-    let Some(c_out10) = c_out10 else { return 8 };
+    let Some(c_out0) = c_out0 else { return call::NULL_OUT };
+    let Some(c_out1) = c_out1 else { return call::NULL_OUT };
+    let Some(c_out2) = c_out2 else { return call::NULL_OUT };
+    let Some(c_out3) = c_out3 else { return call::NULL_OUT };
+    let Some(c_out4) = c_out4 else { return call::NULL_OUT };
+    let Some(c_out5) = c_out5 else { return call::NULL_OUT };
+    let Some(c_out6) = c_out6 else { return call::NULL_OUT };
+    let Some(c_out7) = c_out7 else { return call::NULL_OUT };
+    let Some(c_out8) = c_out8 else { return call::NULL_OUT };
+    let Some(c_out9) = c_out9 else { return call::NULL_OUT };
+    let Some(c_out10) = c_out10 else { return call::NULL_OUT };
     let () = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -477,7 +494,7 @@ pub unsafe fn moq_auth_Grant_clone(c_self: &mut moq_auth_Grant_ref, c_out: Optio
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -498,7 +515,7 @@ pub unsafe fn moq_auth_Grant_eq(c_self: &mut moq_auth_Grant_ref, c_other: &mut m
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) ⊎ (¬ (IsThere c_other.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {

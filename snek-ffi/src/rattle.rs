@@ -49,6 +49,7 @@ pub fn files(
 ) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names, may_panic);
     writer.library(contract);
+    (0..abi.api.objects.len()).for_each(|i| writer.holds(i));
     operations(writer, false)
 }
 
@@ -109,16 +110,16 @@ const HEAD: &str = "// Written by `snek ffi`. Do not edit.\n";
 
 /// What the contracts of each module of functions use.
 const GHOSTS: &str = "\
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 ";
 
 /// What each module of functions uses.
 const USES: &str = "\
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -471,7 +472,7 @@ impl Writer<'_> {
                 );
                 let _ = writeln!(
                     before,
-                    "    let Some({parameter}) = {parameter} else {{ return 8 }};"
+                    "    let Some({parameter}) = {parameter} else {{ return call::NULL_OUT }};"
                 );
             } else {
                 params.push(format!("{parameter}: {ty_text}"));
@@ -630,13 +631,10 @@ pub unsafe fn address(env: *const u8, buffer: *const u8) -> *mut u8
     fn library(&mut self, contract: u64) {
         let lib = self.abi.prefix.clone();
         let text = format!(
-            r#"use ffi_runtime::call::Hold;
-use ffi_runtime::node::Node;
-use history::Seen;
-use std::mem::{{align_of, size_of}};
+            r#"use std::mem::{{align_of, size_of}};
 use std::process::abort;
 
-/// C's `{lib}_hold_room` is as large and as aligned as what this writes there.
+/// C's typed hold token is exactly as large and aligned as the runtime token.
 const _: () = if size_of::<Hold>() != {HOLD_WORDS} * 8 || align_of::<Hold>() != 8 {{ abort() }};
 
 pub unsafe fn {lib}_contract() -> u64
@@ -655,29 +653,33 @@ pub unsafe fn {lib}_status_message(status: i32) -> *const u8
     call::message(status).as_ptr()
 }}
 
-/// C has the node and the epoch of a borrow that this library lent, or of its own bytes, which have no node.
-pub unsafe fn {lib}_hold(
-    node: Option<&'static Node>,
-    epoch: u64,
-    seen: Seen,
-    is_mut: bool,
-    out: Option<&mut MaybeUninit<Hold>>,
-) -> i32
-    requires {{ (it : _) → node ≡ Some it → IsLend it.now epoch seen }}
-{{
-    call::hold(node, epoch, seen, is_mut, out)
-}}
-
-/// The rest says again what was held, which the room knows.
-pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: bool, held: &mut Hold)
+pub unsafe fn {lib}_hold_release(held: &mut Hold) -> i32
     requires {{ ⊤ }}
 {{
-    call::release(held);
+    held.release()
+}}
+
+pub unsafe fn {lib}_hold_ptr(held: &Hold) -> *const u8
+    requires {{ ⊤ }}
+{{
+    held.ptr()
+}}
+
+pub unsafe fn {lib}_hold_len(held: &Hold) -> usize
+    requires {{ ⊤ }}
+{{
+    held.len()
 }}
 "#
         );
         self.line("library", text);
-        for it in ["contract", "status_message", "hold", "release"] {
+        for it in [
+            "contract",
+            "status_message",
+            "hold_release",
+            "hold_ptr",
+            "hold_len",
+        ] {
             let name = format!("{lib}_{it}");
             self.exports.insert(format!("library::{name}"), name);
         }
@@ -697,6 +699,13 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
     fn object(&mut self, i: usize) -> Result<()> {
         let (name, held) = (self.abi.object(i), self.held(i)?);
         let object = &self.abi.api.objects[i];
+        // A !Sync value still has one exclusive gate. A second, shared gate keeps that
+        // handle alive while a copied Near token is being used, including across free.
+        let held = if object.sync {
+            held
+        } else {
+            format!("Handle<{held}>")
+        };
         let borrow = join(&name, "ref");
         if object.lifetimes > 0 {
             self.has_kept = true;
@@ -784,19 +793,50 @@ pub unsafe fn {lib}_release(_node: Option<&'static Node>, _epoch: u64, _is_mut: 
                         .insert(format!("{module}::{}", sig.name), sig.name.clone());
                     continue;
                 }
-                // C makes these itself.
-                Own::AsRef | Own::View | Own::ViewMut => continue,
+                Own::AsRef => format!(
+                    "    let Some(c_self) = c_self else {{ missing() }};\n    let lent = match call::lend_whole_value(&c_self.handle) {{\n        Err(why) => return call::code(why),\n        Ok(it) => it,\n    }};\n    {borrow} {{ lent }}\n"
+                ),
+                Own::View | Own::ViewMut => continue,
             };
             self.export(&module, &sig, clauses, &body)?;
         }
         Ok(())
     }
 
+    /// What fills C's `hold` with each kind of borrow of an object's that C can read in place.
+    fn holds(&mut self, i: usize) {
+        let object = &self.abi.api.objects[i];
+        // The items of other lists lie as only Rattle knows, so holding them gives C nothing.
+        let mut all = match &object.form {
+            Form::String => vec![("ref", "text")],
+            it if it.block().is_some() => vec![("ref", "borrow")],
+            _ => return,
+        };
+        if object.form.is_bytes() {
+            all.push(("mut", "loan"));
+        }
+        let name = self.abi.object(i);
+        let module = self.module(Some(&Type::Object(i)));
+        for (suffix, method) in all {
+            let borrow = join(&name, suffix);
+            let symbol = format!("{borrow}_hold");
+            self.line(
+                &module,
+                format!(
+                    "pub unsafe fn {symbol}(c_self: {borrow}, c_held: Option<&mut Hold>) -> i32\n    requires {{ ⊤ }}\n{{\n    let Some(c_held) = c_held else {{ return call::NULL_OUT }};\n    c_held.{method}(c_self.lent)\n}}\n"
+                ),
+            );
+            self.exports.insert(format!("{module}::{symbol}"), symbol);
+        }
+    }
+
     /// What gives up the `handle` of an object.
     fn freed(&self, i: usize) -> &'static str {
         match self.abi.api.objects[i].sync {
             true => "ffi_free::free(handle);",
-            false => "ffi_free::free_alone(handle);",
+            false => {
+                "ffi_free::free_with(handle, |inner| panics_only_if { ⊥ } { ffi_free::free_alone(inner) });"
+            }
         }
     }
 }

@@ -1,14 +1,14 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use boundary_raw::calls::*;
 use boundary_raw::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -20,6 +20,22 @@ pub unsafe fn boundary_Journal_free(c_self: Option<boundary_Journal>)
     let Some(c_self) = c_self else { return };
     let boundary_Journal { handle } = c_self;
     ffi_free::free(handle);
+}
+
+pub unsafe fn boundary_Journal_as_ref(c_self: Option<&boundary_Journal>, c_out: Option<&mut Slot<boundary_Journal_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    boundary_Journal_ref { lent }
+    };
+    c_out.put(result);
+    0
 }
 
 pub unsafe fn boundary_Journal_append(c_self: Option<&boundary_Journal>, c_other: Option<&boundary_Journal>) -> i32
@@ -51,7 +67,7 @@ pub unsafe fn boundary_Journal_append(c_self: Option<&boundary_Journal>, c_other
 pub unsafe fn boundary_Journal_bytes(c_self: &mut boundary_Journal_ref, c_out: Option<&mut Slot<boundary_Bytes_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let lent = match c_self.lent.lend(move |it| boundary::owned::Journal::bytes(it)) {
@@ -69,7 +85,7 @@ pub unsafe fn boundary_Journal_bytes(c_self: &mut boundary_Journal_ref, c_out: O
 pub unsafe fn boundary_Journal_bytes_mut(c_self: Option<&boundary_Journal>, c_out: Option<&mut Slot<boundary_Bytes_mut>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -88,7 +104,7 @@ pub unsafe fn boundary_Journal_bytes_mut(c_self: Option<&boundary_Journal>, c_ou
 pub unsafe fn boundary_Journal_finish(c_self: Option<&boundary_Journal>, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -132,7 +148,7 @@ pub unsafe fn boundary_Journal_push(c_self: Option<&boundary_Journal>, c_byte: u
 pub unsafe fn boundary_Journal_reader(c_self: Option<&boundary_Journal>, c_out: Option<&mut Slot<Option<boundary_Reader>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::share(&it.handle) {
         Err(why) => {
@@ -164,7 +180,7 @@ pub unsafe fn boundary_Journal_reader(c_self: Option<&boundary_Journal>, c_out: 
 pub unsafe fn boundary_Journal_take(c_self: Option<&boundary_Journal>, c_out: Option<&mut Slot<Option<boundary_Journal>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {

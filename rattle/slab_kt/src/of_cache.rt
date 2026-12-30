@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -18,6 +18,23 @@ pub unsafe fn slab_Cache_free(c_self: Option<slab_Cache>)
     let Some(c_self) = c_self else { return };
     let slab_Cache { handle } = c_self;
     ffi_free::free(handle);
+}
+
+pub unsafe fn slab_Cache_as_ref(c_self: Option<&slab_Cache>, c_out: Option<&mut Slot<slab_Cache_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    slab_Cache_ref { lent }
+    };
+    c_out.put(result);
+    0
 }
 
 pub unsafe fn slab_Cache_advance(c_self: Option<&slab_Cache>, c_tick: u64) -> i32
@@ -43,7 +60,7 @@ pub unsafe fn slab_Cache_allocated(c_self: &mut slab_Cache_ref, c_out: Option<&m
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -64,7 +81,7 @@ pub unsafe fn slab_Cache_append(c_self: Option<&slab_Cache>, c_id: slab::arena::
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -94,7 +111,7 @@ pub unsafe fn slab_Cache_begin(c_self: Option<&slab_Cache>, c_track: slab::cache
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -115,7 +132,7 @@ pub unsafe fn slab_Cache_chunk(c_self: &mut slab_Cache_ref, c_id: slab::arena::G
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let mut is_some = false;
@@ -162,7 +179,7 @@ pub unsafe fn slab_Cache_contains(c_self: &mut slab_Cache_ref, c_id: slab::arena
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -183,7 +200,7 @@ pub unsafe fn slab_Cache_expire(c_self: Option<&slab_Cache>, c_since: u64, c_sca
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -204,7 +221,7 @@ pub unsafe fn slab_Cache_finish(c_self: Option<&slab_Cache>, c_id: slab::arena::
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -225,7 +242,7 @@ pub unsafe fn slab_Cache_frame(c_self: &mut slab_Cache_ref, c_id: slab::arena::G
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -246,7 +263,7 @@ pub unsafe fn slab_Cache_kept(c_self: &mut slab_Cache_ref, c_out: Option<&mut Sl
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -275,7 +292,7 @@ pub unsafe fn slab_Cache_open(c_self: Option<&slab_Cache>, c_out: Option<&mut Sl
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -296,7 +313,7 @@ pub unsafe fn slab_Cache_pin(c_self: Option<&slab_Cache>, c_id: slab::arena::Gro
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -317,7 +334,7 @@ pub unsafe fn slab_Cache_push(c_self: Option<&slab_Cache>, c_id: slab::arena::Gr
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -423,7 +440,7 @@ pub unsafe fn slab_Cache_used(c_self: &mut slab_Cache_ref, c_out: Option<&mut Sl
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {

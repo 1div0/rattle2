@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -20,11 +20,28 @@ pub unsafe fn moq_auth_Lease_free(c_self: Option<moq_auth_Lease>)
     ffi_free::free(handle);
 }
 
+pub unsafe fn moq_auth_Lease_as_ref(c_self: Option<&moq_auth_Lease>, c_out: Option<&mut Slot<moq_auth_Lease_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    moq_auth_Lease_ref { lent }
+    };
+    c_out.put(result);
+    0
+}
+
 pub unsafe fn moq_auth_Lease_close(c_self: Option<&moq_auth_Lease>, c_reason: moq_auth_String_ref, c_sent: u64, c_received: u64, c_out: Option<&mut Slot<Option<moq_auth_Closed>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) ⊎ (¬ (IsSome c_reason.lent.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -54,7 +71,7 @@ pub unsafe fn moq_auth_Lease_closed(c_self: &mut moq_auth_Lease_ref, c_out: Opti
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -75,7 +92,7 @@ pub unsafe fn moq_auth_Lease_due(c_self: Option<&moq_auth_Lease>, c_now: u64, c_
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -96,7 +113,7 @@ pub unsafe fn moq_auth_Lease_epoch(c_self: &mut moq_auth_Lease_ref, c_out: Optio
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -117,7 +134,7 @@ pub unsafe fn moq_auth_Lease_expires(c_self: &mut moq_auth_Lease_ref, c_out: Opt
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -138,7 +155,7 @@ pub unsafe fn moq_auth_Lease_failed(c_self: Option<&moq_auth_Lease>, c_now: u64,
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -186,7 +203,7 @@ pub unsafe fn moq_auth_Lease_next(c_self: &mut moq_auth_Lease_ref, c_out: Option
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -207,7 +224,7 @@ pub unsafe fn moq_auth_Lease_refuse(c_self: Option<&moq_auth_Lease>, c_reason: m
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_self ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {

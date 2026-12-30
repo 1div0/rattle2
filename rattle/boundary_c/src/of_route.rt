@@ -1,14 +1,14 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use boundary_raw::calls::*;
 use boundary_raw::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -21,10 +21,26 @@ pub unsafe fn boundary_Route_free(c_self: Option<boundary_Route>)
     ffi_free::free(handle);
 }
 
+pub unsafe fn boundary_Route_as_ref(c_self: Option<&boundary_Route>, c_out: Option<&mut Slot<boundary_Route_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    boundary_Route_ref { lent }
+    };
+    c_out.put(result);
+    0
+}
+
 pub unsafe fn boundary_Route_debug(c_self: &mut boundary_Route_ref, c_out: Option<&mut Slot<Option<boundary_String>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -44,7 +60,7 @@ pub unsafe fn boundary_Route_debug(c_self: &mut boundary_Route_ref, c_out: Optio
 pub unsafe fn boundary_Route_from_fields(c_port: boundary_tuple_u16_bool, c_others: Option<&boundary_Vec_tuple_u16_bool>, c_sample: boundary_Sample, c_out: Option<&mut Slot<Option<boundary_Route>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a1 = match c_others { None => None, Some(it) => Some(match call::take(&it.handle) {
         Err(why) => {
@@ -63,7 +79,7 @@ pub unsafe fn boundary_Route_from_fields(c_port: boundary_tuple_u16_bool, c_othe
 pub unsafe fn boundary_Route_get_port(c_self: &mut boundary_Route_ref, c_out: Option<&mut Slot<boundary_tuple_u16_bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -83,7 +99,7 @@ pub unsafe fn boundary_Route_get_port(c_self: &mut boundary_Route_ref, c_out: Op
 pub unsafe fn boundary_Route_get_others(c_self: &mut boundary_Route_ref, c_out: Option<&mut Slot<boundary_Vec_tuple_u16_bool_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let mut is_some = false;
@@ -110,7 +126,7 @@ pub unsafe fn boundary_Route_get_others(c_self: &mut boundary_Route_ref, c_out: 
 pub unsafe fn boundary_Route_get_sample(c_self: &mut boundary_Route_ref, c_out: Option<&mut Slot<boundary_Sample>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {
@@ -132,9 +148,9 @@ pub unsafe fn boundary_Route_into_fields(c_self: Option<&boundary_Route>, c_out0
     requires { (it : _) → c_out1 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out0 ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out0) = c_out0 else { return 8 };
-    let Some(c_out1) = c_out1 else { return 8 };
-    let Some(c_out2) = c_out2 else { return 8 };
+    let Some(c_out0) = c_out0 else { return call::NULL_OUT };
+    let Some(c_out1) = c_out1 else { return call::NULL_OUT };
+    let Some(c_out2) = c_out2 else { return call::NULL_OUT };
     let () = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
@@ -155,7 +171,7 @@ pub unsafe fn boundary_Route_into_fields(c_self: Option<&boundary_Route>, c_out0
 pub unsafe fn boundary_Route_clone(c_self: &mut boundary_Route_ref, c_out: Option<&mut Slot<Option<boundary_Route>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let own = match c_self.lent.pass() {

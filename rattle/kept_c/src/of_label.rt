@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -21,11 +21,28 @@ pub unsafe fn kept_Label_free(c_self: Option<kept_Label>)
     ffi_free::free(handle);
 }
 
+pub unsafe fn kept_Label_as_ref(c_self: Option<&kept_Label>, c_out: Option<&mut Slot<kept_Label_ref>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
+{
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let result = {
+    let Some(c_self) = c_self else { missing() };
+    let lent = match call::lend_whole_value(&c_self.handle) {
+        Err(why) => return call::code(why),
+        Ok(it) => it,
+    };
+    kept_Label_ref { lent }
+    };
+    c_out.put(result);
+    0
+}
+
 pub unsafe fn kept_Label_which(c_self: &mut kept_Label_ref, c_out: Option<&mut Slot<kept_Label_Kind>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let hown = match c_self.lent.pass() {
@@ -62,7 +79,7 @@ pub unsafe fn kept_Label_new_written(c_text: Option<&kept_Bytes>, c_number: u32,
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (c_text ≡ None) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     let a0 = match c_text { None => missing(), Some(it) => match call::share(&it.handle) {
         Err(why) => {
@@ -95,7 +112,7 @@ pub unsafe fn kept_Label_get_written_text(c_self: &mut kept_Label_ref, c_out: Op
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let hown = match c_self.lent.pass() {
@@ -132,7 +149,7 @@ pub unsafe fn kept_Label_get_written_number(c_self: &mut kept_Label_ref, c_out: 
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let hown = match c_self.lent.pass() {
@@ -161,7 +178,7 @@ pub unsafe fn kept_Label_clone(c_self: &mut kept_Label_ref, c_out: Option<&mut S
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_self.lent.is_none() { missing() }
     let hown = match c_self.lent.pass() {

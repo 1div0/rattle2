@@ -1,13 +1,13 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use crate::types::*;
-use ffi_runtime::call::{self, Text, missing};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -25,8 +25,8 @@ pub unsafe fn moq_auth_check_detail(c_detail: moq_auth_String_ref, c_err: Option
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_detail.lent.lent)) }
 {
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_detail.lent.is_none() { missing() }
     let a0 = match c_detail.lent.begin() {
@@ -56,8 +56,8 @@ pub unsafe fn moq_auth_check_prefix(c_prefix: moq_auth_String_ref, c_err: Option
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_prefix.lent.lent)) }
 {
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_prefix.lent.is_none() { missing() }
     let a0 = match c_prefix.lent.begin() {
@@ -103,8 +103,8 @@ pub unsafe fn moq_auth_check_root(c_root: moq_auth_String_ref, c_err: Option<&mu
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_root.lent.lent)) }
 {
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_root.lent.is_none() { missing() }
     let a0 = match c_root.lent.begin() {
@@ -134,8 +134,8 @@ pub unsafe fn moq_auth_check_signable(c_root: moq_auth_String_ref, c_err: Option
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_root.lent.lent)) }
 {
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_root.lent.is_none() { missing() }
     let a0 = match c_root.lent.begin() {
@@ -165,8 +165,8 @@ pub unsafe fn moq_auth_check_tier(c_tier: moq_auth_String_ref, c_err: Option<&mu
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_tier.lent.lent)) }
 {
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_tier.lent.is_none() { missing() }
     let a0 = match c_tier.lent.begin() {
@@ -196,8 +196,8 @@ pub unsafe fn moq_auth_check_token_id(c_id: moq_auth_String_ref, c_err: Option<&
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_id.lent.lent)) }
 {
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_id.lent.is_none() { missing() }
     let a0 = match c_id.lent.begin() {
@@ -252,9 +252,9 @@ pub unsafe fn moq_auth_parse_link(c_link: moq_auth_String_ref, c_out: Option<&mu
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_link.lent.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_link.lent.is_none() { missing() }
     let a0 = match c_link.lent.begin() {
@@ -304,9 +304,9 @@ pub unsafe fn moq_auth_read_pattern(c_pattern: moq_auth_String_ref, c_out: Optio
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_pattern.lent.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_pattern.lent.is_none() { missing() }
     let a0 = match c_pattern.lent.begin() {
@@ -336,7 +336,7 @@ pub unsafe fn moq_auth_refused_root(c_root: moq_auth_String_ref, c_out: Option<&
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_root.lent.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_root.lent.is_none() { missing() }
     let a0 = match c_root.lent.begin() {
@@ -359,9 +359,9 @@ pub unsafe fn moq_auth_write_pattern(c_prefix: moq_auth_String_ref, c_out: Optio
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_prefix.lent.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
-    let Some(c_err) = c_err else { return 8 };
-    let Some(c_matched) = c_matched else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
+    let Some(c_err) = c_err else { return call::NULL_OUT };
+    let Some(c_matched) = c_matched else { return call::NULL_OUT };
     let result = {
     if c_prefix.lent.is_none() { missing() }
     let a0 = match c_prefix.lent.begin() {
@@ -391,7 +391,7 @@ pub unsafe fn moq_auth_claims(c_bytes: moq_auth_Bytes_ref, c_out: Option<&mut Sl
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -412,7 +412,7 @@ pub unsafe fn moq_auth_text(c_bytes: moq_auth_Bytes_ref, c_out: Option<&mut Slot
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -433,7 +433,7 @@ pub unsafe fn moq_auth_grant(c_bytes: moq_auth_Bytes_ref, c_out: Option<&mut Slo
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -454,7 +454,7 @@ pub unsafe fn moq_auth_wire(c_bytes: moq_auth_Bytes_ref, c_out: Option<&mut Slot
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -475,7 +475,7 @@ pub unsafe fn moq_auth_lease(c_bytes: moq_auth_Bytes_ref, c_out: Option<&mut Slo
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -496,7 +496,7 @@ pub unsafe fn moq_auth_claims_cases(c_bytes: moq_auth_Bytes_ref, c_out: Option<&
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -517,7 +517,7 @@ pub unsafe fn moq_auth_text_cases(c_bytes: moq_auth_Bytes_ref, c_out: Option<&mu
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -538,7 +538,7 @@ pub unsafe fn moq_auth_grant_cases(c_bytes: moq_auth_Bytes_ref, c_out: Option<&m
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -559,7 +559,7 @@ pub unsafe fn moq_auth_wire_cases(c_bytes: moq_auth_Bytes_ref, c_out: Option<&mu
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {
@@ -580,7 +580,7 @@ pub unsafe fn moq_auth_lease_cases(c_bytes: moq_auth_Bytes_ref, c_out: Option<&m
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { (¬ (IsSome c_bytes.lent)) }
 {
-    let Some(c_out) = c_out else { return 8 };
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
     if c_bytes.lent.is_none() { missing() }
     let a0 = match c_bytes.lent.begin() {

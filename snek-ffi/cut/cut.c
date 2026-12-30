@@ -5,25 +5,39 @@
 #include <stdlib.h>
 
 uint64_t cut_contract(void) { return CUT_CONTRACT; }
-void cut_abi_d26bc717f5ced54d(void) {}
-
+void cut_abi_127a10a9cc8bebee(void) {}
 
 snek_status cut_after(cut_Bytes_ref bytes, size_t count, cut_Bytes_ref *out) {
 	if (!out) return SNEK_STATUS_NULL_OUT;
-	if (count > bytes.len) abort();
-	bytes.ptr += count;
-	bytes.len -= count;
+	if (count > cut_Bytes_ref_len(bytes)) abort();
+	bytes._snek_opaque[0] += count;
+	bytes._snek_opaque[1] -= count;
 	*out = bytes;
 	return SNEK_STATUS_OK;
 }
 
-snek_status cut_hold(const void *node, uint64_t epoch, bool is_mut, cut_hold_room *held) {
-	(void)node, (void)epoch, (void)is_mut, (void)held;
+snek_status cut_Bytes_ref_hold(cut_Bytes_ref self, cut_hold *held) {
+	(void)self, (void)held;
 	abort();
 }
 
-void cut_release(const void *node, uint64_t epoch, bool is_mut, cut_hold_room *held) {
-	(void)node, (void)epoch, (void)is_mut, (void)held;
+snek_status cut_Bytes_mut_hold(cut_Bytes_mut self, cut_hold *held) {
+	(void)self, (void)held;
+	abort();
+}
+
+const void *cut_hold_ptr(const cut_hold *held) {
+	(void)held;
+	abort();
+}
+
+size_t cut_hold_len(const cut_hold *held) {
+	(void)held;
+	abort();
+}
+
+snek_status cut_hold_release(cut_hold *held) {
+	(void)held;
 	abort();
 }
 
