@@ -1473,6 +1473,65 @@ fn a_binding_names_what_there_is() {
     }
 }
 
+/// A hand-written binding exercises the direct path before any generated glue exists. Methods
+/// that only borrow an existing `Cache` translate, while construction still needs the wrapper's
+/// `Handle::new` operation.
+#[test]
+fn direct_slab_exports_stop_at_hidden_constructor() {
+    let folder = folder("slab");
+    let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
+    let translate = |path: &str, mut binding: Binding| {
+        binding.exports.insert(path.into(), mir2llvm::symbol(path));
+        let exports = [path.to_string()];
+        let request = Request {
+            exports: &exports,
+            binding: Some(&binding),
+            interface: Some(&interface),
+            ..Request::default()
+        };
+        mir2llvm::translate(&program, &request, &Options::default())
+    };
+    let handle = || Binding {
+        handles: ["slab::cache::Cache".into()].into_iter().collect(),
+        ..Binding::default()
+    };
+    let new = "slab::cache::impl-Cache::new";
+    let error = translate(new, handle()).expect_err("a hidden constructor has no C layout");
+    assert!(
+        error.contains("a struct needs `repr(C)`, and nothing else in it"),
+        "{error}"
+    );
+    let mut pointer = Binding::default();
+    pointer.pointers.insert("slab::cache::Cache".into());
+    let error = translate(new, pointer).expect_err("a hidden constructor is not one address");
+    assert!(
+        error.contains("it isn't one address, and nothing more"),
+        "{error}"
+    );
+    let allocated = "slab::cache::impl-Cache::allocated";
+    let module = translate(allocated, handle()).expect("a receiver method has a handle ABI");
+    assert!(
+        module
+            .text
+            .contains(&format!("@{}", mir2llvm::symbol(allocated))),
+        "{}",
+        module.text
+    );
+    let mut push = handle();
+    push.values
+        .insert("slab::arena::GroupId".into(), "[u64; 2]".into());
+    let module = translate("slab::cache::impl-Cache::push", push)
+        .expect("a receiver method can instantiate a slice borrow");
+    assert!(
+        module.text.contains(&format!(
+            "@{}",
+            mir2llvm::symbol("slab::cache::impl-Cache::push")
+        )),
+        "{}",
+        module.text
+    );
+}
+
 /// C may write to a struct that it gets by its address, which our caller may use again. LLVM copies it only for `byval`.
 #[test]
 fn c_gets_a_copy_of_a_large_struct() {
