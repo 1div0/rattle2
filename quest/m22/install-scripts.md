@@ -24,6 +24,5 @@ Non-goals: linking the new installers on `site/public/index.html` before `snek-v
 
 ## Related
 
-- [Native `.deb`, `.rpm`, Windows `.zip`, Homebrew formula template, and Nix default package](/quest/m22/packaging-deb-rpm-zip-and-brew-formula.md) - produces `snek-x86_64-windows.zip` and `SHA256SUMS`
 - [Live install-check CI across all distribution channels](/quest/m22/live-install-check-ci.md) - tests live `install.sh` and `install.ps1` downloads after each release
 - [Publish website download links, install tabs, and getting-started docs](/quest/m22/website-downloads-and-getting-started.md) - adds `install.sh` and `install.ps1` commands to `snek.kixel.me`
