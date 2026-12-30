@@ -5,15 +5,14 @@ use crate::interface::{self, Form, Interface, Variance};
 use crate::surface::{Callback, Surface};
 use crate::types::{Id, Type};
 use rattle_lower::export::ExportedFunction;
+use rattle_lower::library::LIBRARY;
 use rattle_lower::mono::{Dispatch, Purpose};
 use rattle_lower::safe::{Conversion, Exact, Inspect, Kind, Part, Value};
+use rattle_lower::stand_ins::CONDITIONAL;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
-
-/// The crates that come with Rattle. It proves them for 64 bits.
-const LIBRARY: [&str; 7] = ["access", "alloc", "core", "global", "heap", "os", "std"];
 
 /// What the wrappers' own code uses.
 const TAKEN: [&str; 16] = [
@@ -223,6 +222,11 @@ impl Emitter<'_, '_> {
         } else {
             ""
         };
+        // Which of them the function calls, nobody here says.
+        let trust = match self.stand_ins.is_empty() {
+            true => String::new(),
+            false => format!(" This Rust is {CONDITIONAL}."),
+        };
         let generics = lifetimes(&signature.lifetimes);
         let (start, end) = match (&signature.owner, owner) {
             (Some(it), Some(surface)) => (
@@ -236,7 +240,7 @@ impl Emitter<'_, '_> {
             _ => (String::new(), ""),
         };
         let text = format!(
-            "{start}{docs}/// `{path}`. Rattle proved that its MIR has no undefined behavior{ends}, whatever the arguments.\n#[inline]\npub fn {}{generics}({}) -> {} {{\n{binding}    \
+            "{start}{docs}/// `{path}`. Rattle proved that its MIR has no undefined behavior{ends}, whatever the arguments.{trust}\n#[inline]\npub fn {}{generics}({}) -> {} {{\n{binding}    \
              // SAFETY: Rattle proved the MIR for all values of these types, and tests check the translation.\n    unsafe {{ {value} }}\n}}\n{end}\n",
             short(path),
             parameters.join(", "),
