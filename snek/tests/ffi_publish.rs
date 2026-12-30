@@ -32,6 +32,30 @@ fn git_binary() -> String {
         .to_string()
 }
 
+/// An archive for the desktops alone, with this library and what the attestation of one for all says.
+fn archive_without_phones(attestation: &str, body: &[u8]) -> Vec<u8> {
+    let mut attestation: serde_json::Value =
+        serde_json::from_str(attestation).expect("attestation");
+    let targets = attestation["targets"].as_array_mut().expect("targets");
+    targets.retain(|it| {
+        let it = it.as_str().expect("target");
+        !it.starts_with("ios") && !it.starts_with("android")
+    });
+    let attestation = attestation.to_string();
+    let mut tar = Builder::new(GzEncoder::new(Vec::new(), Compression::best()));
+    for (path, bytes) in [
+        ("package/snek-ffi.json", attestation.as_bytes()),
+        ("package/libdemo.a", body),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_mtime(0);
+        header.set_size(bytes.len() as u64);
+        tar.append_data(&mut header, path, bytes).expect("entry");
+    }
+    tar.into_inner().expect("tar").finish().expect("gzip")
+}
+
 #[test]
 fn web_publish_dry_run_uses_offline_cli_stubs() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -119,6 +143,10 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         .finish()
         .expect("C gzip finish");
 
+    // What `pack` gives Go has the same shape.
+    let go_archive = artifacts.path().join("snek_moq-0.0.0-go.tar.gz");
+    fs::write(&go_archive, archive_without_phones(&c_attestation, c_body)).expect("Go archive");
+
     let wheel = artifacts.path().join("snek_moq-0.0.0-py3-none-any.whl");
     let mut writer = ZipWriter::new(File::create(&wheel).expect("wheel"));
     let options = SimpleFileOptions::default();
@@ -182,7 +210,8 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         "artifacts": [
             "snek_moq-web-0.0.0.tgz",
             "snek_moq-0.0.0-py3-none-any.whl",
-            "snek_moq-0.0.0-c.tar.gz"
+            "snek_moq-0.0.0-c.tar.gz",
+            "snek_moq-0.0.0-go.tar.gz"
         ]
     });
     fs::write(
@@ -260,6 +289,45 @@ fn web_publish_dry_run_uses_offline_cli_stubs() {
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The same commit, read as an older release, changes nothing.
+    let output = Command::new(env!("CARGO_BIN_EXE_snek"))
+        .args(["ffi", "publish", "ffi", "--version", "0.0.0"])
+        .args(["--lang", "web,python", "--dry-run", "--baseline", "HEAD"])
+        .args(["--max", "fix", "--artifacts"])
+        .arg(artifacts.path())
+        .current_dir(root)
+        .env("PATH", format!("{}:{old_path}", stubs.path().display()))
+        .output()
+        .expect("run publish against a baseline");
+    let (out, error) = (
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(output.status.success(), "{error}");
+    assert!(out.contains("MIR unchecked: "), "{out}");
+    assert!(!out.contains("MIR: "), "{out}");
+
+    // The repository of one language can't be reached, so nothing is uploaded for another either.
+    let output = Command::new(env!("CARGO_BIN_EXE_snek"))
+        .args(["ffi", "publish", "ffi", "--version", "0.0.0"])
+        .args(["--lang", "c,go", "--go-repo"])
+        .arg("https://missing.invalid/a/b.git")
+        .arg("--artifacts")
+        .arg(artifacts.path())
+        .current_dir(root)
+        .env("PATH", format!("{}:{old_path}", stubs.path().display()))
+        .env("FFI_LOG", &log)
+        .output()
+        .expect("run C and Go publish");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(error.contains("checking destination repository"), "{error}");
+    let log_text = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        !log_text.contains("release create") && !log_text.contains("git push"),
+        "{log_text}"
     );
 
     let output = Command::new(env!("CARGO_BIN_EXE_snek"))

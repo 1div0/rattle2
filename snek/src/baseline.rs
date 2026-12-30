@@ -1,4 +1,4 @@
-//! Load a Rattle package from a Git baseline without changing Git state.
+//! Load a Rattle package of a release baseline.
 
 use anyhow::{Context, Result, bail, ensure};
 use rattle_ir::pkg::{self, Package};
@@ -6,7 +6,6 @@ use serde::Deserialize;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 use tempfile::NamedTempFile;
 
 /// The baseline state used by release checks.
@@ -16,47 +15,18 @@ pub enum Baseline {
     Loaded(Package),
     /// One of schema 1, whose readers know less than now.
     First(Package),
-    Missing,
     OlderSchema {
         version: u32,
     },
 }
 
-/// Load a package named by `mir/rpkg.sha256` at `reference`.
+/// Load the package that the `mir/rpkg.sha256` of a crate in an extracted baseline names.
 ///
-/// The reference is read with `git show`, so this helper never checks out or edits a
-/// worktree. `cache` is normally `~/.cache/snek`; a missing object is fetched from
-/// `mir-url` and installed atomically.
-pub fn load(
-    reference: &str,
-    crate_path: &Path,
-    cache: &Path,
-    mir_url: Option<&str>,
-) -> Result<Baseline> {
-    let relative = crate_path.join("mir/rpkg.sha256");
-    let relative = relative.to_str().context("baseline path is not UTF-8")?;
-    let root = std::env::current_dir()?
-        .ancestors()
-        .find(|path| path.join(".git").exists())
-        .map(Path::to_owned)
-        .context("can't find repository root")?;
-    let valid = Command::new("git")
-        .current_dir(&root)
-        .args(["rev-parse", "--verify", &format!("{reference}^{{commit}}")])
-        .output()?;
-    ensure!(
-        valid.status.success(),
-        "baseline reference `{reference}` is not available"
-    );
-    let output = Command::new("git")
-        .current_dir(&root)
-        .args(["show", &format!("{reference}:{relative}")])
-        .output()
-        .with_context(|| format!("can't read baseline {reference}"))?;
-    if !output.status.success() {
-        return Ok(Baseline::Missing);
-    }
-    load_hash(&output.stdout, cache, mir_url)
+/// `cache` is normally `~/.cache/snek`; a missing object is fetched from `mir-url` and installed atomically.
+pub fn load(folder: &Path, cache: &Path, mir_url: Option<&str>) -> Result<Baseline> {
+    let path = folder.join(rattle_ir::proof::HASH);
+    let hashes = fs::read(&path).with_context(|| format!("can't read {}", path.display()))?;
+    load_hash(&hashes, cache, mir_url)
 }
 
 fn is_hash(text: &str) -> bool {

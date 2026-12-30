@@ -18,7 +18,7 @@ use crate::repo::Repo;
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
 use flate2::read::GzDecoder;
-use rattle_ir::pkg::Package;
+use rattle_lower::library::Library;
 use semver::Version;
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,12 +26,13 @@ use sha2::{Digest as _, Sha256, Sha512};
 use snek_ffi::Caller;
 use snek_ffi::lock::Lock;
 use snek_manifest::{Ceiling, LibraryRelease, Release};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::TempDir;
 use zip::ZipArchive;
 
 #[derive(Debug)]
@@ -93,13 +94,6 @@ struct Attestation {
     #[serde(default)]
     targets: Option<BTreeSet<String>>,
     files: BTreeMap<String, String>,
-}
-
-#[derive(Debug)]
-struct HistoricalLibrary {
-    crates: Vec<String>,
-    exports: BTreeMap<String, Vec<String>>,
-    paths: BTreeMap<String, String>,
 }
 
 pub(crate) fn run(request: Request<'_>) -> Result<()> {
@@ -223,7 +217,7 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         "a requested registry already has an earlier version, but no local source baseline is available"
     );
     let level = match base.as_deref() {
-        Some(reference) => check_baseline(&repo, &folder, library, reference, &languages)?,
+        Some(reference) => check_baseline(&repo, &folder, reference, &languages)?,
         None => Level::None,
     };
     if let Some(ceiling) = active_ceiling(
@@ -252,6 +246,14 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
     }
     check_tools(&languages, request.dry_run)?;
     if !request.dry_run {
+        // Nothing is uploaded for one language if the repository of another can't be reached.
+        let destinations = [(Language::Swift, &swift_repo), (Language::Go, &go_repo)];
+        for (language, remote) in destinations {
+            if let Some(files) = artifacts.get(&language) {
+                let remote = remote.as_deref().context("destination missing")?;
+                destination_preflight(&repo, &metadata, files, remote, language == Language::Go)?;
+            }
+        }
         source_tag_check(&repo.root, &metadata.name, &metadata.version, &commit)?;
         source_reservation(&repo.root, &metadata.name, &metadata.version, &commit)?;
     }
@@ -1026,7 +1028,6 @@ fn active_ceiling(
 fn check_baseline(
     repo: &Repo,
     folder: &Path,
-    library: bool,
     reference: &str,
     languages: &[Language],
 ) -> Result<Level> {
@@ -1099,118 +1100,84 @@ fn check_baseline(
             );
         }
     }
-    let current_source =
-        rattle_lower::library::Library::read(folder).map_err(anyhow::Error::msg)?;
-    let names = current_source.crates().to_vec();
     let url = repo.settings()?.mir_url;
-    let url = url.as_deref();
     let cache = cache_dir()?;
-    let old_archive = if library {
-        let archive = archive_at(&repo.root, reference)?;
-        let path = archive.path().join(relative(&repo.root, folder)?);
-        let old_library = historical_library(&archive, &path, &current_source, &repo.root)?;
-        Some((archive, old_library))
-    } else {
-        None
-    };
-    let old_library = old_archive.as_ref().map(|(_, library)| library);
-    if let Some(old_library) = &old_library {
-        let old_names: BTreeSet<_> = old_library.crates.iter().collect();
-        let current_names: BTreeSet<_> = names.iter().collect();
-        if old_names.difference(&current_names).next().is_some() {
-            level = Level::Breaking;
-            for name in old_names.difference(&current_names) {
-                println!("MIR: crate {name} was removed from the library");
-            }
-        }
-        if current_names.difference(&old_names).next().is_some() {
-            level = level.max(Level::Additive);
-            for name in current_names.difference(&old_names) {
-                println!("MIR: crate {name} was added to the library");
-            }
-        }
-    }
-    for name in names {
-        if old_library.is_some_and(|old| !old.crates.contains(&name)) {
-            println!("{name}: crate was added since the baseline, so no MIR baseline exists");
-            level = level.max(Level::Additive);
-            continue;
-        }
-        let path = current_source
-            .crate_folders()
-            .get(&name)
-            .with_context(|| format!("no current folder for MIR crate {name}"))?;
-        let relative_path = relative(&repo.root, path)?;
-        let old_relative_path = old_library
-            .and_then(|old| old.paths.get(&name))
-            .map(String::as_str)
-            .unwrap_or(&relative_path);
-        let old = match baseline::load(reference, Path::new(old_relative_path), &cache, url)? {
-            Baseline::Loaded(package) => package,
+    let archive = archive_at(&repo.root, reference)?;
+    let is_older = Cell::new(false);
+    let package = |folder: &Path| {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        let loaded = baseline::load(folder, &cache, url.as_deref());
+        match loaded.map_err(|error| format!("{error:#}"))? {
+            Baseline::Loaded(package) => Ok(package),
             Baseline::First(package) => {
                 println!(
                     "{name}: its baseline has schema 1, which says nothing of a #[repr(C)] struct's source order, a TryFrom's error or a Drop by derive_where, so those aren't compared"
                 );
-                package
+                Ok(package)
             }
             Baseline::OlderSchema { version } => {
-                bail!("{name}: baseline {reference} has the unsupported MIR schema {version}")
+                is_older.set(true);
+                Err(format!(
+                    "its baseline has the unsupported MIR schema {version}"
+                ))
             }
-            Baseline::Missing => bail!("baseline {reference} has no MIR package for {name}"),
-        };
-        let now = load_current(path, &cache, url)?;
-        let old_exports = if let Some(old_library) = &old_library {
-            old_library.exports.get(&name).cloned().unwrap_or_default()
-        } else {
-            exports_at(&repo.root, reference, path)?
-        };
-        let now_exports: Vec<String> = current_source
-            .modules()
-            .iter()
-            .filter(|module| module.of == name)
-            .flat_map(|module| module.exports.clone())
-            .collect();
-        let refused_path = if library {
-            relative(&repo.root, folder)?
-        } else {
-            old_relative_path.to_owned()
-        };
-        let old_refused = ffi_refused_at(&repo.root, reference, &refused_path, languages)?;
-        let new_refused = if library {
-            ffi_refused_now(folder, languages)?
-        } else {
-            ffi_refused_now(path, languages)?
-        };
-        let old_exports: Vec<_> = old_exports
-            .into_iter()
-            .filter(|export| !old_refused.contains(export))
-            .collect();
-        let now_exports: Vec<_> = now_exports
-            .into_iter()
-            .filter(|export| !new_refused.contains(export))
-            .collect();
-        let report = snek_semver::diff_with_export_lists(
-            &old,
-            &now,
-            &old_exports,
-            &now_exports,
-            &old_refused,
-            &new_refused,
-        );
-        if !report.breaks.is_empty() {
-            level = Level::Breaking;
-        } else if level < Level::Additive && !report.additions.is_empty() {
-            level = Level::Additive;
         }
-        for item in report.breaks.iter().chain(&report.additions) {
-            println!("MIR: {item}");
+    };
+    let old = Library::baseline(
+        &archive.path().join(relative(&repo.root, folder)?),
+        &package,
+    );
+    let old = match old {
+        // The lock still says what changed, if there is one.
+        Err(error) if is_older.get() && old_lock.is_some() => {
+            println!(
+                "warning: {error}, so only {} is compared",
+                snek_ffi::lock::FILE
+            );
+            return Ok(level);
         }
-        for note in &report.notes {
-            println!("MIR note: {note}");
-        }
+        old => old
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("the MIR of the baseline {reference} can't be compared"))?,
+    };
+    let new = Library::read(folder).map_err(anyhow::Error::msg)?;
+    Ok(level.max(compare(old, new, languages)?))
+}
+
+/// What changed for those who call these exports, by any of these languages.
+fn compare(old: Library, new: Library, languages: &[Language]) -> Result<Level> {
+    let callers = callers(languages);
+    let exports = |library: &Library| -> Result<Vec<Vec<String>>> {
+        let given = |caller: &Caller| {
+            let refused = snek_ffi::refused_for_library(library, *caller)?;
+            let all = library.modules().iter().flat_map(|it| &it.exports);
+            Ok(all.filter(|it| !refused.contains(it)).cloned().collect())
+        };
+        let all: Result<_, String> = callers.iter().map(given).collect();
+        all.map_err(anyhow::Error::msg)
+    };
+    let (old_exports, new_exports) = (exports(&old)?, exports(&new)?);
+    let (old, new) = (old.into_package(), new.into_package());
+    let (mut level, mut lines) = (Level::None, BTreeSet::new());
+    for (old_exports, new_exports) in old_exports.iter().zip(&new_exports) {
+        let report =
+            snek_semver::diff_with_export_lists(&old, &new, old_exports, new_exports, &[], &[]);
+        level = level.max(if !report.breaks.is_empty() {
+            Level::Breaking
+        } else if !report.additions.is_empty() {
+            Level::Additive
+        } else {
+            Level::None
+        });
+        let changes = report.breaks.iter().chain(&report.additions);
+        lines.extend(changes.map(|it| format!("MIR: {it}")));
+        lines.extend(report.notes.iter().map(|it| format!("MIR note: {it}")));
         if !report.unchecked.is_empty() {
-            println!("MIR unchecked: {}", report.unchecked.join(", "));
+            lines.insert(format!("MIR unchecked: {}", report.unchecked.join(", ")));
         }
+    }
+    for line in lines {
+        println!("{line}");
     }
     Ok(level)
 }
@@ -1253,122 +1220,6 @@ fn baseline_version(
     )
 }
 
-fn historical_library(
-    archive: &TempDir,
-    folder: &Path,
-    current: &rattle_lower::library::Library,
-    root: &Path,
-) -> Result<HistoricalLibrary> {
-    let text = fs::read_to_string(folder.join("library.toml"))
-        .context("baseline library has no library.toml")?;
-    let table: toml::Table = text.parse().context("parse baseline library.toml")?;
-    let listed = table
-        .get("crates")
-        .and_then(toml::Value::as_array)
-        .context("baseline library.toml has no crates array")?;
-    let mut crates = Vec::new();
-    let mut exports = BTreeMap::new();
-    let mut paths = BTreeMap::new();
-    for item in listed {
-        let item = item
-            .as_table()
-            .context("baseline library.toml crate entry must be a table")?;
-        let name = item
-            .get("crate")
-            .and_then(toml::Value::as_str)
-            .context("baseline library.toml crate entry has no crate")?
-            .to_owned();
-        let crate_folder = historical_crate_folder(archive.path(), &name)?;
-        if crate_folder
-            .as_ref()
-            .is_none_or(|folder| !folder.join("mir/rpkg.sha256").is_file())
-        {
-            continue;
-        }
-        let values = if let Some(values) = item.get("exports") {
-            let values = values
-                .as_array()
-                .context("baseline library exports must be an array")?
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .context("baseline library export must be a string")
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let crate_folder = crate_folder
-                .as_ref()
-                .with_context(|| format!("baseline library has no folder for crate {name}"))?;
-            let manifest: toml::Table = fs::read_to_string(crate_folder.join("snek.toml"))?
-                .parse()
-                .with_context(|| format!("parse historical {name} manifest"))?;
-            expand_exports(&values, &manifest)?
-        } else {
-            let path = current
-                .crate_folders()
-                .get(&name)
-                .map(|path| relative(root, path))
-                .transpose()?
-                .map(|path| archive.path().join(path).join("snek.toml"));
-            let path = path.context(format!("no historical path for crate {name}"))?;
-            let source: toml::Table = fs::read_to_string(&path)
-                .with_context(|| format!("read historical {name} manifest"))?
-                .parse()
-                .with_context(|| format!("parse historical {name} manifest"))?;
-            exports_without_interpreted(&source)
-        };
-        let crate_name = name.clone();
-        crates.push(crate_name.clone());
-        exports.insert(name, values);
-        if let Some(path) = crate_folder {
-            let path = path
-                .strip_prefix(archive.path())
-                .context("historical crate path escaped archive")?
-                .to_string_lossy()
-                .replace('\\', "/");
-            paths.insert(crate_name, path);
-        }
-    }
-    Ok(HistoricalLibrary {
-        crates,
-        exports,
-        paths,
-    })
-}
-
-fn historical_crate_folder(root: &Path, name: &str) -> Result<Option<PathBuf>> {
-    let mut pending = vec![root.to_owned()];
-    while let Some(folder) = pending.pop() {
-        for entry in fs::read_dir(&folder)? {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                pending.push(path);
-                continue;
-            }
-            if entry.file_name() != "snek.toml" {
-                continue;
-            }
-            let table: toml::Table = match fs::read_to_string(&path)
-                .and_then(|text| text.parse::<toml::Table>().map_err(std::io::Error::other))
-            {
-                Ok(table) => table,
-                Err(_) => continue,
-            };
-            let package = table
-                .get("rs")
-                .and_then(toml::Value::as_table)
-                .and_then(|value| value.get("package"))
-                .and_then(toml::Value::as_str);
-            if package == Some(name) || path.parent().is_some_and(|parent| parent.ends_with(name)) {
-                return Ok(path.parent().map(Path::to_owned));
-            }
-        }
-    }
-    Ok(None)
-}
-
 fn callers(languages: &[Language]) -> Vec<Caller> {
     let mut result = Vec::new();
     for caller in languages.iter().map(|language| match language {
@@ -1382,76 +1233,6 @@ fn callers(languages: &[Language]) -> Vec<Caller> {
         }
     }
     result
-}
-
-fn ffi_refused_now(folder: &Path, languages: &[Language]) -> Result<Vec<String>> {
-    let mut refused = BTreeSet::new();
-    for caller in callers(languages) {
-        refused.extend(snek_ffi::refused(folder, caller).map_err(anyhow::Error::msg)?);
-    }
-    Ok(refused.into_iter().collect())
-}
-
-fn ffi_refused_at(
-    root: &Path,
-    reference: &str,
-    relative_path: &str,
-    languages: &[Language],
-) -> Result<Vec<String>> {
-    let text = match git(
-        root,
-        &["show", &format!("{reference}:{relative_path}/snek.toml")],
-    ) {
-        Ok(text) => text,
-        Err(_) => return Ok(Vec::new()),
-    };
-    let table: toml::Table = text.parse().context("parse baseline snek.toml")?;
-    let ffi = table
-        .get("ffi")
-        .map(|value| value.as_table().context("baseline [ffi] must be a table"))
-        .transpose()?
-        .cloned()
-        .unwrap_or_default();
-    let list = |key: &str| -> Result<Vec<String>> {
-        ffi.get(key)
-            .map(|value| {
-                value
-                    .as_array()
-                    .context("baseline FFI refusal list must be an array")?
-                    .iter()
-                    .map(|value| {
-                        value
-                            .as_str()
-                            .map(str::to_owned)
-                            .context("baseline FFI refusal must be a string")
-                    })
-                    .collect()
-            })
-            .unwrap_or_else(|| Ok(Vec::new()))
-    };
-    let mut refused = BTreeSet::from_iter(list("refused")?);
-    if callers(languages).contains(&Caller::Python) {
-        refused.extend(list("refused-by-python")?);
-    }
-    Ok(refused.into_iter().collect())
-}
-
-fn exports_at(root: &Path, reference: &str, path: &Path) -> Result<Vec<String>> {
-    let file = if path.join("library.toml").is_file() {
-        "library.toml"
-    } else {
-        "snek.toml"
-    };
-    Ok(exports_table(
-        &git(
-            root,
-            &[
-                "show",
-                &format!("{reference}:{}", relative(root, &path.join(file))?),
-            ],
-        )?
-        .parse()?,
-    ))
 }
 
 fn archive_at(root: &Path, reference: &str) -> Result<TempDir> {
@@ -1495,101 +1276,6 @@ fn archive_at(root: &Path, reference: &str) -> Result<TempDir> {
     }
     Ok(temp)
 }
-fn exports_table(table: &toml::Table) -> Vec<String> {
-    let mut exports: Vec<String> = table
-        .get("rs")
-        .and_then(|it| it.get("exports"))
-        .and_then(toml::Value::as_array)
-        .map(|all| {
-            all.iter()
-                .filter_map(toml::Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    if exports.is_empty() {
-        exports = table
-            .get("crates")
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .flat_map(|crate_table| {
-                crate_table
-                    .get("exports")
-                    .and_then(toml::Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(toml::Value::as_str)
-                    .map(str::to_owned)
-            })
-            .collect();
-    }
-    exports
-}
-
-fn exports_without_interpreted(table: &toml::Table) -> Vec<String> {
-    let interpreted: BTreeSet<_> = table
-        .get("rs")
-        .and_then(toml::Value::as_table)
-        .and_then(|rs| rs.get("interpreted"))
-        .and_then(toml::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(toml::Value::as_str)
-        .collect();
-    exports_table(table)
-        .into_iter()
-        .filter(|export| !interpreted.contains(export.as_str()))
-        .collect()
-}
-
-fn expand_exports(values: &[String], manifest: &toml::Table) -> Result<Vec<String>> {
-    let rs = manifest
-        .get("rs")
-        .and_then(toml::Value::as_table)
-        .context("historical crate has no [rs] table")?;
-    let all = rs
-        .get("exports")
-        .and_then(toml::Value::as_array)
-        .context("historical crate has no [rs].exports array")?
-        .iter()
-        .map(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .context("historical [rs].exports entry must be a string")
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let interpreted = rs
-        .get("interpreted")
-        .and_then(toml::Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .map(|value| {
-                    value
-                        .as_str()
-                        .map(str::to_owned)
-                        .context("historical [rs].interpreted entry must be a string")
-                })
-                .collect::<Result<BTreeSet<_>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let mut result = Vec::new();
-    for value in values {
-        if let Some(prefix) = value.strip_suffix('*') {
-            result.extend(
-                all.iter()
-                    .filter(|export| export.starts_with(prefix) && !interpreted.contains(*export))
-                    .cloned(),
-            );
-        } else {
-            result.push(value.clone());
-        }
-    }
-    Ok(result)
-}
 fn cache_dir() -> Result<PathBuf> {
     let root = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
@@ -1598,55 +1284,6 @@ fn cache_dir() -> Result<PathBuf> {
     let path = root.join("snek");
     fs::create_dir_all(&path)?;
     Ok(path)
-}
-fn load_current(path: &Path, cache: &Path, url: Option<&str>) -> Result<Package> {
-    let hash = hash_line(&fs::read(path.join("mir/rpkg.sha256"))?)?;
-    let folder = cache.join("mir");
-    fs::create_dir_all(&folder)?;
-    let archive = folder.join(format!("{hash}.rpkg.zst"));
-    if !archive.is_file() {
-        let base = url
-            .context("current MIR package is absent and mir-url is not configured")?
-            .trim_end_matches('/');
-        let output = Command::new("curl")
-            .args([
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--location",
-                "--proto",
-                "=https",
-                "--url",
-                &format!("{base}/{hash}.rpkg.zst"),
-            ])
-            .output()?;
-        ensure!(
-            output.status.success(),
-            "fetching current MIR package failed"
-        );
-        let mut temporary = NamedTempFile::new_in(&folder)?;
-        temporary.write_all(&output.stdout)?;
-        temporary.as_file().sync_all()?;
-        temporary.persist(&archive).map_err(|error| error.error)?;
-    }
-    let bytes = fs::read(archive)?;
-    let mut decoder = zstd::Decoder::new(&bytes[..])?;
-    let mut json = Vec::new();
-    decoder.read_to_end(&mut json)?;
-    ensure!(
-        hex(Sha256::digest(&json)) == hash,
-        "current MIR package has the wrong SHA-256"
-    );
-    Package::read(&json).map_err(|error| anyhow::anyhow!(error))
-}
-fn hash_line(bytes: &[u8]) -> Result<String> {
-    let text = std::str::from_utf8(bytes)?;
-    text.lines()
-        .find_map(|line| line.split_once("  "))
-        .and_then(|(hash, file)| {
-            (file == "rpkg.json" && hash.len() == 64).then_some(hash.to_owned())
-        })
-        .context("mir/rpkg.sha256 has no rpkg.json hash")
 }
 fn hex(bytes: impl AsRef<[u8]>) -> String {
     bytes
@@ -1873,14 +1510,6 @@ fn dispatch(
             )?,
             Language::C | Language::Cpp => {}
             Language::Swift => {
-                destination_preflight(
-                    repo,
-                    metadata,
-                    files,
-                    swift.context("Swift destination missing")?,
-                    false,
-                    dry,
-                )?;
                 github_release(repo, metadata, files, commit, dry)?;
                 destination(
                     repo,
@@ -2674,11 +2303,7 @@ fn destination_preflight(
     files: &[PathBuf],
     remote: &str,
     go: bool,
-    dry: bool,
 ) -> Result<()> {
-    if dry {
-        return Ok(());
-    }
     let tag = if go {
         format!("v{}", metadata.version)
     } else {
@@ -3601,25 +3226,119 @@ mod test {
         ))));
     }
 
-    #[test]
-    fn historical_globs_expand_against_non_interpreted_exports() {
-        let manifest: toml::Table = "[rs]\nexports = [\"demo::one\", \"demo::two\", \"demo::tests\"]\ninterpreted = [\"demo::tests\"]\n"
-            .parse()
-            .unwrap();
-        let values = vec![String::from("demo::*")];
-        assert_eq!(
-            expand_exports(&values, &manifest).unwrap(),
-            ["demo::one", "demo::two"]
+    /// A repository with a library that lists `session_edge`, which `moq_session` proves and exports for it.
+    fn library(session: impl Fn(&mut toml::Table), listed: &str) -> Library {
+        let root = tempfile::tempdir().expect("temporary root");
+        let mut checkout = std::env::current_dir().expect("current directory");
+        while !checkout.join("rattle/moq_session").is_dir() {
+            checkout = checkout.parent().expect("repository root").to_owned();
+        }
+        fs::write(root.path().join("snek.toml"), "repository = \"a/b\"\n").expect("root");
+        for name in ["moq_session", "session_edge", "other"] {
+            fs::create_dir_all(root.path().join("rattle").join(name)).expect("crate");
+        }
+        let read = |name: &str| -> toml::Table {
+            let path = checkout.join("rattle").join(name).join("snek.toml");
+            fs::read_to_string(path)
+                .expect("manifest")
+                .parse()
+                .expect("TOML")
+        };
+        let mut own = read("moq_session");
+        session(&mut own);
+        let write = |name: &str, text: &str| {
+            fs::write(root.path().join("rattle").join(name), text).expect("manifest");
+        };
+        write("moq_session/snek.toml", &own.to_string());
+        write("session_edge/snek.toml", "");
+        // It gives its package the name of another crate.
+        write(
+            "other/snek.toml",
+            "[rs]\npackage = \"moq_session\"\nexports = []",
         );
+        fs::create_dir(root.path().join("rattle/moq_session/mir")).expect("mir");
+        write("moq_session/mir/rpkg.sha256", "");
+        let folder = root.path().join("both");
+        fs::create_dir(&folder).expect("library");
+        fs::write(
+            folder.join("library.toml"),
+            format!("name = \"both\"\n{listed}"),
+        )
+        .expect("library.toml");
+        let library = Library::baseline(&folder, &|_| {
+            rattle_ir::proof::package(&checkout.join("rattle/moq_session"))
+        });
+        let library = library.expect("library");
+        // The folders have to outlive the refusals that are read of them.
+        std::mem::forget(root);
+        library
+    }
+
+    const EDGE: &str = "session_edge::impl-Stream::serial";
+    const BOTH: &str =
+        "[[crates]]\ncrate = \"session_edge\"\n[[crates]]\ncrate = \"moq_session\"\n";
+
+    #[test]
+    fn an_unchanged_library_changes_nothing() {
+        let same = || library(|_| (), BOTH);
+        let old = same();
+        // The export is in the module of its own crate, whichever crate lists it.
+        assert!(old.modules()[0].exports.contains(&EDGE.to_owned()));
+        assert_eq!(
+            compare(old, same(), &[Language::Python]).unwrap(),
+            Level::None
+        );
+        let refuse = |key: &str| {
+            let table = format!("{key} = [\"{EDGE}\"]")
+                .parse::<toml::Table>()
+                .unwrap();
+            library(
+                |it| drop(it.insert("ffi".into(), table.clone().into())),
+                BOTH,
+            )
+        };
+        for key in ["refused", "refused-by-python"] {
+            let level = compare(refuse(key), refuse(key), &[Language::Python]).unwrap();
+            assert_eq!(level, Level::None, "{key}");
+        }
+        // One language losing an export is a break, whatever the others keep.
+        let both = [Language::Python, Language::Kotlin];
+        let level = compare(same(), refuse("refused-by-python"), &both).unwrap();
+        assert_eq!(level, Level::Breaking);
+        let level = compare(same(), refuse("refused-by-python"), &both[1..]).unwrap();
+        assert_eq!(level, Level::None);
     }
 
     #[test]
-    fn historical_default_exports_omit_interpreted_functions() {
-        let manifest: toml::Table =
-            "[rs]\nexports = [\"demo::one\", \"demo::cases\"]\ninterpreted = [\"demo::cases\"]\n"
-                .parse()
-                .unwrap();
-        assert_eq!(exports_without_interpreted(&manifest), ["demo::one"]);
+    fn a_library_loses_a_crate_or_an_export_of_one_without_a_proof() {
+        let less = library(
+            |_| (),
+            "[[crates]]\ncrate = \"moq_session\"\nexports = [\"moq_session::*\"]\n",
+        );
+        let level = compare(library(|_| (), BOTH), less, &[Language::Python]).unwrap();
+        assert_eq!(level, Level::Breaking);
+        let dropped = library(
+            |it| {
+                let exports = it["rs"]["exports"].as_array_mut().expect("exports");
+                exports.retain(|it| it.as_str() != Some(EDGE));
+            },
+            BOTH,
+        );
+        assert_eq!(
+            compare(dropped, library(|_| (), BOTH), &[Language::Python]).unwrap(),
+            Level::Additive
+        );
+        let dropped = library(
+            |it| {
+                let exports = it["rs"]["exports"].as_array_mut().expect("exports");
+                exports.retain(|it| it.as_str() != Some(EDGE));
+            },
+            BOTH,
+        );
+        assert_eq!(
+            compare(library(|_| (), BOTH), dropped, &[Language::Python]).unwrap(),
+            Level::Breaking
+        );
     }
 
     #[test]
