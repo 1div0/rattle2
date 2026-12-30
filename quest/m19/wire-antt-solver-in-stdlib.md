@@ -29,7 +29,6 @@ Decided 2026-12-28 (maintainer, `/quest-plan`):
 
 ## Related
 
-- [Update Rattle/AnTT skills and GUIDE with undocumented features and add snek lookup --rulesets](/quest/m9/llm-skills-guide-and-lookup-rulesets.md) - fixes the premature `$A/lib/solver` pointer until this quest lands
 - [`kixel-ai/rattle#89`](https://github.com/kixel-ai/rattle/issues/89) - upstream issue mounting `//antt:solver` in `//bazel:logic`
 
 ## Hosts
