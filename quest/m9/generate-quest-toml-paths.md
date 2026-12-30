@@ -30,10 +30,6 @@ Implementation steps:
    - **Proven:** Rattle's 64-bit MIR proofs are unchanged.
    - **Tested only:** Verify generated `paths` are a superset of every file read by each gate task (no regressions in `just ci`), run negative controls for missing Cargo/Rattle/FFI dependencies, and run `just ci`.
 
-## Related
-
-- [Unify strict snek.toml parsing and seal rattle-ir, rattle-lower, and mir2rs typestates](/quest/m9/shared-strict-manifest-and-typestate-ir.md) - shared manifest loader can back Rattle closure resolution
-
 ## Hosts
 
 - linux - runs `quest.toml` path derivation, negative controls, and `just ci`

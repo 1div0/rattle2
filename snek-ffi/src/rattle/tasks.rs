@@ -21,6 +21,16 @@ impl Writer<'_> {
                 ),
             },
         );
+        let mut functions = self.abi.api.async_functions.iter();
+        if functions.any(|it| self.abi.async_sig(it).has_status) {
+            // Room for a `Box<Task>` wouldn't say that C has an address there. This does, as a handle's own type.
+            let task = self.abi.rt("task");
+            let _ = write!(
+                self.types,
+                "pub struct {task} {{\n    pub(crate) task: std::boxed::Box<ffi_runtime::task::Task>,\n}}\n\n"
+            );
+            self.pointers.insert(task);
+        }
         self.work = "pub enum Work {\n".into();
         let mut arms = String::new();
         for (index, adapter) in self.abi.api.async_functions.iter().enumerate() {
@@ -124,7 +134,7 @@ pub unsafe fn {lib}_started() -> bool
                 f,
                 Arg::Param(n),
                 &param.ty,
-                &refusal(&passes, " Box::new(Task::cancelled())"),
+                &refusal(&passes),
                 &mut checks,
                 &mut Vec::new(),
             )?;
@@ -137,9 +147,23 @@ pub unsafe fn {lib}_started() -> bool
         let _ = writeln!(self.work, "    Call{index}({}),", fields.join(", "));
         params.push(format!("function: Option<&'static {callback}>"));
         params.push(format!("data: Option<&'static {callback}_data>"));
-        if sig.has_status {
-            params.push("c_status: Option<&mut i32>".into());
-        }
+        // As any checked call, it then returns a status, and what it gives goes through `out`.
+        let own = self.abi.rt("task");
+        let (requires, ret, room) = match sig.has_status {
+            false => ("⊤", "Box<Task>", ""),
+            true => {
+                params.push(format!("c_out: Option<&mut Slot<{own}>>"));
+                (
+                    "(it : _) → c_out ≡ Some it → it.old ≡ None",
+                    "i32",
+                    "    let Some(c_out) = c_out else { return call::NULL_OUT };\n",
+                )
+            }
+        };
+        let give = |task: &str| match sig.has_status {
+            false => format!("return Box::new({task});"),
+            true => format!("c_out.put({own} {{ task: Box::new({task}) }}); return 0;"),
+        };
         let empty = |ty: &Type| if *ty == Type::Unit { "false" } else { "None" };
         let err = f.err.as_ref().unwrap_or(&Type::Unit);
         let dispatcher = self.abi.rt("dispatcher");
@@ -149,26 +173,28 @@ pub unsafe fn {lib}_started() -> bool
         self.line(
             "tasks",
             format!(
-                r#"pub unsafe fn {name}({}) -> Box<Task>
-    requires {{ ⊤ }}
+                r#"pub unsafe fn {name}({}) -> {ret}
+    requires {{ {requires} }}
     panics_only_if {{ ⊤ }}
 {{
-    let Some(function) = function else {{ missing() }};
+{room}    let Some(function) = function else {{ missing() }};
     let Some(dispatcher) = DISPATCH.get() else {{ missing() }};
 {checks}{ready}    let Some((handle, dispatch, completion)) = task::start() else {{
         let send = {deliver};
         send(true, {}, {});
-        return Box::new(Task::cancelled());
+        {}
     }};
     let work = Work::Call{index}(completion, function, data{packed});
     {dispatcher}_call(dispatcher.function, dispatcher.data, Box::new(work));
     dispatch.returned();
-    Box::new(handle)
+    {}
 }}
 "#,
                 params.join(", "),
                 empty(err),
-                empty(&f.ok)
+                empty(&f.ok),
+                give("Task::cancelled()"),
+                give("handle")
             ),
         );
         self.exports.insert(format!("tasks::{name}"), name.clone());

@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 /// What one library exports.
 #[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Api {
+    /// Export paths covered by the defining crate's may-panic declaration.
+    #[serde(default)]
+    pub may_panic: std::collections::BTreeSet<Path>,
     pub records: Vec<Record>,
     pub enums: Vec<Enum>,
     pub objects: Vec<Object>,

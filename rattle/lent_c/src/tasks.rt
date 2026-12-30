@@ -5,7 +5,7 @@ ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use lent_raw::calls::*;
 use lent_raw::types::*;
-use ffi_runtime::call::{self, Hold, Text, missing, refused};
+use ffi_runtime::call::{self, Hold, Text, missing};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
 use ffi_runtime::gate::{Status, unseen};
@@ -13,24 +13,23 @@ use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
 
-pub unsafe fn lent_either_async(c_one: Option<&lent_Vec_Mark>, c_other: Option<&lent_Vec_Mark>, c_first: bool, function: Option<&'static lent_either_async_callback>, data: Option<&'static lent_either_async_callback_data>, c_status: Option<&mut i32>) -> Box<Task>
-    requires { ⊤ }
+pub unsafe fn lent_either_async(c_one: Option<&lent_Vec_Mark>, c_other: Option<&lent_Vec_Mark>, c_first: bool, function: Option<&'static lent_either_async_callback>, data: Option<&'static lent_either_async_callback_data>, c_out: Option<&mut Slot<lent_task>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { ⊤ }
 {
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let Some(function) = function else { missing() };
     let Some(dispatcher) = DISPATCH.get() else { missing() };
     let a0 = match c_one { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
-            refused(c_status, why);
-            return Box::new(Task::cancelled());
+            return call::code(why);
         }
         Ok(it) => it,
     } };
     let a1 = match c_other { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
             a0.undo();
-            refused(c_status, why);
-            return Box::new(Task::cancelled());
+            return call::code(why);
         }
         Ok(it) => it,
     } };
@@ -39,24 +38,24 @@ pub unsafe fn lent_either_async(c_one: Option<&lent_Vec_Mark>, c_other: Option<&
     let Some((handle, dispatch, completion)) = task::start() else {
         let send = &|p0: bool, p1: bool, p2: Option<std::vec::Vec<lent::Mark>>| { lent_either_async_callback_call(function, data, p0, p1, match p2 { None => None, Some(it) => Some(lent_Vec_Mark { handle: call::handle(it) }) }) };
         send(true, false, None);
-        return Box::new(Task::cancelled());
+        c_out.put(lent_task { task: Box::new(Task::cancelled()) }); return 0;
     };
     let work = Work::Call0(completion, function, data, a0, a1, c_first);
     lent_dispatcher_call(dispatcher.function, dispatcher.data, Box::new(work));
     dispatch.returned();
-    Box::new(handle)
+    c_out.put(lent_task { task: Box::new(handle) }); return 0;
 }
 
-pub unsafe fn lent_routed_async(c_marks: Option<&lent_Vec_Mark>, c_success: bool, function: Option<&'static lent_routed_async_callback>, data: Option<&'static lent_routed_async_callback_data>, c_status: Option<&mut i32>) -> Box<Task>
-    requires { ⊤ }
+pub unsafe fn lent_routed_async(c_marks: Option<&lent_Vec_Mark>, c_success: bool, function: Option<&'static lent_routed_async_callback>, data: Option<&'static lent_routed_async_callback_data>, c_out: Option<&mut Slot<lent_task>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { ⊤ }
 {
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let Some(function) = function else { missing() };
     let Some(dispatcher) = DISPATCH.get() else { missing() };
     let a0 = match c_marks { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
-            refused(c_status, why);
-            return Box::new(Task::cancelled());
+            return call::code(why);
         }
         Ok(it) => it,
     } };
@@ -64,24 +63,24 @@ pub unsafe fn lent_routed_async(c_marks: Option<&lent_Vec_Mark>, c_success: bool
     let Some((handle, dispatch, completion)) = task::start() else {
         let send = &|p0: bool, p1: Option<std::vec::Vec<lent::Mark>>, p2: Option<std::vec::Vec<lent::Mark>>| { lent_routed_async_callback_call(function, data, p0, match p1 { None => None, Some(it) => Some(lent_Vec_Mark { handle: call::handle(it) }) }, match p2 { None => None, Some(it) => Some(lent_Vec_Mark { handle: call::handle(it) }) }) };
         send(true, None, None);
-        return Box::new(Task::cancelled());
+        c_out.put(lent_task { task: Box::new(Task::cancelled()) }); return 0;
     };
     let work = Work::Call1(completion, function, data, a0, c_success);
     lent_dispatcher_call(dispatcher.function, dispatcher.data, Box::new(work));
     dispatch.returned();
-    Box::new(handle)
+    c_out.put(lent_task { task: Box::new(handle) }); return 0;
 }
 
-pub unsafe fn lent_taken_async(c_marks: Option<&lent_Vec_Mark>, function: Option<&'static lent_taken_async_callback>, data: Option<&'static lent_taken_async_callback_data>, c_status: Option<&mut i32>) -> Box<Task>
-    requires { ⊤ }
+pub unsafe fn lent_taken_async(c_marks: Option<&lent_Vec_Mark>, function: Option<&'static lent_taken_async_callback>, data: Option<&'static lent_taken_async_callback_data>, c_out: Option<&mut Slot<lent_task>>) -> i32
+    requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
     panics_only_if { ⊤ }
 {
+    let Some(c_out) = c_out else { return call::NULL_OUT };
     let Some(function) = function else { missing() };
     let Some(dispatcher) = DISPATCH.get() else { missing() };
     let a0 = match c_marks { None => missing(), Some(it) => match call::take(&it.handle) {
         Err(why) => {
-            refused(c_status, why);
-            return Box::new(Task::cancelled());
+            return call::code(why);
         }
         Ok(it) => it,
     } };
@@ -89,12 +88,12 @@ pub unsafe fn lent_taken_async(c_marks: Option<&lent_Vec_Mark>, function: Option
     let Some((handle, dispatch, completion)) = task::start() else {
         let send = &|p0: bool, p1: bool, p2: Option<u32>| { lent_taken_async_callback_call(function, data, p0, p1, lower_lent_option_u32(p2)) };
         send(true, false, None);
-        return Box::new(Task::cancelled());
+        c_out.put(lent_task { task: Box::new(Task::cancelled()) }); return 0;
     };
     let work = Work::Call2(completion, function, data, a0);
     lent_dispatcher_call(dispatcher.function, dispatcher.data, Box::new(work));
     dispatch.returned();
-    Box::new(handle)
+    c_out.put(lent_task { task: Box::new(handle) }); return 0;
 }
 
 use core::sync::SetOnce;

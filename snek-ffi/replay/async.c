@@ -104,7 +104,7 @@ static void *cancel(void *data) {
 static lent_Vec_Mark *marks(void) {
 	lent_Vec_Mark *marks = lent_Vec_Mark_new(1);
 	CHECK(marks != NULL);
-	lent_Vec_Mark_push(marks, lent_Mark_new(7), NULL);
+	CHECK(lent_Vec_Mark_push(marks, lent_Mark_new(7)) == SNEK_STATUS_OK);
 	return marks;
 }
 
@@ -117,8 +117,8 @@ static struct callback_data *data(struct observation *observation) {
 
 static lent_task *routed(bool success, struct observation *observation) {
 	lent_Vec_Mark *given = marks();
-	lent_task *task = lent_routed_async(given, success, observe, data(observation), &status);
-	CHECK(task != NULL && status == 0);
+	lent_task *task = NULL;
+	CHECK(lent_routed_async(given, success, observe, data(observation), &task) == SNEK_STATUS_OK && task != NULL);
 	lent_Vec_Mark_free(given);
 	return task;
 }
@@ -153,7 +153,8 @@ int main(void) {
 	// The call that a task makes.
 	for (int n = 0; n < 2; n++) {
 		lent_Vec_Mark *given = marks(), *value = NULL, *error = NULL;
-		CHECK(lent_routed(given, n == 0, &value, &error, &status) == (n == 0) && status == 0);
+		bool matched = n == 1;
+		CHECK(lent_routed(given, n == 0, &value, &error, &matched) == SNEK_STATUS_OK && matched == (n == 0));
 		CHECK((value != NULL) == (n == 0) && (error != NULL) == (n == 1));
 		lent_Vec_Mark_free(value ? value : error);
 		lent_Vec_Mark_free(given);
@@ -178,21 +179,19 @@ int main(void) {
 	struct observation refused = {0};
 	struct callback_data *kept = data(&refused);
 	lent_Vec_Mark *moved = marks(), *out = NULL, *err = NULL;
-	CHECK(lent_routed(moved, true, &out, &err, &status));
+	bool matched = false;
+	CHECK(lent_routed(moved, true, &out, &err, &matched) == SNEK_STATUS_OK && matched);
 	lent_Vec_Mark_free(out);
-	lent_task *none = lent_routed_async(moved, true, observe, kept, &status);
-	CHECK(none != NULL && status == SNEK_STATUS_MOVED);
-	lent_task_cancel(none);
-	lent_task_free(none);
+	lent_task *none = NULL;
+	CHECK(lent_routed_async(moved, true, observe, kept, &none) == SNEK_STATUS_MOVED && none == NULL);
 	// The one that it took before that is given back, so the call itself can take it.
 	lent_Vec_Mark *whole = marks();
-	none = lent_either_async(whole, moved, true, observe_either, kept, &status);
-	CHECK(none != NULL && status == SNEK_STATUS_MOVED);
-	lent_task_free(none);
-	status = 0;
+	CHECK(lent_either_async(whole, moved, true, observe_either, kept, &none) == SNEK_STATUS_MOVED && none == NULL);
 	lent_Vec_Mark *other = marks();
-	out = lent_either(whole, other, false, &status);
-	CHECK(out != NULL && status == 0);
+	// Without room for the task, it takes nothing either.
+	CHECK(lent_either_async(whole, other, true, observe_either, kept, NULL) == SNEK_STATUS_NULL_OUT);
+	out = NULL;
+	CHECK(lent_either(whole, other, false, &out) == SNEK_STATUS_OK && out != NULL);
 	lent_Vec_Mark_free(out);
 	lent_Vec_Mark_free(other);
 	lent_Vec_Mark_free(whole);
@@ -230,8 +229,8 @@ int main(void) {
 	lent_task_free(task);
 	struct observation both = {0};
 	lent_Vec_Mark *one = marks(), *two = marks();
-	task = lent_either_async(one, two, true, observe_either, data(&both), &status);
-	CHECK(status == 0 && got(&both, false, false, true));
+	CHECK(lent_either_async(one, two, true, observe_either, data(&both), &task) == SNEK_STATUS_OK);
+	CHECK(got(&both, false, false, true));
 	lent_task_free(task);
 	lent_Vec_Mark_free(one);
 	lent_Vec_Mark_free(two);
@@ -240,8 +239,7 @@ int main(void) {
 	// A plain result, and shutdown while its work is still in the dispatcher's hands.
 	struct observation last = {.delay = 1000};
 	lent_Vec_Mark *given = marks();
-	task = lent_taken_async(given, observe_taken, data(&last), &status);
-	CHECK(task != NULL && status == 0);
+	CHECK(lent_taken_async(given, observe_taken, data(&last), &task) == SNEK_STATUS_OK && task != NULL);
 	lent_Vec_Mark_free(given);
 	hold(&run);
 	release(&run);
