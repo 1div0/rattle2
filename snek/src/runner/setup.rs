@@ -129,9 +129,22 @@ fn states(pins: &Pins) -> Result<Vec<u8>> {
     Ok(hints)
 }
 
+/// Whether setup installs a runner here. Elsewhere the Rust decides, or the one that is named.
+fn is_installed() -> bool {
+    crate::is_native() && std::env::var_os("SNEK_RUNNER").is_none_or(|it| it.is_empty())
+}
+
+/// Whether [`install`] still has to prove and link one.
+pub(crate) fn is_missing(pins: &Pins, store: &Store) -> Result<bool> {
+    if !is_installed() || !toolchain::is_here(pins) {
+        return Ok(is_installed());
+    }
+    let sandbox = Sandbox::new(&caches()?, pins, store)?;
+    Ok(loaded(&store.runner(key(pins, &sandbox))?, None).is_err())
+}
+
 pub(crate) fn install(pins: &Pins, store: &Store) -> Result<()> {
-    // Elsewhere the Rust decides.
-    if !crate::is_native() || std::env::var_os("SNEK_RUNNER").is_some_and(|it| !it.is_empty()) {
+    if !is_installed() {
         return Ok(());
     }
     let sandbox = Sandbox::new(&caches()?, pins, store)?;

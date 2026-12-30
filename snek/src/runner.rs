@@ -36,7 +36,7 @@ mod status;
 #[cfg(test)]
 mod test;
 
-pub(crate) use setup::install;
+pub(crate) use setup::{install, is_missing};
 
 const LOOK: u8 = 1;
 const WANT: u8 = 2;
