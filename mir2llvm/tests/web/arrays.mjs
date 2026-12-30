@@ -60,11 +60,11 @@ export async function arrays({ folder }, host) {
 		same(t.same_u8(shared), Uint8Array.of(1, 2, 3), "shared memory");
 	}
 	const region = api.reserve(3);
-	region.bytes.set([4, 5, 6]);
-	same(t.same_u8(region.bytes), Uint8Array.of(4, 5, 6), "the module's own memory");
+	const gone = region.fill((bytes) => {
+		refuses(TypeError, () => t.same_u8(bytes), "re-entrant Wasm call");
+		return bytes;
+	});
 	api.release(region);
-	const gone = new Uint8Array(3);
-	structuredClone(gone.buffer, { transfer: [gone.buffer] });
 	try {
 		t.same_u8(gone);
 		assert(false, "took a detached array");
@@ -79,7 +79,7 @@ export async function arrays({ folder }, host) {
 	same(fields.parts, parts, "a field of wide numbers");
 	same(fields.hash, hash, "a field of bytes");
 	refuses(RangeError, () => t.Block.make({ small: 9, parts, hash: hash.slice(1) }), "expected 32 elements, not 31");
-	const { Option, Vec_Array_u16_2: Pairs, Vec_u8: Bytes } = types;
+	const { Option_Array_u8_4: Option, Vec_Array_u16_2: Pairs, Vec_u8: Bytes } = types;
 	const some = Option.split(t.maybe(Option.make("Some", { _0: hash.slice(0, 4) })));
 	assert(some.tag === "Some", "an array in an option");
 	same(some.fields._0, hash.slice(0, 4), "the array in an option");

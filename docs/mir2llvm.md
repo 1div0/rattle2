@@ -101,8 +101,8 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 
 | Target | Validated items | Unreached items | Exports without LLVM |
 |---|---:|---:|---:|
-| `linux-x64` including C bindings, and the same on each other native target | 122,611 | 476 | 29 |
-| `wasm32` including web wrappers | 79,320 | 192 | 80 |
+| `linux-x64` including C bindings, and the same on each other native target | 122,841 | 477 | 29 |
+| `wasm32` including web wrappers | 79,342 | 192 | 80 |
 
 [`coverage.toml`](../mir2llvm-tv/coverage.toml) lists each exception by target: unreached items by LLVM symbol, the others by MIR path. The gate fails on a missing or stale entry.
 
@@ -120,7 +120,7 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 - **More exports have no LLVM on wasm32**, as they wait for or wake a thread, have an `Atomic<u64>`, or use an instruction that it lacks. Both exports of `loudness` need `mul_add`, so that crate has nothing validated there.
 - An **unreached** item is never called or named on a path MIR allows, usually because a generic argument rules out a branch. There is no verdict about its body.
 
-`just tv --fast` checks the four files and all covered crates but `moq_model`, `moq_route` and `kuic_connection`, on Linux x64 and wasm32, with the C bindings also on Linux ARM64 and Windows x64. It adds the configurations below that name a crate. `just tv --check-coverage --all-targets` is the other CI task, which also runs the validator's own tests: 545 configurations with 261,976 goals, of which 528 are different and go to the solvers.
+`just tv --fast` checks the four files and all covered crates but `moq_model`, `moq_route` and `kuic_connection`, on Linux x64 and wasm32, with the C bindings also on Linux ARM64 and Windows x64. It adds the configurations below that name a crate. `just tv --check-coverage --all-targets` is the other CI task, which also runs the validator's own tests: 545 configurations with 262,928 goals, of which 529 are different and go to the solvers.
 
 - **Native targets.** The reader checks each exact triple and data layout, then uses that target's scalar extensions and C ABI. The quick set has `spike`, `boundary`, `wire_simd`, `h264_transform` and `moq_wire` on Linux ARM64, and `spike` on the other eight native triples. The full one has every covered crate on all ten.
 - **C bindings.** Each wrapper runs symbolically, and passes on every byte that its MIR signature says, to and from C. That includes a **callback**, where the glue calls the C function at an address that it got: the call's types, extensions and arguments are held to the MIR declaration, and a tag that C writes through a reference is only read after the call and has to be one that there is. A register of C's may have undefined bytes only where a struct has padding, and a load with a `!range` has to be shown to be in it. It takes C's `_Bool` for 0 or 1. For `boundary_py`, `cpython_cases`, `cpython_models`, `slab_py`, `waits_py`, `kept_node` and `slab_node` this covers the exported functions and imports of `[c]`. The [module and method tables](../mir2llvm/src/python.rs) of CPython and the [entries](../mir2llvm/src/node.rs) of Node-API that `snek c --python` and `--node` add are **tested** alone.
@@ -578,8 +578,8 @@ const isValid = api.arena(() => {
 
 - **A handle is a block of the module's memory.** A call that takes it by value consumes it, and so does `split`. Any other stays until its `[Symbol.dispose]`, or `using`.
 - **`arena(run)`** puts the allocator back to where it was, so it frees whatever `run` made in one step, without a call for each. `run` can't wait, and handles from outside can't go in. A package has none if one of its statics could keep what an arena frees, and says so.
-- **Bytes go in without a copy:** `reserve(length)` gives a region of the module's memory, whose `.bytes` is a `Uint8Array` that a stream, `copyTo` or a socket can fill. Pass the region to lend it. `release` frees it, and what still borrows from it is refused after. So is what borrowed any of its bytes before a call that may write to them, also by another region of the same window, and no call gets both at once. Don't change its bytes while something borrows them, as nothing checks that. `RegionPool` keeps some for frames in flight.
-- **Bytes come out without a copy:** `view(handle)` is a `Uint8Array` over a `Vec<u8>`, a `String` or a slice, until the next call. `copyOut` and `copyBytes` are the copies, by name.
+- **Bytes go in without a copy:** `reserve(length)` gives a region of the module's memory. Use `region.write(bytes)` for a checked copy, `region.readBytes()` for a fresh copy, or `region.fill(callback)` for a synchronous zero-copy fill. Pass the region to lend it. `release` frees it, and what still borrows from it is refused after. `RegionPool` keeps revocable leases for frames in flight.
+- **Numbers come out without a copy where no write can break them:** `withView(handle, callback)` gives the matching TypedArray only for the callback, for a `Vec<T>` or `&mut [T]` of fixed-width integers or `MaybeNan` floats. JavaScript has no read-only TypedArray, so it refuses each shared `&[T]`, plain `f32` and `f64`, which are never NaN, and a list that another handle still borrows. Use `copyOut` for those. It also refuses `String`, `&str`, `usize`, `isize`, 128 bits, re-entrant calls and thenables. `copyOut`, `copyBytes` and `copyText` are copies, by name.
 - **A `[T; N]` of fixed-width numbers is a typed array, always a copy:** `[u8; 32]` is a `Uint8Array` of 32, `[u64; 2]` a `BigUint64Array` of 2, by value, in a public field, an `Option` or a `Vec`. JavaScript has to pass that kind with exactly `N` elements. Another kind is a `TypeError`, another length a `RangeError`, and either leaves each handle as it was. No declaration says the length, as TypeScript has no such type.
 - **A type with a private field is opaque, whatever that field is.** The package has its size, its alignment and how to drop it, and nothing of its fields.
 - **A trap ends the instance**, as with WasmGC, since memory may be halfway through a change.

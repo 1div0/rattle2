@@ -7,7 +7,7 @@ function typed(api: Api) {
 	const parts: Float32Array = api.t.same_nan_f32(new Float32Array(3));
 	const { fields } = api.t.Block.split(api.t.block(api.t.Block.make({ small: 1, parts: new BigUint64Array(2), hash: new Uint8Array(32) })));
 	const inner: BigUint64Array = fields.parts;
-	const some = api.types.Option.make("Some", { _0: new Uint8Array(4) });
+	const some = api.types.Option_Array_u8_4.make("Some", { _0: new Uint8Array(4) });
 	const all: NumericArray[] = [hash, wide, parts, inner];
 	// @ts-expect-error elements of another width
 	api.t.same_u8(new BigUint64Array(3));
