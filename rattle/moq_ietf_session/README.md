@@ -90,4 +90,10 @@ The proof allowed three mistakes that we know of. The interpreter found the firs
 
 As with [`moq_session`](../moq_session/README.md#sessions), the two sides do not do identical work (single-owner sans-IO vs. `moq-net`'s async runtime and broader feature set).
 
-**What it can't do** is in [the plan](../PORTING.md#6-session-drivers): among others fetches, TRACK_STATUS and datagrams. It refuses such a request with a reason. A subscriber that asks `moq-net`'s way for the group under way gets the next one, as that takes a fill.
+**What it can't do**, of which most is [planned in moq](https://github.com/moq-dev/moq/issues/14627):
+
+- **Fetches and TRACK_STATUS** are refused as NOT_SUPPORTED. The stream of a fill is reset after its header, so a subscriber that asks `moq-net`'s way for the group under way gets the next one.
+- **Range filters** are refused as INVALID_FILTER.
+- **Subgroups:** it sends each group whole, as subgroup 0. It stops a stream with another subgroup, or one that lacks the group's first object, and that group is lost.
+- **Datagrams, timestamps and compression:** the properties of an object, which have its timestamp, are read past.
+- **Drafts before 23.**
