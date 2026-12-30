@@ -481,11 +481,11 @@ public_fn t::f {{\nparameter x \"&{ty}\" \"t::{ty}\"\nresult \"()\"\n}}\n"
              type core::option::Option<t0> { variant() variant(t0) }";
         let package = rattle_fixtures::package("t", &interface, mir)?;
         let source = Source::new(package, vec!["t::f".into()], vec![], Default::default())?;
-        web::translate(&source, &options())
+        web::translate(&source, &options()).map(|_| ())
     };
     named("Handle").expect("an opaque handle");
     for ty in ["State", "Open"] {
-        let error = named(ty).err().expect(ty);
+        let error = named(ty).expect_err(ty);
         assert!(error.contains("Secret"), "{ty}: {error}");
     }
 }
