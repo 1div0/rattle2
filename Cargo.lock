@@ -726,6 +726,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "snek-manifest",
  "snek-ts",
  "tempfile",
  "toml",
@@ -748,6 +749,7 @@ dependencies = [
  "mir2llvm",
  "rattle-ir",
  "rattle-lower",
+ "snek-manifest",
  "toml",
 ]
 
@@ -1172,6 +1174,7 @@ dependencies = [
  "rattle-ir",
  "serde",
  "sha2",
+ "snek-manifest",
  "tempfile",
  "toml",
 ]
@@ -1616,6 +1619,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "snek-ffi",
+ "snek-manifest",
  "snek-release",
  "tar",
  "tempfile",
@@ -1635,8 +1639,18 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "snek-manifest",
  "snek-ts",
  "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "snek-manifest"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "sha2",
  "toml",
 ]
 
@@ -1670,6 +1684,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "snek-manifest",
  "snek-semver",
  "tar",
  "tempfile",

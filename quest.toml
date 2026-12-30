@@ -41,6 +41,7 @@ inputs = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/corpus/join/**",
   "rattle/cpython/**",
   "rattle/cpython_glue/**",
@@ -105,6 +106,14 @@ tier = "gate"
 phase = "fast"
 paths = ["**/*.sh", ".githooks/*", "**/.shellcheckrc"]
 run = "git ls-files -z -- '*.sh' '.githooks/*' | xargs -0 -r shellcheck"
+
+# What `curl https://snek.kixel.me/install.sh | sh` does, with releases and a network that the test makes up.
+# `install.test.ps1` beside it is the same for Windows. Our dev shell has no PowerShell, so that one runs by hand.
+[tests.install]
+tier = "gate"
+phase = "fast"
+paths = ["site/public/install.sh", "packaging/tests/install.test.sh"]
+run = "packaging/tests/install.test.sh"
 
 # That `just fix` would change nothing. It runs the same `treefmt` on a copy, as the other tests read these files.
 [tests.format]
@@ -186,6 +195,7 @@ paths = [
   "rattle-ir/fixtures/Cargo.toml",
   "rattle-ir/src/**",
   "rattle-lower/src/**",
+  "snek-manifest/src/**",
   "rattle/**",
   "rust-toolchain.toml",
   # What writes that glue.
@@ -234,11 +244,11 @@ if rattle/snek.sh toolchain --can-prove; then
     # verdict is about their x86-64 executables here.
     own=$(git ls-files 'rattle/**/snek.toml' ':!rattle/corpus' | xargs grep -L '^\\[foreign\\]' | xargs -n1 dirname)
     rattle/snek.sh status --json $own > .tmp/rust.json
-    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" rattle/snek.sh status --json $own | diff .tmp/rust.json -
+    rattle/snek.sh status --runner "$PWD/.tmp/proofs/snek_runner-unproved" --json $own | diff .tmp/rust.json -
     # The runner also has to refuse the plans of a planner that lies.
-    SNEK_RUNNER="$PWD/.tmp/proofs/snek_runner" SNEK_WORKER="$SNEK_BIN" cargo test -q --target-dir .tmp/targets/setup -p snek --bin snek runner:: -- --ignored
+    SNEK_TEST_RUNNER="$PWD/.tmp/proofs/snek_runner-unproved" SNEK_WORKER="$SNEK_BIN" cargo test -q --target-dir .tmp/targets/setup -p snek --bin snek runner:: -- --ignored
     # One that fails must fail this too, or the Rust was compared with itself.
-    if SNEK_RUNNER=$(type -P false) rattle/snek.sh status snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
+    if rattle/snek.sh status --runner "$(type -P false)" snek_plan > .tmp/failed.txt 2>&1; then exit 1; fi
   fi
   rm -f .tmp/proofs/native_klaw_handoff.mir .tmp/proofs/native_klaw_lifecycle.mir
 else
@@ -366,6 +376,7 @@ paths = [
   "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
 ]
 run = '''
 export CARGO_TARGET_DIR="$PWD/.tmp/targets/mir2llvm-fuzz"
@@ -397,6 +408,7 @@ paths = [
   "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/corpus/helpers.py",
   "rattle/corpus/join/**",
   "rattle/corpus/stage.sh",
@@ -447,6 +459,7 @@ paths = [
   "quest.toml",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/boundary/mir/**",
   "rattle/c_abi_models/mir/**",
@@ -512,7 +525,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-release -p snek-semver -p snek-ts'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-manifest -p snek-release -p snek-semver -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
@@ -543,6 +556,7 @@ paths = [
   "parity/tests/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/snek_ledger/mir/**",
   "rattle/snek_ledger/snek.toml",
   "rattle/snek_plan/mir/**",
@@ -616,6 +630,7 @@ paths = [
   "parity/tests/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/lemmas/**",
   "rattle/**/proofs/**",
   "rattle/**/snek.toml",
@@ -705,6 +720,7 @@ paths = [
   "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
@@ -798,6 +814,7 @@ paths = [
   "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
@@ -862,6 +879,7 @@ paths = [
   "mir2llvm/web.mjs",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
   "rattle/boundary/mir/**",
   "rattle/boundary/snek.toml",
@@ -921,6 +939,7 @@ paths = [
   "mir2llvm/web.mjs",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "snek-ts/**",
   "rattle/c_abi_models/mir/**",
   "rattle/c_abi_models/snek.toml",
@@ -982,6 +1001,7 @@ paths = [
   "generated/*/Cargo.toml",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/api.json",
   "rattle/**/snek.toml",
   "rattle/*/mir/**",
@@ -1057,6 +1077,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/boundary/src/**",
   "rattle/clock/src/**",
@@ -1140,6 +1161,7 @@ export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/checked"
 export SNEK_FFI_REPLAY="$PWD/.tmp/targets/setup/ffi/debug/examples/replay"
 export SNEK_FFI_BIND="$PWD/.tmp/targets/setup/ffi/debug/examples/bind"
 snek-ffi/test.sh
+snek-ffi/async.sh
 '''
 
 # Two libraries of several crates each: `ffi`'s, of which it calls every function from C, C++ and Go, and one whose crates share a type.
@@ -1157,6 +1179,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/flate/flate_blocks/src/**",
   "rattle/flate/flate_deflate/src/**",
@@ -1297,6 +1320,7 @@ paths = [
   "mir2rs-rt/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/mir/**",
   "rattle/**/snek.toml",
   "rattle/sha256/**",
@@ -1405,6 +1429,7 @@ paths = [
   "priority/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/calls.rt",
   "rattle/**/cases.rt",
   "rattle/**/leases.rt",
@@ -1490,6 +1515,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/boundary/src/**",
   "rattle/clock/src/**",
@@ -1591,6 +1617,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/kio/src/**",
   "rattle/kixel_net/src/**",
@@ -1695,6 +1722,7 @@ paths = [
   "mir2llvm/**",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/kept/src/**",
   "rattle/kio/src/**",
@@ -1784,6 +1812,7 @@ paths = [
   "nix/shells/llvm.nix",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/slab/src/**",
   "rattle/slab_store/src/**",
@@ -1857,6 +1886,7 @@ paths = [
   "nix/shells/llvm.nix",
   "rattle-ir/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/**/snek.toml",
   "rattle/kio/src/**",
   "rattle/kixel_net/src/**",
@@ -1935,6 +1965,7 @@ paths = [
   "mir2llvm/**",
   "mir2rs/**",
   "rattle-lower/**",
+  "snek-manifest/**",
   "rattle/kio/src/**",
   "rattle/kixel_net/src/**",
   "rattle/moq_auth/src/**",
