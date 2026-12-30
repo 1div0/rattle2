@@ -3,7 +3,7 @@
 <!-- proven -->
 | Claim | How we know |
 |---|---|
-| [`kuic_connection`](#a-connection-for-rust), a QUIC connection for Rust to call, never panics, overflows or indexes out of bounds, whatever Rust calls and a peer sends, and each call ends | **Proven** by Rattle, about its MIR, [in detail](#a-connection-for-rust) |
+| [`kuic_connection`](#a-connection-for-rust), a QUIC connection for Rust to call, never panics, overflows or indexes out of bounds, whatever Rust calls and a peer sends, and each call ends | **Proven** by Rattle, about its MIR, [in detail](#a-connection-for-rust). Its Rust is only tested, and `conditional` on [its stand-ins](stand-ins.axioms) |
 | It does the same as moq's own `kuic`, byte for byte | **Tested**, [in detail](#a-connection-for-rust) |
 <!-- /proven -->
 
