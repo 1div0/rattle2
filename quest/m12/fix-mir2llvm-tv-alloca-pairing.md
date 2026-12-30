@@ -2,14 +2,14 @@
 
 ## Goal
 
-Fix [`mir2llvm-tv`](/mir2llvm-tv)'s `lockstep::finds_pairs` alloca-to-local pairing heuristic so multi-leaf MIR locals written in the same basic-block interval before a control-flow join (reproduced on `rangemap::cases::act<RangeInclusive<u64>, ..>` on `linux-x64` and `wasm32`) validate without spurious cross-paired refutations, locked by permanent minimized positive and negative `.mir` regression tests while keeping retiring `rattle/rangemap` in `shadow-exempt`.
+Fix [`mir2llvm-tv`](/mir2llvm-tv)'s `lockstep::finds_pairs` alloca-to-local pairing heuristic so multi-leaf MIR locals written in the same basic-block interval before a control-flow join (reproduced on `rangemap::cases::act<RangeInclusive<u64>, ..>` on `linux-x64` and `wasm32`) validate without spurious cross-paired refutations, locked by permanent minimized positive and negative `.mir` regression tests while leaving retiring `rattle/rangemap` outside permanent [`mir2llvm-tv/coverage.toml`](/mir2llvm-tv/coverage.toml) coverage (omitted on `main`, or `shadow-exempt` once [`full-corpus-mir2llvm-tv-gate.md`](/quest/m12/full-corpus-mir2llvm-tv-gate.md) lands).
 
 Non-goals: weakening `is_paired()`, `renews()`, or `merges()` join proof obligations in the verification pass (`is_learning == false`), or adding frozen shadow port `rattle/rangemap` permanently to [`mir2llvm-tv/coverage.toml`](/mir2llvm-tv/coverage.toml) (it retires in [`retire-moq-mux.md`](/quest/m14/retire-wave1/retire-moq-mux.md)).
 
 ## Plan
 
 Decided 2026-12-29 (`/quest-import` triage for [`#743`](https://github.com/kixel-ai/snek/issues/743)):
-- ✅ Fix the `mir2llvm-tv/src/lockstep.rs` pairing completeness bug and lock it with permanent minimized positive and negative `.mir` regression fixtures while leaving retiring `rangemap` `shadow-exempt` (rejected: closing as `wontfix`, which leaves permanent crates and external `snek tv` users exposed to the same heuristic bug; adding `rangemap` permanently to `coverage.toml`, which conflicts with `retire-moq-mux.md`).
+- ✅ Fix the `mir2llvm-tv/src/lockstep.rs` pairing completeness bug and lock it with permanent minimized positive and negative `.mir` regression fixtures while keeping retiring `rangemap` outside permanent `coverage.toml` tables (rejected: closing as `wontfix`, which leaves permanent crates and external `snek tv` users exposed to the same heuristic bug; adding `rangemap` permanently to `coverage.toml`, which conflicts with `retire-moq-mux.md`).
 
 Verified baseline on `main`:
 - In [`mir2llvm-tv/src/lockstep.rs:67-105`](/mir2llvm-tv/src/lockstep.rs#L67-L105), [`309-310`](/mir2llvm-tv/src/lockstep.rs#L309-L310), [`402,513,583,980,1039,1148`](/mir2llvm-tv/src/lockstep.rs#L402), and [`mir2llvm-tv/src/walk.rs:742-768`](/mir2llvm-tv/src/walk.rs#L742-L768), `self.interval` only increments at control-flow, call, and memory-mutation boundaries (`changes()`). Multiple MIR locals and LLVM `alloca`s written in the same basic block therefore share identical `(size, time)` entries in `by_times`.
@@ -18,7 +18,7 @@ Verified baseline on `main`:
 Implementation steps:
 
 1. **Reproduce and confirm exact mispaired allocas on `rattle/rangemap`:**
-   - Run `just tv rattle/rangemap` (with a temporary local table entry) on both `linux-x64` and `wasm32` to reproduce the `rangemap::cases::act<RangeInclusive<u64>, ..>` refutation and inspect the chosen alloca pairing for `_7` and `_102` across branch joins.
+   - Run `just tv rattle/rangemap` (with a temporary local table entry in `mir2llvm-tv/coverage.toml`) on both `linux-x64` and `wasm32` to reproduce the `rangemap::cases::act<RangeInclusive<u64>, ..>` refutation and inspect the chosen alloca pairing for `_7` and `_102` across branch joins.
 
 2. **Fix pairing discovery strictly inside the learning pass ([`mir2llvm-tv/src/lockstep.rs`](/mir2llvm-tv/src/lockstep.rs), [`mir2llvm-tv/src/walk.rs`](/mir2llvm-tv/src/walk.rs)):**
    - Disambiguate same-interval multi-leaf local/alloca pairs inside `finds_pairs` / `finds_pair` (e.g., tracking intra-interval statement-step / write-order timestamps or matching all parts of a multi-leaf local consistently by value/write-sequence correlation rather than picking the first zero-score leaf independently).
@@ -30,7 +30,7 @@ Implementation steps:
 
 4. **Verification (proven vs validated vs tested):**
    - **Proven:** Rattle's 64-bit MIR proofs are unchanged.
-   - **SMT-validated:** Confirm `just tv rattle/rangemap` passes on both `linux-x64` and `wasm32` (then remove the temporary `rangemap` table entry so `rangemap` stays `shadow-exempt` in `coverage.toml`), and confirm the new minimized `.mir` fixture validates on both `linux-x64` and `wasm32`.
+   - **SMT-validated:** Confirm `just tv rattle/rangemap` passes on both `linux-x64` and `wasm32` (then revert the temporary `rangemap` table entry in `coverage.toml` so retiring `rangemap` stays omitted on `main` / `shadow-exempt` after PR `#739`), and confirm the new minimized `.mir` fixture validates on both `linux-x64` and `wasm32`.
    - **Tested only:** Negative control refutation, solver orchestration, and full `just tv` / `just ci`.
 
 ## Closes
@@ -40,7 +40,7 @@ Implementation steps:
 ## Related
 
 - [Retire moq_mux_core and moq_jitter shadow ports after moq graduation](/quest/m14/retire-wave1/retire-moq-mux.md) - retires `rattle/rangemap`, so permanent regression coverage must live in a minimized `.mir` fixture
-- [Expand mir2llvm-tv gate to all permanent crates with fail-closed coverage](/quest/m12/full-corpus-mir2llvm-tv-gate.md) - keeps `rangemap` `shadow-exempt` in `mir2llvm-tv/coverage.toml`
+- [Expand mir2llvm-tv gate to all permanent crates with fail-closed coverage](/quest/m12/full-corpus-mir2llvm-tv-gate.md) - adds `shadow-exempt` tracking for retiring shadow ports including `rangemap`
 
 ## Hosts
 
