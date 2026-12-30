@@ -7,6 +7,7 @@ use crate::Compiler;
 use crate::entry;
 use crate::entry::hex;
 use crate::job::{Done, How, Job, Shared};
+use crate::library::Library;
 use crate::seal::Sealed;
 use crate::wire::{Reader, Writer, receive};
 use snek_key::request::{Digest, Entry};
@@ -84,6 +85,7 @@ pub fn run(
     schedule: &mut Schedule,
     run: &Run,
     compiler: &mut Compiler,
+    library: &mut Library,
     sender: &Sender<Event>,
     events: &Receiver<Event>,
     damage: &mut [Option<Vec<u8>>],
@@ -102,6 +104,11 @@ pub fn run(
                 }
                 Order::Run(id) => {
                     compiler.confirm()?;
+                    // Only what a trial makes is of no use to a proof. Whether a step is one is up to its command, as no proof has
+                    // that word, and not to what the plan says.
+                    if is_reusable(schedule, id) || !is_trial(&schedule.ledger.steps[id]) {
+                        library.confirm()?;
+                    }
                     let mut out = Writer::new(WANT);
                     out.number(id);
                     let digests: Vec<Digest> = inputs(schedule, id)?.into_iter().map(|it| it.digest).collect();
@@ -210,6 +217,10 @@ fn is_reusable(schedule: &Schedule, id: usize) -> bool {
     schedule.kinds[id].is_reusable && !schedule.ledger.steps[id].is_kept
 }
 
+fn is_trial(step: &Step) -> bool {
+    step.command.iter().any(|it| it == b"--trial")
+}
+
 /// Takes what the cache has for a step.
 fn look(schedule: &mut Schedule, run: &Run, id: usize, is_whole: bool, why: String, damaged: &mut [Option<Vec<u8>>]) -> Result<(), String> {
     let key = key(schedule, id)?;
@@ -294,7 +305,7 @@ fn job(schedule: &Schedule, run: &Run, id: usize, before: String) -> Result<Job,
     let direct = step.command.first().is_some_and(|it| it == b"axioms" || it == b"stdlib/rattle")
         && (step.command.first().is_some_and(|it| it == b"axioms")
             || step.command.get(1).is_some_and(|it| matches!(it.as_slice(), b"interface" | b"bodies" | b"contracts" | b"theorem" | b"typing" | b"verdict" | b"build")))
-        && !step.command.iter().any(|it| it == b"--trial");
+        && !is_trial(step);
     let how = if direct {
         How::Direct { words: step.command.clone(), stdlib: run.sealed.stdlib.clone(), checkout: run.sealed.checkout.clone(), has_checkout: step.has_checkout }
     } else {
