@@ -41,7 +41,7 @@ for crate in low top; do
 	echo 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic' >"rattle/$crate/proofs/Lib.antt"
 done
 touch rattle/low/snek.toml
-printf '%s\n' 'deps = ["low"]' '[rs]' 'exports = ["top::main"]' 'shown = ["top::main"]' >rattle/top/snek.toml
+printf '%s\n' 'deps = ["low"]' '[rs]' 'exports = ["top::main"]' 'no-interp-reason = "The program only runs its main."' 'shown = ["top::main"]' >rattle/top/snek.toml
 cat >rattle/low/src/lib.rt <<'RATTLE'
 #[total]
 pub fn double(x: u32) -> u64
