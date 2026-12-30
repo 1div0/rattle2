@@ -89,11 +89,6 @@ ffi-js:
     quest gate node ffi/browser.mjs --cores .tmp/js
     quest gate node --experimental-strip-types snek-ffi/javascript/snek-moq/test.ts .tmp/js/core .tmp/js/vectors.jsonl
 
-# Measure the TypeScript and Python of snek-moq: the size of the .wasm, calls and copies across the boundary, and times.
-[group('bench')]
-ffi-measure:
-    quest gate snek-ffi/javascript/measure.sh
-
 # Time the same calls through what `snek ffi` writes and through Python, and count the copies of a payload.
 [group('bench')]
 snek-ffi-python-measure:

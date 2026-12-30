@@ -514,6 +514,7 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "serde",
+ "snek-manifest",
  "toml",
 ]
 
@@ -749,6 +750,7 @@ version = "0.0.0"
 dependencies = [
  "rattle-ir",
  "serde",
+ "snek-manifest",
  "toml",
 ]
 
@@ -876,6 +878,15 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+
+[[package]]
+name = "snek-manifest"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "sha2",
+ "toml",
+]
 
 [[package]]
 name = "stable_deref_trait"

@@ -57,13 +57,12 @@ one reader and one clonable borrower among four.
 ## Call costs
 
 One ARM64 Linux run of Swole 0.2.0 on a single CPU, in nanoseconds per call.
-Both sets of Swift 6.4.2 bindings were compiled with `-O` into the same shared
-library, with one C entry per measurement. The libraries used LLVM level 3 and
-the historical comparison used an older release and is not part of this package.
-Cache setup was outside the timed calls.
+The Swift 6.4.2 bindings were compiled with `-O` into a shared library, with one
+C entry per measurement. The library used LLVM level 3. Cache setup was outside
+the timed calls.
 
 | Operation | snek |
-| --- | ---: | ---: |
-| `ledger_flow(0, 0)` | 11.87 | 14.36 |
-| `frame(id, 0)!.first()` | 81.60 | 148.7 |
+| --- | ---: |
+| `ledger_flow(0, 0)` | 11.87 |
+| `frame(id, 0)!.first()` | 81.60 |
 | Read byte zero of a 1,200-byte `chunk(id, 0)` via `withSpan` | 146.8 |

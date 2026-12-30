@@ -134,7 +134,6 @@ just rs-inspect CRATE [--bench NAME] [--base REV]        # attribute generated R
 just llvm-bench run|compile     # compare mir2llvm runtime or compile time against mir2rs and Rattle
 just web-bench [web]            # compare mir2llvm wasm32 against mir2rs and moq/js (`web` for streams/WebCodecs)
 just size                       # compare wasm32 size contribution of ports vs. upstreams
-just ffi-measure                # measure snek-moq wasm size, copies, and call times across TS/Python
 just ffi-bench                  # time snek-moq calls from Rust
 just snek-ffi-python-measure    # measure generated Python calls and copies
 just snek-ffi-kotlin-measure [hotspot|android]           # time direct JNI workloads on HotSpot or ART
