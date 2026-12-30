@@ -495,7 +495,6 @@ fn each_refusal_names_its_function() {
         ("crossing::halve", "no web binding for `&mut [Acked]`"),
         ("owned::joined", "no web binding for `Option<&Journal>`"),
         ("owned::longer", "no web binding for a returned reference"),
-        ("values::coded", "no web binding for `[u8; 4]`"),
         (
             "cases::deposit",
             "in os::lock::word::give: no translation on wasm32 for `intrinsic wake`",
@@ -515,4 +514,84 @@ fn each_refusal_names_its_function() {
         let error = web::translate(&source, &options()).expect_err(export);
         assert!(error.contains(message), "{export}: {error}");
     }
+}
+
+/// Those of numbers with a fixed width alone are typed arrays. JavaScript has no array of the others, and sees no change to its own.
+#[test]
+fn arrays_that_no_typed_array_has_are_refused() {
+    let within = |interface: &str, mir: &str| {
+        let package = rattle_fixtures::package("t", interface, mir).expect("a package");
+        let source = Source::new(package, vec!["t::f".into()], vec![], Default::default())
+            .expect("a source");
+        web::translate(&source, &options())
+    };
+    let types = "type t::Own { term t0 = u8 variant(t0) } type t::Held { term t0 = ELEMENT term t1 = [t0; 4] variant(t1) }";
+    let own = "public_type t::Own {\nderive \"Copy\"\nfield \"it\" \"u8\" public\n}\n";
+    for (written, element) in [
+        ("bool", "bool"),
+        ("usize", "usize"),
+        ("isize", "isize"),
+        ("u128", "u128"),
+        ("i128", "i128"),
+        ("[u8; 2]", "[u8; 2]"),
+        ("Own", "t::Own"),
+    ] {
+        let path = if written == "Own" { " \"t::Own\"" } else { "" };
+        let array = format!("[{written}; 4]");
+        let refused = |ty: &str, path: &str, held: &str, mir: &str| {
+            let interface = format!(
+                "{own}{held}public_fn t::f {{\nparameter it \"{ty}\"{path}\nresult \"()\"\n}}\n"
+            );
+            let mir = format!("{mir}\n{}", types.replace("ELEMENT", element));
+            let error = within(&interface, &mir).expect_err(ty);
+            assert!(
+                error.contains(&format!("no web binding for `{array}`")),
+                "{ty}: {error}"
+            );
+        };
+        let mir = format!(
+            "fn t::f(_0: t1) -> unit {{ term t0 = {element} term t1 = [t0; 4] return 0:unit }}"
+        );
+        refused(&array, path, "", &mir);
+        let mir = "fn t::f(_0: t0) -> unit { term t0 = t::Held return 0:unit }";
+        let held = |access: &str| {
+            format!(
+                "public_type t::Held {{\nderive \"Copy\"\nfield \"all\" \"{array}\" {access}\n}}\n"
+            )
+        };
+        refused("Held", " \"t::Held\"", &held("public"), mir);
+        // The same field is nobody else's once it is private.
+        let interface = format!(
+            "{own}{}public_fn t::f {{\nparameter it \"Held\" \"t::Held\"\nresult \"()\"\n}}\n",
+            held("private")
+        );
+        let mir = format!("{mir}\n{}", types.replace("ELEMENT", element));
+        let web = within(&interface, &mir).expect(&array);
+        assert!(
+            matches!(web.description.types[..], [web::Is::Hidden, web::Is::Unit]),
+            "{:?}",
+            web.description
+        );
+        assert_eq!(web.description.private, [0]);
+    }
+    let refused = |signature: &str, mir: &str, message: &str| {
+        let interface = format!("public_fn t::f {{\n{signature}\n}}\n");
+        let error = within(&interface, mir).expect_err(message);
+        assert!(error.contains(message), "{error}");
+    };
+    let mir = "fn t::f(_0: non_null) -> unit { return 0:unit }";
+    for written in ["&[u8; 4]", "&mut [u8; 4]"] {
+        let signature = format!("parameter it \"{written}\"\nresult \"()\"");
+        refused(
+            &signature,
+            mir,
+            &format!("only Rust has a rule for `{written}`"),
+        );
+    }
+    let mir = "fn t::f(_0: t1) -> unit { term t0 = char term t1 = [t0; 4] return 0:unit }";
+    refused(
+        "parameter it \"[char; 4]\"\nresult \"()\"",
+        mir,
+        "no rule for its `char`",
+    );
 }
