@@ -16,8 +16,11 @@ mod test;
 /// Each file, by its path in the repository of `snek`, in order.
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/bundle.rs"));
 
+/// Our own folder with the program that runs the interpreter.
+pub const INTERPRETING: &str = "interpret";
+
 /// Our own files and folders that print a program, and run the interpreter.
-pub const PRINTING: [&str; 2] = ["mirtext", "interpret"];
+pub const PRINTING: [&str; 2] = ["mirtext", INTERPRETING];
 
 /// The folder that has them in the repository of `snek`. A program's `sources.sha256` names them so in every repository.
 const HOME: &str = "rattle";
@@ -84,6 +87,11 @@ fn bootstrap_files() -> impl Iterator<Item = Bundled> {
 pub fn bootstrap(to: &Path) -> Result<()> {
     for (file, bytes) in bootstrap_files() {
         put(&to.join(file), bytes)?;
+    }
+    // The root's file names these, which have to be there and hold nothing for the bootstrap.
+    let root: snek_manifest::Root = toml::from_str(text("snek.toml")?)?;
+    for skipped in &root.skipped {
+        std::fs::create_dir_all(to.join(&root.crates_dir).join(skipped))?;
     }
     Ok(())
 }

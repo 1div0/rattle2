@@ -14,15 +14,19 @@ use tempfile::NamedTempFile;
 #[derive(Debug)]
 pub enum Baseline {
     Loaded(Package),
+    /// One of schema 1, whose readers know less than now.
+    First(Package),
     Missing,
-    OlderSchema { version: u32 },
+    OlderSchema {
+        version: u32,
+    },
 }
 
 /// Load a package named by `mir/rpkg.sha256` at `reference`.
 ///
 /// The reference is read with `git show`, so this helper never checks out or edits a
 /// worktree. `cache` is normally `~/.cache/snek`; a missing object is fetched from
-/// `mir_url` and installed atomically.
+/// `mir-url` and installed atomically.
 pub fn load(
     reference: &str,
     crate_path: &Path,
@@ -103,7 +107,7 @@ fn load_hash(hash_file: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Ba
     let path = folder.join(format!("{hash}.rpkg.zst"));
     if !path.is_file() {
         let base = mir_url
-            .context("baseline package is absent and mir_url is not configured")?
+            .context("baseline package is absent and mir-url is not configured")?
             .trim_end_matches('/');
         let url = format!("{base}/{hash}.rpkg.zst");
         let temporary = NamedTempFile::new_in(&folder)?;
@@ -123,8 +127,17 @@ fn load_hash(hash_file: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Ba
         snek::Digest::of(&json).to_string() == hash,
         "baseline package {hash} has the wrong SHA-256"
     );
-    let version = schema_version(&json)?;
+    load_bytes(&json)
+}
 
+/// The same loader for an already available package object.
+pub fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
+    let version = schema_version(bytes)?;
+    if version == 1 {
+        return Ok(Baseline::First(
+            snek_semver::read_v1(bytes).map_err(|error| anyhow::anyhow!(error))?,
+        ));
+    }
     if version < pkg::SCHEMA_VERSION {
         return Ok(Baseline::OlderSchema { version });
     }
@@ -133,17 +146,6 @@ fn load_hash(hash_file: &[u8], cache: &Path, mir_url: Option<&str>) -> Result<Ba
         "baseline MIR schema version {version} is newer than {}",
         pkg::SCHEMA_VERSION
     );
-    Ok(Baseline::Loaded(
-        Package::read(&json).map_err(|error| anyhow::anyhow!(error))?,
-    ))
-}
-
-/// The same loader for an already available package object.
-pub fn load_bytes(bytes: &[u8]) -> Result<Baseline> {
-    let version = schema_version(bytes)?;
-    if version < pkg::SCHEMA_VERSION {
-        return Ok(Baseline::OlderSchema { version });
-    }
     Ok(Baseline::Loaded(
         Package::read(bytes).map_err(|error| anyhow::anyhow!(error))?,
     ))
@@ -164,6 +166,13 @@ mod test {
         let result =
             load_bytes(format!(r#"{{"schema_version":{}}}"#, pkg::SCHEMA_VERSION).as_bytes());
         assert!(result.is_err());
+    }
+
+    /// A release of before schema 2 is compared, and never passes as one that changed nothing.
+    #[test]
+    fn schema_1_is_read_by_its_own_reader() {
+        let error = load_bytes(br#"{"schema_version":1}"#).expect_err("it has no program");
+        assert!(!error.to_string().contains("only reads"), "{error}");
     }
 
     #[test]

@@ -20,8 +20,18 @@ fn crate_of_goal(
         "snek.toml",
         &format!("[rs]\nexports = [\"c::f\"]\navx2 = {avx2}\n"),
     );
+    if interface.contains("declared ") {
+        write("stand-ins.axioms", AXIOMS);
+    }
     let package = rattle_fixtures::package("c", interface, mir)?;
-    mir2rs::generate(folder.path(), package, goal, None)
+    mir2rs::files(
+        &rattle_lower::library::Library::for_testing(
+            folder.path(),
+            rattle_ir::pkg::UnverifiedPackage::for_testing(package),
+            None,
+        )?,
+        goal,
+    )
 }
 
 fn file<'a>(files: &'a [(&'static str, String); 6], name: &str) -> &'a str {
@@ -76,7 +86,7 @@ fn explicit_roots_can_move_the_check_out_of_a_loop() {
             mir,
             format!(
                 r#""leaves"
-avx2_roots = ["{root}"]"#
+avx2-roots = ["{root}"]"#
             ),
             mir2rs::Goal::Speed,
         )
@@ -95,6 +105,14 @@ avx2_roots = ["{root}"]"#
     assert!(with("c::typo").unwrap_err().contains("c::typo"));
 }
 
+/// What `real::d` keeps, for [`an_unknown_call_is_no_reason_to_copy_its_caller`].
+const AXIOMS: &str = "the translation to Rust holds only if the module in the place of each crate keeps these contracts and none of these functions unwinds, and nothing here is proven of Rust
+
+axiom d::other, of `::real::other`
+    // Why: nothing runs it.
+    pub fn other(it: u32) -> u32
+";
+
 #[test]
 fn an_unknown_call_is_no_reason_to_copy_its_caller() {
     let mir = r#"
@@ -110,8 +128,9 @@ fn an_unknown_call_is_no_reason_to_copy_its_caller() {
         fn d::other(_0: u32) -> u32 { return _0 }
         fn c::g(_0: f64) -> f64 { let _1: f64 _1 = mul_add.any_nan f64 _0, _0, _0 return _1 }
     "#;
+    let declared = "declared d::other {\nsource pub fn other(it: u32) -> u32\n}\n";
     let files = crate_of_goal(
-        FLOATS,
+        &format!("{FLOATS}{declared}"),
         mir,
         r#""leaves"
 [rs.stand-ins]
@@ -145,13 +164,8 @@ fn only_the_start_code_scanner_and_its_dependencies_are_copied() {
         ),
     ] {
         let path = std::path::Path::new("../rattle").join(name);
-        let files = mir2rs::generate(
-            &path,
-            mir2rs::package(&path).unwrap(),
-            mir2rs::Goal::Speed,
-            None,
-        )
-        .unwrap();
+        let files =
+            mir2rs::generate(mir2rs::load(&path).unwrap(), mir2rs::Goal::Speed, None).unwrap();
         let (own, copy) = file(&files, "mir.rs").split_once("pub mod avx2 {").unwrap();
         assert!(!copy.contains("pick!"));
         for path in callers {
@@ -513,6 +527,9 @@ fn uniform_shifts_are_register_operations_for_speed_and_size() {
         let assembly = std::fs::read_to_string(folder.path().join("lib.s")).expect("assembly");
         let expected = if cfg!(target_arch = "x86_64") {
             ["psrlw", "vpsrlw"].as_slice()
+        } else if cfg!(all(target_arch = "aarch64", target_vendor = "apple")) {
+            // Apple LLVM spells a right shift by a negated count as `ushl`.
+            ["ushr", "ushl"].as_slice()
         } else {
             // A negative register count shifts right. USHR takes an immediate.
             ["ushl"].as_slice()

@@ -201,6 +201,8 @@ fn what_only_a_safe_surface_refuses() {
         let error = schema.check_safe(id).expect_err(message);
         assert!(error.contains(message), "{error}");
 
+        let program = parse(mir).expect("MIR");
+        let binding = kit::checked(&binding, &program, &interface).expect(message);
         let request = Request {
             binding: Some(&binding),
             interface: Some(&interface),
@@ -231,6 +233,7 @@ fn to_c(ty: &str, written: &str, types: &str, shapes: &str) -> Result<(), String
             true => &mut binding.opaque,
             false => &mut binding.handles,
         }) = object.clone();
+        let binding = kit::checked(&binding, &parse(&mir)?, &interface)?;
         let mut texts = Vec::new();
         for target in Target::ALL {
             let request = Request {
@@ -553,16 +556,14 @@ fn pointer(function: &str, types: &str, shapes: &str, written: &str) -> Result<S
         pointers: ["t::Handle".to_string()].into(),
         ..Binding::default()
     };
+    let mir = format!("{function} {types}");
+    let binding = kit::checked(&binding, &parse(&mir)?, &interface)?;
     let request = Request {
         binding: Some(&binding),
         interface: Some(&interface),
         ..Request::default()
     };
-    kit::translate(
-        &format!("{function} {types}"),
-        &request,
-        &Options::default(),
-    )
+    kit::translate(&mir, &request, &Options::default())
 }
 
 /// C has the address in a handle. It gives that back, and lends it.
@@ -726,6 +727,7 @@ fn nothing_looks_into_an_opaque_type() {
         let mir = format!(
             "fn t::f(_0: non_null) -> non_null {{ term t0 = t::Object let _1: u64 let _2: non_null {statement} return _0 }} {OPAQUE}"
         );
+        let binding = kit::checked(&binding, &parse(&mir)?, &interface)?;
         let request = Request {
             exports: &["t::f".to_string()],
             binding: Some(&binding),
@@ -799,10 +801,11 @@ fn a_model_of_an_object_is_refused() {
     let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
     let exports = ["object", "bytes", "free"].map(|it| format!("cpython_raw::model::{it}"));
     for is_opaque in [false, true] {
+        let checked = kit::checked(&binding, &program, &interface).expect("a binding");
         for it in exports.each_ref() {
             let request = Request {
                 exports: std::slice::from_ref(it),
-                binding: Some(&binding),
+                binding: Some(&checked),
                 interface: Some(&interface),
                 ..Request::default()
             };
@@ -822,11 +825,12 @@ fn a_model_of_an_object_is_refused() {
 fn only_the_models_can_call_the_token_helpers() {
     let folder = folder("cpython_models");
     let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
+    let none = kit::checked(&Binding::default(), &program, &interface).expect("a binding");
     for helper in ["python", "clear", "length", "save", "restore"] {
         let path = format!("cpython_raw::model::{helper}");
         let request = Request {
             exports: std::slice::from_ref(&path),
-            binding: Some(&Binding::default()),
+            binding: Some(&none),
             interface: Some(&interface),
             ..Request::default()
         };
@@ -855,6 +859,7 @@ fn crosses(
         exports: BTreeMap::from([("t::f".into(), "f".into())]),
         ..binding
     };
+    let binding = kit::checked(&binding, &parse(&mir)?, &interface)?;
     let request = Request {
         binding: Some(&binding),
         interface: Some(&interface),
@@ -992,16 +997,19 @@ fn an_import_that_no_host_has_is_refused() {
         let path = "cpython_raw::PyErr_Clear".to_string();
         foreign.binding.imports.insert(path, symbol.into());
         let exports: Vec<String> = foreign.binding.exports.keys().cloned().collect();
+        let checked = kit::checked(&foreign.binding, &package.program, &package.interface)
+            .expect("a binding");
         let request = Request {
             exports: &exports,
-            binding: Some(&foreign.binding),
+            binding: Some(&checked),
             interface: Some(&package.interface),
             ..Request::default()
         };
         let mut module =
             mir2llvm::translate(&package.program, &request, &Options::default()).expect("a module");
         let binding = &foreign.binding;
-        let added = tables.add(
+        let added = mir2llvm::python::add(
+            &tables,
             &mut module,
             Options::default().target,
             binding,
@@ -1029,15 +1037,17 @@ fn addon(
         mut interface,
     } = proof::package(&folder).expect("`just fetch` gets it");
     let exports: Vec<String> = foreign.binding.exports.keys().cloned().collect();
+    let checked = kit::checked(&foreign.binding, &program, &interface)?;
     let request = Request {
         exports: &exports,
-        binding: Some(&foreign.binding),
+        binding: Some(&checked),
         interface: Some(&interface),
         ..Request::default()
     };
     let mut module = mir2llvm::translate(&program, &request, &Options::default())?;
     change(&mut addon, &mut foreign.binding, &mut interface);
-    let calls = addon.add(
+    let calls = mir2llvm::node::add(
+        &addon,
         &mut module,
         Options::default().target,
         &foreign.binding,
@@ -1152,6 +1162,7 @@ fn an_import_may_give_a_slice() {
         public_fn t::f {\nparameter it \"&'static u8\"\nresult \"u32\"\n}\n";
     let mut interface = rattle_fixtures::interface("t", shape).expect("an interface");
     let make = |interface: &Interface, binding: Binding| {
+        let binding = kit::checked(&binding, &parse(&mir)?, interface)?;
         let request = Request {
             binding: Some(&binding),
             interface: Some(interface),
@@ -1387,8 +1398,9 @@ fn a_callback_is_an_opaque_type() {
     let binding = kit::foreign(&folder).expect("its [c]").binding;
     let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
     let translate = |binding: &Binding| {
+        let binding = kit::checked(binding, &program, &interface)?;
         let request = Request {
-            binding: Some(binding),
+            binding: Some(&binding),
             interface: Some(&interface),
             ..Request::default()
         };
@@ -1423,6 +1435,7 @@ fn a_binding_names_what_there_is() {
     let translate = |change: &dyn Fn(&mut Binding)| {
         let mut binding = binding.clone();
         change(&mut binding);
+        let binding = kit::checked(&binding, &program, &interface)?;
         let request = Request {
             binding: Some(&binding),
             interface: Some(&interface),
@@ -1473,12 +1486,73 @@ fn a_binding_names_what_there_is() {
     }
 }
 
+/// A hand-written binding exercises the direct path before any generated glue exists. Methods
+/// that only borrow an existing `Cache` translate, while construction still needs the wrapper's
+/// `Handle::new` operation.
+#[test]
+fn direct_slab_exports_stop_at_hidden_constructor() {
+    let folder = folder("slab");
+    let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
+    let translate = |path: &str, mut binding: Binding| {
+        binding.exports.insert(path.into(), mir2llvm::symbol(path));
+        let binding = kit::checked(&binding, &program, &interface)?;
+        let exports = [path.to_string()];
+        let request = Request {
+            exports: &exports,
+            binding: Some(&binding),
+            interface: Some(&interface),
+            ..Request::default()
+        };
+        mir2llvm::translate(&program, &request, &Options::default())
+    };
+    let handle = || Binding {
+        handles: ["slab::cache::Cache".into()].into_iter().collect(),
+        ..Binding::default()
+    };
+    let new = "slab::cache::impl-Cache::new";
+    let error = translate(new, handle()).expect_err("a hidden constructor has no C layout");
+    assert!(
+        error.contains("a struct needs `repr(C)`, and nothing else in it"),
+        "{error}"
+    );
+    let mut pointer = Binding::default();
+    pointer.pointers.insert("slab::cache::Cache".into());
+    let error = translate(new, pointer).expect_err("a hidden constructor is not one address");
+    assert!(
+        error.contains("it isn't one address, and nothing more"),
+        "{error}"
+    );
+    let allocated = "slab::cache::impl-Cache::allocated";
+    let module = translate(allocated, handle()).expect("a receiver method has a handle ABI");
+    assert!(
+        module
+            .text
+            .contains(&format!("@{}", mir2llvm::symbol(allocated))),
+        "{}",
+        module.text
+    );
+    let mut push = handle();
+    push.values
+        .insert("slab::arena::GroupId".into(), "[u64; 2]".into());
+    let module = translate("slab::cache::impl-Cache::push", push)
+        .expect("a receiver method can instantiate a slice borrow");
+    assert!(
+        module.text.contains(&format!(
+            "@{}",
+            mir2llvm::symbol("slab::cache::impl-Cache::push")
+        )),
+        "{}",
+        module.text
+    );
+}
+
 /// C may write to a struct that it gets by its address, which our caller may use again. LLVM copies it only for `byval`.
 #[test]
 fn c_gets_a_copy_of_a_large_struct() {
     let folder = folder("c_abi_models");
     let binding = kit::foreign(&folder).expect("its [c]").binding;
     let Package { program, interface } = proof::package(&folder).expect("`just fetch` gets it");
+    let binding = kit::checked(&binding, &program, &interface).expect("a binding");
     for target in Target::ALL {
         let request = Request {
             binding: Some(&binding),
@@ -1536,6 +1610,25 @@ fn each_contract_of_c_has_a_reason() {
     let none = Binding::default();
     let error = check_axioms(own.path(), &none, &interface).expect_err("a file for nothing");
     assert!(error.contains("nothing is called in C"), "{error}");
+}
+
+/// LLVM has no Rust to put in the place of a crate whose bodies are only for proofs.
+#[test]
+fn nothing_runs_a_model_only_crate() {
+    let mir = "fn c::f() -> u32 { let _0: u32 _0 = call d::g() return _0 } fn d::g() -> u32 { return 0:u32 }";
+    let program = rattle_ir::parse::parse(mir).expect("MIR");
+    let exports = ["c::f".to_owned()];
+    let with = |model_only: &[String]| {
+        let request = mir2llvm::Request {
+            exports: &exports,
+            model_only,
+            ..Default::default()
+        };
+        mir2llvm::translate(&program, &request, &Default::default()).map(|_| ())
+    };
+    assert_eq!(with(&["e".to_owned()]), Ok(()));
+    let error = with(&["d".to_owned()]).expect_err("a model");
+    assert!(error.contains("`d` is `model-only`"), "{error}");
 }
 
 /// `boundary` has two crates that modules of Rust stand in for, and closures of Rust's as parameters.
@@ -1678,6 +1771,40 @@ fn only_some_of_128_bits_calls_wide() {
         ] {
             assert!(!needs(ty, &statement.replace('T', ty)), "{ty} {statement}");
         }
+    }
+}
+
+/// LLVM calls a function for a shift of 128 bits in a small function, and native helpers have none. `shifts` in `check.rs` looks at
+/// the objects.
+#[test]
+fn only_wasm32_can_be_small() {
+    let request = Request {
+        exports: &["t::f".to_string()],
+        ..Request::default()
+    };
+    let small = |target| {
+        let options = Options {
+            target,
+            is_small: true,
+            ..Options::default()
+        };
+        let mir = "fn t::f(_0: u32) -> u32 { return _0 }";
+        let own = kit::translate(mir, &request, &options);
+        let wide = mir2llvm::wide(&options).map(|it| it.text);
+        [own, wide]
+    };
+    for target in Target::ALL {
+        for made in small(target) {
+            let error = made.expect_err(target.name());
+            assert!(
+                error.contains(&format!("{} takes no `is_small`", target.name()))
+                    && error.contains("only wasm32"),
+                "{error}"
+            );
+        }
+    }
+    for made in small(Target::Wasm32) {
+        made.expect("wasm32 can be small");
     }
 }
 
@@ -1846,17 +1973,27 @@ fn a_lookup_is_one_instruction_where_there_is_one() {
 }
 
 #[test]
-fn shipped_wide_package_matches_proven_hash() {
-    let hashes = include_str!("../../rattle/mir2llvm_wide/mir/rpkg.sha256");
-    let expected = hashes
-        .lines()
-        .find_map(|line| line.strip_suffix("  rpkg.json"))
-        .expect("the proven wide package hash names rpkg.json");
-    let actual = proof::hash_of(include_bytes!("../src/mir2llvm_wide.rpkg.json"));
-    assert_eq!(
-        actual, expected,
-        "mir2llvm's embedded wide package drifted from the proven package"
-    );
+fn shipped_runtime_packages_match_proven_hashes() {
+    for (hashes, package) in [
+        (
+            include_str!("../../rattle/mir2llvm_wide/mir/rpkg.sha256"),
+            include_bytes!("../src/mir2llvm_wide.rpkg.json").as_slice(),
+        ),
+        (
+            include_str!("../../rattle/mir2llvm_wasm_rt/mir/rpkg.sha256"),
+            include_bytes!("../src/mir2llvm_wasm_rt.rpkg.json").as_slice(),
+        ),
+    ] {
+        let expected = hashes
+            .lines()
+            .find_map(|line| line.strip_suffix("  rpkg.json"))
+            .expect("the proven package hash names rpkg.json");
+        assert_eq!(
+            proof::hash_of(package),
+            expected,
+            "embedded runtime package drifted"
+        );
+    }
 }
 
 #[test]
@@ -1947,7 +2084,7 @@ fn malformed_bit_operations_are_refused_by_both_translators() {
             exports,
             ..Request::default()
         };
-        let rust = mir2rs::translate(&program, exports).expect_err("Rust");
+        let rust = mir2rs::translate_for_testing(&program, exports).expect_err("Rust");
         let llvm = mir2llvm::translate(&program, &request, &Options::default()).expect_err("LLVM");
         assert!(rust.contains(name), "{rust}");
         assert!(llvm.contains(name), "{llvm}");
@@ -2007,7 +2144,7 @@ fn wide_helpers_are_what_llvm_calls() {
                 let by_address = target == Target::WindowsX64 && name.starts_with("__");
                 assert_eq!(it.contains("(ptr %a0"), by_address, "{it}");
             }
-            // Six take one number by its address, and four take two.
+            // Four conversions take one wide integer by address, and four divisions or remainders take two.
             let loads = text.matches("load i128, ptr %a").count();
             assert_eq!(loads, if target == Target::WindowsX64 { 12 } else { 0 });
             let aligned = text.lines().filter(|it| it.contains("load i128, ptr %a"));

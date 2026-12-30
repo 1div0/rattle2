@@ -99,7 +99,7 @@ pub struct Task {
     no_check: bool,
     /// Tighten the configured release policy.
     #[arg(long, value_name = "LEVEL")]
-    max: Option<ffi_publish::Ceiling>,
+    max: Option<snek_manifest::Ceiling>,
     /// Destination repository for SwiftPM packages.
     #[arg(long)]
     swift_repo: Option<String>,

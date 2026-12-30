@@ -9,7 +9,7 @@ Make it impossible for `mir2rs::build()`, `snek rs`, `snek c`, `snek js`, `snek 
 3. **Full per-file integrity for materialized Rust (`src/generated/`) and `mir/sources.sha256` inclusion in `.crate` packages:** ship `mir/sources.sha256` in materialized crates, write a per-file SHA-256 manifest covering every generated `.rs` file (`lib.rs`, `mir.rs`, `api.rs`, `rt.rs`, `simd.rs`) + `snek.toml`, and verify it in both `snek rs verify-package` and consumer `build.rs`.
 4. **Harden consumer `build.rs` and Windows `.gitattributes`:** fix missing `rerun-if-env-changed=PATH`/`XDG_CACHE_HOME`, missing `EXE_SUFFIX` (`snek.exe`), fragile `here.file_name()` crate naming, and silent `src/generated/` override in Git checkouts; fail closed on missing `-text` git attribute in `snek prove --write`.
 
-Non-goals: bumping `.rpkg.zst` `SCHEMA_VERSION` (owned by [`rpkg-v2-interface-and-mir2rs-soundness.md`](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md)) or removing `Repo::settings`'s bundled `[rattle]` pin default (preserved per [`quest/m20/README.md`](/quest/m20/README.md)).
+Non-goals: bumping `.rpkg.zst` `SCHEMA_VERSION` (owned by [the v2 package](/docs/proving.md#the-package-of-a-crate)) or removing `Repo::settings`'s bundled `[rattle]` pin default (preserved per [`quest/m20/README.md`](/quest/m20/README.md)).
 
 ## Plan
 
@@ -40,7 +40,7 @@ Implementation steps:
      - Derive the Rattle crate name from `snek.toml` / `CARGO_PKG_NAME` instead of `here.file_name()`.
      - Verify every file's SHA-256 against `src/generated/manifest.sha256` (catching hand-edits or `rustfmt` corruption in `mir.rs`/`api.rs`/`rt.rs`/`simd.rs`).
      - In non-packaged Git checkouts (`!here.join("Cargo.toml.orig").exists()`), fail closed if `src/generated/` exists unless `SNEK_ALLOW_MATERIALIZED=1` is set (which `snek rs verify-package` and `snek release` set explicitly), and fail if `snek` is missing from `PATH` when `SNEK_ALLOW_MATERIALIZED=1` is set in a checkout.
-   - Check `git check-attr text` on `crates_dir` during `snek prove --write` and fail closed with a clear fix (`rattle/** -text` in `.gitattributes`) when `-text` is missing, eliminating the Windows CRLF hash-mismatch trap.
+   - Check `git check-attr text` on `crates-dir` during `snek prove --write` and fail closed with a clear fix (`rattle/** -text` in `.gitattributes`) when `-text` is missing, eliminating the Windows CRLF hash-mismatch trap.
    - Update [`snek/src/rs/cache.rs`](/snek/src/rs/cache.rs) to seal `sums` with a self-digest so truncated cache entries miss cleanly, and update [`snek/src/sandbox.rs`](/snek/src/sandbox.rs) `image_tools` to hash `LIBURING_INCLUDE`/`LIBURING_LIB`, `ld --version`, and `cargo --version`.
 
 4. **Verification (proven vs tested):**

@@ -23,9 +23,11 @@ type cpython_raw::Python {
     term t0 = non_null
     term t1 = core::marker::PhantomData<t0>
     variant(t1)
+    discriminants [0]
 }
 
 type core::marker::PhantomData<t0> {
     variant()
+    discriminants [0]
 }
 

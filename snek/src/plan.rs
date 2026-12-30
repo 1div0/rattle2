@@ -455,8 +455,9 @@ pub struct Tools {
 pub struct Printing {
     /// Which functions.
     pub wanted: Wanted,
-    /// The inputs of each function that has some, by its path.
-    pub cases: BTreeMap<String, Digest>,
+    /// The inputs of each function that has some, by its path. Without this only the package is printed, by the same step, and the
+    /// interpreter runs nothing.
+    pub cases: Option<BTreeMap<String, Digest>>,
 }
 
 /// The steps, each after those that it needs, and what they show.
@@ -476,6 +477,10 @@ pub struct Plan {
     hosted_allocator: String,
     hosted_allocator_digest: String,
     hosted_cgus: usize,
+    /// Extra diagnostics for native x86-64 O3 commands.
+    o3_notes: bool,
+    /// Refuse the native O3 fallback path.
+    o3_no_fallback: bool,
 }
 
 /// A library that was planned, with all that its steps were made of.
@@ -703,6 +708,30 @@ impl Plan {
         self.hosted_allocator_digest = allocator_digest.into();
         self.hosted_cgus = cgus.max(1);
         self
+    }
+
+    /// Adds the native O3 diagnostic options to verdict and unproved build steps.
+    pub fn o3_options(mut self, notes: bool, no_fallback: bool) -> Self {
+        self.o3_notes = notes;
+        self.o3_no_fallback = no_fallback;
+        self
+    }
+
+    fn o3_flags(&self) -> Vec<String> {
+        let mut flags = words(["-O3", "--whole-program"]);
+        flags.extend(self.o3_diagnostics());
+        flags
+    }
+
+    fn o3_diagnostics(&self) -> Vec<String> {
+        let mut flags = Vec::new();
+        if self.o3_notes {
+            flags.push("--notes".to_owned());
+        }
+        if self.o3_no_fallback {
+            flags.push("--no-fallback".to_owned());
+        }
+        flags
     }
 
     fn hosted_build_command(
@@ -1205,6 +1234,7 @@ impl Plan {
         let executable = format!("proofs/{}", own.stem);
         let list = format!("{executable}.axioms");
         let mut options = words(["-O3", "--image", IMAGE, "--foreign-stack", stack]);
+        options.extend(self.o3_diagnostics());
         options.extend(each("--axiom", axioms.iter().cloned()));
         let joined = self.verdict(own, below, logic, &executable, options, Some(image));
         self.export(own.stem.clone(), joined, executable);
@@ -1296,7 +1326,7 @@ impl Plan {
             has_checkout: false,
             kept: None,
         });
-        self.export(own.stem.clone(), hosted, executable);
+        self.export(format!("{}-unproved", own.stem), hosted, executable);
         // The lowering and hosted C runtime are tested artifacts, so keep their build separate
         // from the conditional MIR proof.
         self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
@@ -1654,7 +1684,7 @@ impl Plan {
                 return hosted;
             }
             let options = match level {
-                Some(Level::O3) => words(["-O3", "--whole-program"]),
+                Some(Level::O3) => self.o3_flags(),
                 _ => Vec::new(),
             };
             let compiled = self.verdict(&own, below, logic, &executable, options, None);
@@ -1731,10 +1761,12 @@ impl Plan {
         // It sees nothing else of the program, so an edit that a function doesn't reach leaves its answers as they were.
         let interpret = self.tool("interpret", tools);
         let mut ran = Vec::new();
-        for (function, name, slice) in slices {
+        let cases = printing.cases.as_ref();
+        let runs = (slices.into_iter()).filter_map(|it| Some((cases?, it)));
+        for (cases, (function, name, slice)) in runs {
             let output = own.file(&name);
             // One that makes its own calls has none.
-            let own_cases = printing.cases.get(function);
+            let own_cases = cases.get(function);
             let mut draft = Draft {
                 kind: Kind::Answers,
                 crate_name: format!("{}.{}", own.stem, answers::short(function)),
@@ -2021,6 +2053,12 @@ impl Plan {
             let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
             let entry = format!("{}::main", runner.name);
             let package = self.hosted_package((mir, &package), &runner, &below, tools);
+            // What says that the build is of the MIR that this verdict is about.
+            proof.push(mir);
+            proof.extend(package.iter().find_map(|(path, from)| match from {
+                From::Step(id) if path.ends_with(HOSTED_PROVEN) => Some(*id),
+                _ => None,
+            }));
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),
@@ -2154,7 +2192,9 @@ impl Plan {
         let stem = format!("{}-unproved", last.name());
         let output = format!("proofs/{stem}");
         let library = LIBRARY.map(|it| it.0).join(",");
-        let mut command = words([RATTLE, "build", "--output", &output, "--unproved", "-O3"]);
+        let mut command = words([RATTLE, "build", "--output", &output, "--unproved"]);
+        command.push("-O3".to_owned());
+        command.extend(self.o3_diagnostics());
         command.extend(words([
             "--crate-name",
             last.name(),

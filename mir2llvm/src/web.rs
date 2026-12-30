@@ -32,8 +32,8 @@ use rattle_lower::mono::{self, Item, MonoSignature, RuntimeHook};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 
-pub use package::{Level, Package as Built, linker, runtime};
-pub use source::{Source, check_text};
+pub use package::{Level, Package as Built, linker};
+pub use source::Source;
 
 /// The C that a module for wasm32 is linked with.
 pub const RUNTIME: &str = include_str!("wasm32.c");
@@ -306,6 +306,12 @@ fn check_export(exports: &ExportSchema, id: ExportId) -> Result<()> {
 
 /// Translates the exports of a program, and all that they call, for JavaScript.
 pub fn translate(source: &Source, options: &Options) -> Result<Web> {
+    emit(source, options, &[])
+}
+
+/// Include ordinary export shells in the same unit for translation validation.
+/// Only the requested JavaScript exports contribute to the description.
+pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web> {
     if options.target != Target::Wasm32 {
         let name = options.target.name();
         return Err(format!(
@@ -341,16 +347,22 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
         .types()
         .filter_map(|(_, it)| it.shape?.drop.as_ref())
         .collect();
-    let entries: Vec<_> = drops.iter().map(|it| ((*it).clone(), vec![])).collect();
+    let entries: Vec<_> = drops
+        .into_iter()
+        .chain(plain)
+        .map(|it| (it.clone(), vec![]))
+        .collect();
     let lowered = mono::lower(
         types,
         exports,
         &mono::Request {
             entries: &entries,
             hooks: &[RuntimeHook::HasKept],
+            model_only: &source.model_only,
             ..mono::Request::default()
         },
-    );
+    )
+    .finalize()?;
 
     let unit = &lowered;
     let mut emitter = Emitter::new(unit, &request, &options, false);
@@ -370,6 +382,12 @@ pub fn translate(source: &Source, options: &Options) -> Result<Web> {
     }
     for (number, path) in describer.drops.iter().enumerate() {
         shells += &drop_shell(&mut emitter, number, path)?;
+    }
+    if !plain.is_empty() {
+        shells += &emitter.exports(&Request {
+            exports: plain,
+            ..request
+        })?;
     }
     let mut description = describer.description;
 

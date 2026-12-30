@@ -183,9 +183,9 @@ pub(super) fn run(request: Request) -> Result<()> {
 
     let kotlin = languages
         .contains(&Language::Kotlin)
-        .then(kotlin::Tools::discover)
+        .then(|| kotlin::Tools::discover(&bindings))
         .transpose()?;
-    for tool in ["opt", "llc"] {
+    for tool in ["opt", "llvm-link", "llc"] {
         check_llvm(tool)?;
     }
     check_llvm(&std::env::var("MIR2LLVM_CLANG").unwrap_or_else(|_| "clang".into()))?;
@@ -212,6 +212,7 @@ pub(super) fn run(request: Request) -> Result<()> {
     fs::create_dir_all(&libraries)
         .with_context(|| format!("create library staging {}", libraries.display()))?;
     let pack = Pack {
+        may_panic: &library.api.may_panic,
         root: &staged,
         name: &package_name,
         facts: &facts,
@@ -533,7 +534,7 @@ fn build_native(
     }
     let mut tools = BTreeSet::new();
     for (kind, _, target) in &jobs {
-        tools.extend(["llvm-link", "llvm-ar", "llvm-nm"]);
+        tools.extend(["llvm-ar", "llvm-nm"]);
         if target.starts_with("windows-") {
             tools.insert("lld-link");
             if kind.suffix == "c" {
@@ -739,6 +740,7 @@ impl Facts {
 }
 
 struct Pack<'a> {
+    may_panic: &'a BTreeSet<Vec<String>>,
     root: &'a Path,
     name: &'a str,
     facts: &'a Facts,
@@ -808,6 +810,7 @@ impl Pack<'_> {
         targets: impl IntoIterator<Item = &'a str>,
     ) -> Result<()> {
         let mut info = self.metadata(Some(language));
+        info.insert("may_panic", json!(self.may_panic));
         if language != Language::Web {
             let targets: BTreeSet<_> = targets.into_iter().collect();
             ensure!(

@@ -17,7 +17,6 @@ fn language_name(language: Language) -> &'static str {
 use crate::repo::Repo;
 use anyhow::{Context, Result, bail, ensure};
 use base64::Engine as _;
-use clap::ValueEnum;
 use flate2::read::GzDecoder;
 use rattle_ir::pkg::Package;
 use semver::Version;
@@ -26,6 +25,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256, Sha512};
 use snek_ffi::Caller;
 use snek_ffi::lock::Lock;
+use snek_manifest::{Ceiling, LibraryRelease, Release};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -34,21 +34,6 @@ use std::process::{Command, Stdio};
 use tempfile::{NamedTempFile, TempDir};
 use zip::ZipArchive;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
-#[value(rename_all = "lowercase")]
-pub(crate) enum Ceiling {
-    Fix,
-    Additive,
-    Breaking,
-}
-impl Ceiling {
-    fn allows(self, level: Level) -> bool {
-        matches!(
-            (self, level),
-            (_, Level::None) | (Ceiling::Breaking, _) | (Ceiling::Additive, Level::Additive)
-        )
-    }
-}
 #[derive(Debug)]
 pub(crate) struct Request<'a> {
     pub program: &'a str,
@@ -71,6 +56,13 @@ enum Level {
     Breaking,
 }
 impl Level {
+    fn is_within(self, ceiling: Ceiling) -> bool {
+        match ceiling {
+            Ceiling::Fix => self == Self::None,
+            Ceiling::Additive => self <= Self::Additive,
+            Ceiling::Breaking => true,
+        }
+    }
     fn name(self) -> &'static str {
         match self {
             Self::None => "fix",
@@ -164,28 +156,33 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
     );
     let source = rattle_lower::library::Library::read(&folder).map_err(anyhow::Error::msg)?;
     let fresh: Vec<String> = source
-        .crates
+        .crates()
         .iter()
         .filter_map(|name| manifest.folder(name).ok().map(str::to_owned))
         .collect();
     crate::ensure_fresh(&repo, &manifest, fresh.iter())?;
     verify_mir(&repo, &manifest, &metadata)?;
     let artifacts = verify_artifacts(&output, &metadata, &languages)?;
+    let release = manifest.root().release.clone().unwrap_or_default();
+    let config = release.ffi.get(&metadata.name).cloned().unwrap_or_default();
     let (swift_repo, go_repo) = check_destinations(
-        &repo,
-        &metadata.name,
+        manifest.root().repository.as_deref(),
+        &config,
         &languages,
         request.swift_repo.as_deref(),
         request.go_repo.as_deref(),
     )?;
-    let maven_url = configured_maven_url(&repo.root, &metadata.name)?;
+    let maven_url = config
+        .maven_url
+        .or_else(|| std::env::var("MAVEN_REPOSITORY_URL").ok());
+    if let Some(url) = &maven_url {
+        validate_maven_url(url)?;
+    }
     let maven_group = request
         .maven_group
-        .clone()
-        .or(configured_maven_group(&repo.root, &metadata.name)?);
-    if let Some(group) = &maven_group {
-        validate_maven_group(group)?;
-    }
+        .or(config.maven_group)
+        .unwrap_or_else(|| "ai.kixel".into());
+    validate_maven_group(&maven_group)?;
     if let Some(go_repo) = go_repo.as_deref()
         && languages.contains(&Language::Go)
     {
@@ -202,8 +199,10 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
             artifacts
                 .get(&Language::Kotlin)
                 .context("Kotlin artifacts are missing")?,
-            maven_group.as_deref(),
-            maven_url.as_deref(),
+            &maven_group,
+            maven_url
+                .as_deref()
+                .context("Maven deployment URL missing")?,
             request.dry_run,
         )?;
     }
@@ -216,7 +215,7 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         swift_repo.as_deref(),
         go_repo.as_deref(),
         maven_url.as_deref(),
-        maven_group.as_deref(),
+        &maven_group,
     )?;
     let base = discover_baseline(
         &repo.root,
@@ -234,15 +233,15 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         None => Level::None,
     };
     if let Some(ceiling) = active_ceiling(
-        &repo.root,
+        &release,
         &metadata.name,
         Some(&metadata.cargo_name),
         request.max,
         request.no_check,
-    )? {
+    ) {
         ensure!(
-            ceiling.allows(level),
-            "FFI changes reach the {} phase, above the active ceiling {:?}",
+            level.is_within(ceiling),
+            "FFI changes reach the {} phase, above the active ceiling {}",
             level.name(),
             ceiling
         );
@@ -269,7 +268,8 @@ pub(crate) fn run(request: Request<'_>) -> Result<()> {
         &languages,
         swift_repo.as_deref(),
         go_repo.as_deref(),
-        request.maven_group.as_deref(),
+        &maven_group,
+        maven_url.as_deref(),
         &commit,
         request.dry_run,
     ) {
@@ -312,7 +312,8 @@ fn package_name(folder: &Path, library: bool) -> Result<String> {
     }
     Ok(rattle_lower::library::Library::read(folder)
         .map_err(anyhow::Error::msg)?
-        .name)
+        .name()
+        .to_owned())
 }
 fn metadata(root: &Path) -> Result<Metadata> {
     serde_json::from_str(
@@ -743,7 +744,7 @@ fn registry_has_prior(
     swift_repo: Option<&str>,
     go_repo: Option<&str>,
     maven_url: Option<&str>,
-    maven_group: Option<&str>,
+    maven_group: &str,
 ) -> Result<bool> {
     let requested = Version::parse(version).context("--version is not valid semver")?;
     let mut packages = Vec::new();
@@ -893,17 +894,12 @@ fn registry_has_prior(
     Ok(false)
 }
 
-fn maven_has_prior(
-    url: &str,
-    name: &str,
-    requested: &Version,
-    group: Option<&str>,
-) -> Result<bool> {
+fn maven_has_prior(url: &str, name: &str, requested: &Version, group: &str) -> Result<bool> {
     validate_maven_url(url)?;
     let metadata_url = format!(
         "{}/{}/{}/maven-metadata.xml",
         url.trim_end_matches('/'),
-        group.unwrap_or("ai.kixel").replace('.', "/"),
+        group.replace('.', "/"),
         name
     );
     let output = maven_curl(
@@ -1010,63 +1006,27 @@ fn discover_baseline(
     Ok(None)
 }
 fn active_ceiling(
-    root: &Path,
+    release: &Release,
     name: &str,
     cargo_name: Option<&str>,
     max: Option<Ceiling>,
     no_check: bool,
-) -> Result<Option<Ceiling>> {
-    let table: toml::Table = fs::read_to_string(root.join("snek.toml"))?.parse()?;
-    let release = table
-        .get("release")
-        .map(|value| value.as_table().context("[release] must be a table"))
-        .transpose()?;
-    let policy = release
-        .and_then(|it| it.get("policy"))
-        .map(|value| value.as_table().context("[release.policy] must be a table"))
-        .transpose()?;
-    let groups = release
-        .and_then(|it| it.get("groups"))
-        .map(|value| value.as_table().context("[release.groups] must be a table"))
-        .transpose()?;
+) -> Option<Ceiling> {
     if no_check {
-        return Ok(max);
+        return max;
     }
-    let group = groups.and_then(|groups| {
-        groups.iter().find_map(|(group, values)| {
-            let values = values.as_array()?;
-            values
-                .iter()
-                .filter_map(toml::Value::as_str)
-                .any(|value| value == name || Some(value) == cargo_name)
-                .then_some(group.as_str())
-        })
+    let group = release.groups.iter().find_map(|(group, crates)| {
+        (crates.iter())
+            .any(|it| it == name || Some(it.as_str()) == cargo_name)
+            .then_some(group.as_str())
     });
     let configured = [Some(name), cargo_name, group, Some("default")]
         .into_iter()
         .flatten()
-        .find_map(|key| {
-            let value = policy.and_then(|policy| policy.get(key))?;
-            Some(
-                value
-                    .as_str()
-                    .with_context(|| format!("[release.policy.{key}] must be a string")),
-            )
-        })
-        .transpose()?
-        .map(parse_ceiling)
-        .transpose()?;
-    Ok(match (configured, max) {
+        .find_map(|key| release.policy.get(key).copied());
+    match (configured, max) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
-    })
-}
-fn parse_ceiling(value: &str) -> Result<Ceiling> {
-    match value {
-        "fix" => Ok(Ceiling::Fix),
-        "additive" => Ok(Ceiling::Additive),
-        "breaking" => Ok(Ceiling::Breaking),
-        _ => bail!("release policy {value} is invalid"),
     }
 }
 fn check_baseline(
@@ -1147,9 +1107,9 @@ fn check_baseline(
     }
     let current_source =
         rattle_lower::library::Library::read(folder).map_err(anyhow::Error::msg)?;
-    let names = current_source.crates.clone();
-    let root_table: toml::Table = fs::read_to_string(repo.root.join("snek.toml"))?.parse()?;
-    let url = root_table.get("mir_url").and_then(toml::Value::as_str);
+    let names = current_source.crates().to_vec();
+    let url = repo.settings()?.mir_url;
+    let url = url.as_deref();
     let cache = cache_dir()?;
     let old_archive = if library {
         let archive = archive_at(&repo.root, reference)?;
@@ -1183,7 +1143,7 @@ fn check_baseline(
             continue;
         }
         let path = current_source
-            .crate_folders
+            .crate_folders()
             .get(&name)
             .with_context(|| format!("no current folder for MIR crate {name}"))?;
         let relative_path = relative(&repo.root, path)?;
@@ -1193,9 +1153,14 @@ fn check_baseline(
             .unwrap_or(&relative_path);
         let old = match baseline::load(reference, Path::new(old_relative_path), &cache, url)? {
             Baseline::Loaded(package) => package,
+            Baseline::First(package) => {
+                println!(
+                    "{name}: its baseline has schema 1, which says nothing of a #[repr(C)] struct's source order, a TryFrom's error or a Drop by derive_where, so those aren't compared"
+                );
+                package
+            }
             Baseline::OlderSchema { version } => {
-                println!("{name}: baseline MIR schema {version} is older");
-                continue;
+                bail!("{name}: baseline {reference} has the unsupported MIR schema {version}")
             }
             Baseline::Missing => bail!("baseline {reference} has no MIR package for {name}"),
         };
@@ -1206,9 +1171,9 @@ fn check_baseline(
             exports_at(&repo.root, reference, path)?
         };
         let now_exports: Vec<String> = current_source
-            .modules
+            .modules()
             .iter()
-            .filter(|module| module.of == name || module.name.as_deref() == Some(name.as_str()))
+            .filter(|module| module.of == name)
             .flat_map(|module| module.exports.clone())
             .collect();
         let refused_path = if library {
@@ -1347,7 +1312,7 @@ fn historical_library(
             expand_exports(&values, &manifest)?
         } else {
             let path = current
-                .crate_folders
+                .crate_folders()
                 .get(&name)
                 .map(|path| relative(root, path))
                 .transpose()?
@@ -1647,7 +1612,7 @@ fn load_current(path: &Path, cache: &Path, url: Option<&str>) -> Result<Package>
     let archive = folder.join(format!("{hash}.rpkg.zst"));
     if !archive.is_file() {
         let base = url
-            .context("current MIR package is absent and mir_url is not configured")?
+            .context("current MIR package is absent and mir-url is not configured")?
             .trim_end_matches('/');
         let output = Command::new("curl")
             .args([
@@ -1698,53 +1663,20 @@ fn hex(bytes: impl AsRef<[u8]>) -> String {
 }
 
 fn check_destinations(
-    repo: &Repo,
-    name: &str,
+    repository: Option<&str>,
+    config: &LibraryRelease,
     languages: &[Language],
     swift: Option<&str>,
     go: Option<&str>,
 ) -> Result<(Option<String>, Option<String>)> {
-    let table: toml::Table = fs::read_to_string(repo.root.join("snek.toml"))?.parse()?;
-    let release = table
-        .get("release")
-        .map(|value| value.as_table().context("[release] must be a table"))
-        .transpose()?;
-    let ffi = release
-        .and_then(|value| value.get("ffi"))
-        .map(|value| value.as_table().context("[release.ffi] must be a table"))
-        .transpose()?;
-    let config = ffi
-        .and_then(|value| value.get(name))
-        .map(|value| {
-            value
-                .as_table()
-                .context("[release.ffi.NAME] must be a table")
-        })
-        .transpose()?;
-    let configured = |key| -> Result<Option<String>> {
-        config
-            .and_then(|it| it.get(key))
-            .map(|value| {
-                value
-                    .as_str()
-                    .map(str::to_owned)
-                    .with_context(|| format!("[release.ffi.{name}.{key}] must be a string"))
-            })
-            .transpose()
-    };
-    let swift = swift.map(str::to_owned).or(configured("swift_repo")?);
-    let go = go.map(str::to_owned).or(configured("go_repo")?);
+    let swift = swift.or(config.swift_repo.as_deref()).map(str::to_owned);
+    let go = go.or(config.go_repo.as_deref()).map(str::to_owned);
     if languages.contains(&Language::Swift) {
         ensure!(
             swift.is_some(),
             "Swift publishing needs a destination repository"
         );
-        let manifest = repo.manifest()?;
-        let repository = manifest
-            .root()
-            .repository
-            .as_deref()
-            .context("Swift publishing needs repository in snek.toml")?;
+        let repository = repository.context("Swift publishing needs repository in snek.toml")?;
         ensure!(
             repository.split('/').count() == 2
                 && repository
@@ -1781,63 +1713,6 @@ fn ensure_remote_url(remote: &str, language: &str) -> Result<()> {
         "{language} destination repository must be an HTTPS or SSH Git URL"
     );
     Ok(())
-}
-
-fn configured_maven_url(root: &Path, name: &str) -> Result<Option<String>> {
-    let table: toml::Table = fs::read_to_string(root.join("snek.toml"))?.parse()?;
-    let release = table
-        .get("release")
-        .map(|value| value.as_table().context("[release] must be a table"))
-        .transpose()?;
-    let ffi = release
-        .and_then(|value| value.get("ffi"))
-        .map(|value| value.as_table().context("[release.ffi] must be a table"))
-        .transpose()?;
-    let config = ffi
-        .and_then(|value| value.get(name))
-        .map(|value| {
-            value
-                .as_table()
-                .context("[release.ffi.NAME] must be a table")
-        })
-        .transpose()?;
-    let configured = config
-        .and_then(|value| value.get("maven_url"))
-        .map(|value| value.as_str().context("maven_url must be a string"))
-        .transpose()?;
-    let url = configured
-        .map(str::to_owned)
-        .or_else(|| std::env::var("MAVEN_REPOSITORY_URL").ok());
-    if let Some(url) = &url {
-        validate_maven_url(url)?;
-    }
-    Ok(url)
-}
-
-fn configured_maven_group(root: &Path, name: &str) -> Result<Option<String>> {
-    let table: toml::Table = fs::read_to_string(root.join("snek.toml"))?.parse()?;
-    let value = table
-        .get("release")
-        .and_then(toml::Value::as_table)
-        .and_then(|value| value.get("ffi"))
-        .map(|value| value.as_table().context("[release.ffi] must be a table"))
-        .transpose()?
-        .and_then(|value| value.get(name))
-        .map(|value| {
-            value
-                .as_table()
-                .context("[release.ffi.NAME] must be a table")
-        })
-        .transpose()?
-        .and_then(|value| value.get("maven_group"))
-        .map(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .context("maven_group must be a string")
-        })
-        .transpose()?;
-    Ok(value)
 }
 
 fn validate_maven_url(url: &str) -> Result<()> {
@@ -1973,7 +1848,8 @@ fn dispatch(
     languages: &[Language],
     swift: Option<&str>,
     go: Option<&str>,
-    maven_group: Option<&str>,
+    maven_group: &str,
+    maven_url: Option<&str>,
     commit: &str,
     dry: bool,
 ) -> Result<()> {
@@ -1994,7 +1870,13 @@ fn dispatch(
                 }
             }
             Language::Python => python(files, dry)?,
-            Language::Kotlin => maven(repo, metadata, files, maven_group, dry)?,
+            Language::Kotlin => maven(
+                metadata,
+                files,
+                maven_group,
+                maven_url.context("Maven deployment URL missing")?,
+                dry,
+            )?,
             Language::C | Language::Cpp => {}
             Language::Swift => {
                 destination_preflight(
@@ -2170,50 +2052,7 @@ fn python(files: &[PathBuf], dry: bool) -> Result<()> {
     args.extend(files.iter().map(|it| it.display().to_string()));
     run_required(program, &args, None)
 }
-fn maven(
-    repo: &Repo,
-    metadata: &Metadata,
-    files: &[PathBuf],
-    configured_group: Option<&str>,
-    dry: bool,
-) -> Result<()> {
-    let table: toml::Table = fs::read_to_string(repo.root.join("snek.toml"))?.parse()?;
-    let group = configured_group
-        .or_else(|| {
-            table
-                .get("release")
-                .and_then(toml::Value::as_table)
-                .and_then(|it| it.get("ffi"))
-                .and_then(toml::Value::as_table)
-                .and_then(|it| it.get(&metadata.name))
-                .and_then(toml::Value::as_table)
-                .and_then(|it| it.get("maven_group"))
-                .and_then(toml::Value::as_str)
-        })
-        .unwrap_or("ai.kixel");
-    validate_maven_group(group)?;
-    let release = table
-        .get("release")
-        .and_then(toml::Value::as_table)
-        .and_then(|it| it.get("ffi"))
-        .and_then(toml::Value::as_table)
-        .and_then(|it| it.get(&metadata.name))
-        .and_then(toml::Value::as_table);
-    let url = release
-        .and_then(|it| it.get("maven_url"))
-        .and_then(toml::Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| std::env::var("MAVEN_REPOSITORY_URL").ok());
-    if let Some(url) = &url {
-        validate_maven_url(url)?;
-    }
-    if !dry {
-        ensure!(
-            url.is_some(),
-            "Kotlin publishing needs release.ffi.{}.maven_url or MAVEN_REPOSITORY_URL",
-            metadata.name
-        );
-    }
+fn maven(metadata: &Metadata, files: &[PathBuf], group: &str, url: &str, dry: bool) -> Result<()> {
     let temporary = TempDir::new()?;
     let jar = files
         .iter()
@@ -2242,7 +2081,7 @@ fn maven(
         }
         planned.push((file, extension, extension == "aar"));
     }
-    if !dry && maven_already_published(&url, group, metadata, &planned)? {
+    if !dry && maven_already_published(url, group, metadata, &planned)? {
         println!(
             "skipping already-published Maven coordinates {group}:{}:{}",
             metadata.name, metadata.version
@@ -2317,13 +2156,7 @@ fn maven(
                 ),
             ]);
         }
-        args.extend([
-            format!(
-                "-Durl={}",
-                url.as_deref().context("Maven deployment URL missing")?
-            ),
-            "-DrepositoryId=central".into(),
-        ]);
+        args.extend([format!("-Durl={url}"), "-DrepositoryId=central".into()]);
         if let Some(settings) = maven_settings(&temporary)? {
             args.extend(["-s".into(), settings.display().to_string()]);
         }
@@ -2335,12 +2168,10 @@ fn maven(
 fn check_maven_preflight(
     metadata: &Metadata,
     files: &[PathBuf],
-    configured_group: Option<&str>,
-    configured_url: Option<&str>,
+    group: &str,
+    url: &str,
     dry: bool,
 ) -> Result<()> {
-    let group = configured_group.unwrap_or("ai.kixel");
-    validate_maven_group(group)?;
     let mut planned = Vec::new();
     for file in files {
         let extension = file
@@ -2371,26 +2202,23 @@ fn check_maven_preflight(
             jar,
         )?;
     }
-    let url = configured_url.context("Maven deployment URL missing")?;
-    validate_maven_url(url)?;
     if !dry {
         ensure!(
             maven_credentials_available(),
             "Maven credentials for repositoryId=central are unavailable"
         );
-        let _ = maven_already_published(&Some(url.to_owned()), group, metadata, &planned)?;
+        let _ = maven_already_published(url, group, metadata, &planned)?;
         maven_dns_ownership(group)?;
     }
     Ok(())
 }
 
 fn maven_already_published(
-    url: &Option<String>,
+    url: &str,
     group: &str,
     metadata: &Metadata,
     planned: &[(&PathBuf, &str, bool)],
 ) -> Result<bool> {
-    let url = url.as_deref().context("Maven deployment URL missing")?;
     let base = format!(
         "{}/{}/{}/{}",
         url.trim_end_matches('/'),
@@ -3420,10 +3248,10 @@ mod test {
 
     #[test]
     fn ceilings_tighten() {
-        assert!(Ceiling::Fix.allows(Level::None));
-        assert!(!Ceiling::Fix.allows(Level::Additive));
-        assert!(Ceiling::Additive.allows(Level::Additive));
-        assert!(!Ceiling::Additive.allows(Level::Breaking));
+        assert!(Level::None.is_within(Ceiling::Fix));
+        assert!(!Level::Additive.is_within(Ceiling::Fix));
+        assert!(Level::Additive.is_within(Ceiling::Additive));
+        assert!(!Level::Breaking.is_within(Ceiling::Additive));
     }
 
     #[test]
@@ -3561,29 +3389,17 @@ mod test {
 
     #[test]
     fn phase_gates_refuse_interface_and_api_breaks() {
-        let root = tempfile::tempdir().expect("temporary root");
-        fs::write(
-            root.path().join("snek.toml"),
-            "[release.policy]\ndemo = \"fix\"\n",
-        )
-        .expect("policy");
-        let ceiling = active_ceiling(root.path(), "demo", None, None, false)
-            .expect("ceiling")
-            .expect("configured ceiling");
-        assert!(!ceiling.allows(Level::Additive));
-        assert!(!ceiling.allows(Level::Breaking));
-        assert!(ceiling.allows(Level::None));
-
-        fs::write(
-            root.path().join("snek.toml"),
-            "[release.policy]\ndemo = \"additive\"\n",
-        )
-        .expect("additive policy");
-        let ceiling = active_ceiling(root.path(), "demo", None, None, false)
-            .expect("ceiling")
-            .expect("configured ceiling");
-        assert!(ceiling.allows(Level::Additive));
-        assert!(!ceiling.allows(Level::Breaking));
+        let ceiling = |level: &str| {
+            let release: Release =
+                toml::from_str(&format!("[policy]\ndemo = \"{level}\"")).expect("policy");
+            active_ceiling(&release, "demo", None, None, false).expect("configured ceiling")
+        };
+        assert!(Level::None.is_within(ceiling("fix")));
+        assert!(!Level::Additive.is_within(ceiling("fix")));
+        assert!(!Level::Breaking.is_within(ceiling("fix")));
+        let ceiling = ceiling("additive");
+        assert!(Level::Additive.is_within(ceiling));
+        assert!(!Level::Breaking.is_within(ceiling));
 
         let mut checkout = std::env::current_dir().expect("current directory");
         while !checkout.join("rattle/boundary/mir/rpkg.sha256").is_file() {
@@ -3616,7 +3432,7 @@ mod test {
             !report.breaks.is_empty(),
             "exported Interface break was missed"
         );
-        assert!(!ceiling.allows(Level::Breaking));
+        assert!(!Level::Breaking.is_within(ceiling));
 
         let hidden = package
             .interface
@@ -3658,7 +3474,7 @@ mod test {
         let new = Lock::read(&serde_json::to_string(&changed).expect("changed API lock"))
             .expect("new API lock");
         assert!(!old.changes(&new).expect("API diff").breaks.is_empty());
-        assert!(!ceiling.allows(Level::Breaking));
+        assert!(!Level::Breaking.is_within(ceiling));
     }
 
     #[test]

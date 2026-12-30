@@ -9,7 +9,7 @@ Eliminate five verified memory-safety, contract-integrity, and API-stability fla
 3. **Cryptographically verify full `index.json` against `index.wasm`:** stop `web.mjs` from checking only the unauthenticated `contract` string field inside `index.json` (which currently allows modifying `opaque`, `private`, `layouts`, or `bindings` without detection!).
 4. **Make `snek-ts` generated TS/JS names release-stable and hide untyped numeric `Api` hatches:** eliminate global collision-dependent renaming (`brands[base] > 1`, `owners > 1`, encounter-order `_2`/`_3` layout suffixes) where adding an export in a minor release silently renames existing TypeScript interfaces and runtime JS paths, and remove untyped numeric `make(number)` / `copyIn(number)` / `call(string)` from public `Api`.
 
-Non-goals: moving `mir2llvm::web` onto `ExportSchema` or deleting hardcoded crate renames (already in PR `#641` / [`web-on-rattle-lower-export-schema.md`](/quest/m9/web-on-rattle-lower-export-schema.md)), moving `wasm32.c` internals into proven Rattle (owned by [`mir2llvm-wasm32-runtime-in-rattle.md`](/quest/m12/mir2llvm-wasm32-runtime-in-rattle.md)), or generalizing numeric list TypedArrays (`Int8Array`..`Float64Array`, owned by [`js-typed-array-numeric-lists.md`](/quest/m14/js-typed-array-numeric-lists.md) — `withView` wraps whichever numeric TypedArray types `web.mjs` supports).
+Non-goals: moving `mir2llvm::web` onto `ExportSchema` or deleting hardcoded crate renames (already in PR `#641` / [`web-on-rattle-lower-export-schema.md`](/quest/m9/web-on-rattle-lower-export-schema.md)), moving `wasm32.c` internals into proven Rattle (covered by [the Wasm runtime](/rattle/mir2llvm_wasm_rt)), or generalizing numeric list TypedArrays (`Int8Array`..`Float64Array`, owned by [`js-typed-array-numeric-lists.md`](/quest/m14/js-typed-array-numeric-lists.md) — `withView` wraps whichever numeric TypedArray types `web.mjs` supports).
 
 ## Plan
 
@@ -42,7 +42,6 @@ Implementation steps:
 
 - [Generalize snek js and Node numeric lists to JS TypedArrays](/quest/m14/js-typed-array-numeric-lists.md) - generalizes fixed-width numeric TypedArrays that `withView` exposes zero-copy
 - [Move mir2llvm::web onto ExportSchema and replace hardcoded JS crate renames](/quest/m9/web-on-rattle-lower-export-schema.md) - sibling `mir2llvm::web` refactor
-- [Move wasm32.c 128-bit helpers, byte comparison, and allocator logic into proven Rattle](/quest/m12/mir2llvm-wasm32-runtime-in-rattle.md) - hardens the Wasm linear-memory allocator beneath `web.mjs`
 - [Fail closed on snek release bump policy ceilings, archive attestation, and Rattle/FFI semver coverage](/quest/m20/fail-closed-release-policy-and-semver-coverage.md) - locks JS/TS web surfaces in `api.json`
 
 ## Hosts

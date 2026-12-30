@@ -67,7 +67,7 @@ pub fn committed(folder: &Path) -> Result<Digest> {
     let names: Vec<_> = names.into_iter().collect();
     ensure!(
         text == expected,
-        "the files in {} aren't those that one proof wrote, as a merge can leave them: {}. On x86-64 or ARM64 Linux, `snek prove --write` writes them again, and deletes any that is no longer made",
+        "the files in {} aren't those that one proof wrote, as a merge can leave them: {}. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek prove --write` writes them again, and deletes any that is no longer made",
         folder.display(),
         names.join(", ")
     );
@@ -249,7 +249,7 @@ impl<'a> Releases<'a> {
         }
     }
 
-    /// Falls back to another checkout's `mir_url` when reading a pre-cutover commit's manifest.
+    /// Falls back to another checkout's `mir-url` when reading a pre-cutover commit's manifest.
     pub fn or_base(mut self, fallback: Option<&'a str>) -> Self {
         if self.base.is_none() {
             self.base = fallback.map(|url| url.trim_end_matches('/'));
@@ -258,7 +258,7 @@ impl<'a> Releases<'a> {
     }
 
     fn url(&self, key: &str) -> Result<String> {
-        let base = self.base.context("mir_url must be set in snek.toml")?;
+        let base = self.base.context("mir-url must be set in snek.toml")?;
         Ok(format!("{base}/{key}"))
     }
 }
@@ -342,7 +342,7 @@ impl Releases<'_> {
                         .collect::<Vec<_>>()
                         .join(" ");
                     format!(
-                        "can't get the {} of {names}. On x86-64 or ARM64 Linux, `snek {} {names}` makes that, and `snek upload {names}` uploads it",
+                        "can't get the {} of {names}. On x86-64 Linux, ARM64 Linux or ARM64 macOS, `snek {} {names}` makes that, and `snek upload {names}` uploads it",
                         mirs.kind.shown(),
                         mirs.kind.maker()
                     )
