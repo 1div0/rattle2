@@ -6,7 +6,7 @@ use crate::surface::{Callback, Surface};
 use crate::types::{Id, Type};
 use rattle_lower::export::ExportedFunction;
 use rattle_lower::mono::{Dispatch, Purpose};
-use rattle_lower::safe::{Conversion, Inspect, Kind, Part, Value};
+use rattle_lower::safe::{Conversion, Exact, Inspect, Kind, Part, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -195,7 +195,7 @@ impl Emitter<'_, '_> {
             });
         }
         let result = export.result.written.clone()?;
-        if !before.is_empty() && self.unit.may_borrow(&result) {
+        if !before.is_empty() && self.unit.may_borrow(&result) && !self.is_apart(export, &result)? {
             return Err("its result could keep a value that MIR only has for the call".into());
         }
         let id = export
@@ -243,6 +243,38 @@ impl Emitter<'_, '_> {
             self.modules.rust(&result),
         );
         Ok(text)
+    }
+
+    /// Whether a result only borrows what outlives the call, though MIR has a value of its own for one of the arguments.
+    /// [`Self::lent`] takes no such argument by a lifetime with a name, so the lifetime of each is one that nothing else in the
+    /// signature has. Then a result with a name for each of its own can't lead to such a value, by the rules that Rattle
+    /// checked the body with. As nothing here should rest on more than the names, each has to be that of an argument which
+    /// MIR has as Rust does, and of no other.
+    fn is_apart(&mut self, export: &ExportedFunction, result: &Surface) -> Result<bool> {
+        let Some(given) = self.unit.named_lifetimes(result) else {
+            return Ok(false);
+        };
+        let (mut kept, mut gone) = (BTreeSet::new(), BTreeSet::new());
+        let is_method = export.signature.is_some_and(|it| it.receiver.is_some());
+        for (index, parameter) in export.parameters.iter().enumerate() {
+            let surface = parameter.written.clone()?;
+            let is_lent = match &surface {
+                Surface::Reference { target, .. } => {
+                    let own = self.unit.target(target)?;
+                    self.is_lent(target, own)?
+                }
+                _ => false,
+            };
+            if is_lent && is_method && index == 0 {
+                return Ok(false);
+            }
+            let names = match is_lent {
+                true => &mut gone,
+                false => &mut kept,
+            };
+            surface.lifetimes(names);
+        }
+        Ok(given.is_subset(&kept) && given.is_disjoint(&gone))
     }
 
     /// What a reference leads to, if Rust lays that out in its own way. MIR then gets a value of its own, and gives it back
@@ -487,9 +519,9 @@ impl Emitter<'_, '_> {
                 let _ = writeln!(declared, "    {end},");
                 continue;
             }
-            let order = match &value.order {
-                Some(it) => it.clone(),
-                None => (0..parts.len()).collect(),
+            let order = match &value.exact {
+                Some(Exact::Fields(it)) => it.clone(),
+                _ => (0..parts.len()).collect(),
             };
             for at in order {
                 let name = match form {
@@ -525,10 +557,14 @@ impl Emitter<'_, '_> {
             _ => format!("#[derive({})]\n", derived.join(", ")),
         };
         let mut check = String::new();
-        if value.order.is_some() {
-            attributes += &match self.unit.program.source.definitions[&path].repr.align {
-                1 => "#[repr(C)]\n".to_string(),
-                align => format!("#[repr(C, align({align}))]\n"),
+        if let Some(exact) = &value.exact {
+            attributes += &match (
+                exact,
+                self.unit.program.source.definitions[&path].repr.align,
+            ) {
+                (Exact::Tag(it), _) => format!("#[repr({})]\n", it.rust()),
+                (Exact::Fields(_), 1) => "#[repr(C)]\n".to_string(),
+                (Exact::Fields(_), align) => format!("#[repr(C, align({align}))]\n"),
             };
             let fixed = vec!["'static".to_string(); shape.lifetimes.len()];
             let fixed = format!("{name}{}", lifetimes(&fixed));
@@ -545,6 +581,16 @@ impl Emitter<'_, '_> {
                     check,
                     "    assert!(core::mem::offset_of!({fixed}, {field}) == {offset});"
                 );
+            }
+            if let Exact::Tag(tag) = exact {
+                for (index, (variant, ..)) in value.variants.iter().enumerate() {
+                    let number = numbers.get(index).copied().unwrap_or(index as i64);
+                    let _ = writeln!(
+                        check,
+                        "    assert!({name}::{variant} as {} == {number});",
+                        tag.rust()
+                    );
+                }
             }
             check += "};\n\n";
         }

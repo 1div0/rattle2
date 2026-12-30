@@ -248,7 +248,7 @@ A `BTreeMap` still has code of its own for each size of key and value. Checking 
 
 | In Rattle | In Rust |
 |---|---|
-| Integers, floats, `&[u8]`, `&mut [u8]`, `&str`, `[u8; 4]`, tuples, `Option`, `Result` | The same. An array's length has to be a number in the source |
+| Integers, floats, `&[u8]`, `&mut [u8]`, `&str`, `[u8; 4]`, tuples, `Option`, `Result` | The same. An array's length can be a constant, which Rust sees as its number, but no `const` parameter |
 | `&[T; N]` and `&mut [T; N]` of what a slice can have, `&T` and `&mut T` of a number or a `bool` | [The same](#numbers-and-arrays-by-reference), with no copy |
 | `NonZero<u32>` and that of any other integer, `Range<u32>` and that of any other number | [The same](#numbers-and-arrays-by-reference), as `core::num::NonZero` and `core::ops::Range` |
 | `requires { ... }` | Refused. Take a type that has the condition as an invariant, such as [`Summable`](../rattle/spike/src/main.rt) |
@@ -257,6 +257,7 @@ A `BTreeMap` still has code of its own for each size of key and value. Checking 
 | `&[T]` and `&mut [T]` of a `Copy` struct | The same, with no copy |
 | A public `enum` | [A Rust enum](#enums-and-buffers) with the same variants, whose data can be anything in this table but a callback or a reference to one type, number or array. One with an invariant is refused |
 | `Vec<T>`, `String`, `&mut Vec<T>`, `&mut String` | [The same](#enums-and-buffers), with no copy if both lay out a `T` in one way |
+| `&Option<T>` | [The same](#what-lasts-for-one-call), if MIR can read each `Vec` in it where Rust has it. There is no `&mut Option<T>` |
 | `&mut (dyn FnMut + Unconditional)`, `&(dyn Fn + Unconditional)` | `&mut dyn FnMut`, `&dyn Fn`. If the callback panics, the process aborts, since Rattle can't unwind. It can take and give any type here by value, but no reference to one type, number or array. A function that could keep it is refused |
 | A public struct with `Drop`, its methods, and `&T` and `&mut T` of it | [The same](#owned-types), with private fields |
 | A public type with neither `Copy` nor `Drop` | Refused, since safe Rust can forget a value |
@@ -285,9 +286,22 @@ match boundary::decode(&out)? {
 ```
 
 - **An enum has no secrets in Rust**, since anyone can make any of its values. So `mir2rs` refuses one with a `ghost` field, an `Owns` or a destructor of its own, and names it. Put an invariant in a struct, which an enum can hold.
-- **Its value is converted variant by variant**, as Rust lays out an enum in its own way. So there is no slice of an enum.
+- **An enum whose variants are only names is one number in both.** Rust gets it with a `#[repr(u8)]`, or the integer that MIR has, and the build checks each number. So a slice, a `Vec` and a [plain struct](#plain-structs) of it need no conversion. One with a single variant takes no room, and isn't such a number.
+- **Any other enum is converted variant by variant**, as Rust lays it out in its own way. So there is no slice of one.
 - **A `Vec` or a `String` keeps its block.** Rattle's allocator is Rust's here, and both give it the same size and alignment, so either side can grow or free what the other made. Only a `Vec` of what Rust lays out in its own way, such as a `Vec<String>`, has each element converted, when it crosses by value.
-- **A `&` or `&mut` to an enum, a `Vec` or a `String` lasts for one call**, in which MIR has a value of its own in its place. That moves a few words and copies no block. A function that could keep one is refused, and so is a `&` to something that could change behind it.
+
+### What lasts for one call
+
+```rust
+let mut out = Vec::new();
+let event = session.receive(&message, &mut out)?; // an `Event<'a>` that borrows from `message`
+out.clear();                                      // and not from `out`
+```
+
+- **MIR has a value of its own in place of what Rust lays out in its own way**: what a `&` or `&mut` to an enum with data, a `Vec`, a `String` or a struct with one of these leads to, and a `&` to an `Option`. That moves a few words and copies no block. It is gone after the call.
+- **So such a reference can't have a lifetime with a name**, `'static` included, by which a receiver or another argument could keep it. Leave the lifetime out.
+- **A result beside one may borrow from another argument**, as in `receive<'a>(&mut self, data: &'a [u8], out: &mut Vec<u8>) -> Result<Event<'a>, Short>`. Each of its lifetimes needs a name, also that of a type such as `Event`, which has to be one of an argument that MIR has as Rust does, and of no argument that it has only for the call. Otherwise the function is refused.
+- **Refused, by name:** a `&` to something that could change behind it, and a reference to a `Vec` whose elements would each need a conversion, also deep inside a struct. A `Vec` of structs that have a `Vec` themselves is one. Take it by value, or keep it in an owned type of the crate.
 
 ### Numbers and arrays by reference
 
@@ -300,7 +314,7 @@ boundary::reduced(&30, by);               // which divides with nothing left to 
 
 - **MIR gets the address**, and the wrapper copies nothing and checks no length, as the type has it. So a function can also give a reference to a part of what it got. The build compares the size and the alignment of the type with MIR's.
 - **`&u128` and `&[u128; 4]` don't build for 32-bit ARM**, nor does a slice of them, as Rust aligns a `u128` to 8 bytes there and Rattle to 16.
-- **Refused, by name:** an array behind a reference whose elements would need a copy, such as an enum, a `String` or a struct that isn't `Copy`, a reference to a `NonZero`, a `Range`, a tuple or a `char`, and a `Range` of anything but numbers.
+- **Refused, by name:** an array behind a reference whose elements would need a copy, such as an enum with data, a `String` or a struct that isn't `Copy`, a reference to a `NonZero`, a `Range`, a tuple or a `char`, and a `Range` of anything but numbers.
 - **A `NonZero` has the layout of its integer**, so a slice, a `Vec` or a plain struct of them needs no conversion. One of 128 bits is the exception, as Rust may align it less: a slice or an array reference of them is refused, and a `Vec` of them has each converted. A `Range` has two numbers that move.
 - **Only Rust gets these.** A caller in C, Python or JavaScript could pass zero, or too few numbers, so `snek ffi` and the web packages refuse each by its name.
 
@@ -315,7 +329,7 @@ assert_eq!(message.body, [5, 6, 7]);
 
 - **It has nothing to hide**, so anyone can make one, and rust2 can make it a record in each language. It derives `Clone`, `Debug`, `PartialEq`, `Eq` and `Hash` where its fields allow that. If Rattle's type has one of these that it doesn't derive, Rust's lacks it, as a derived one could answer differently.
 - **Any other struct stays opaque.** If all its fields are `pub`, its doc comment says why.
-- **Rust has the fields in Rattle's order** if it can lay out each as MIR does, and would still drop them in the order of the source. Then a `&T`, a `&mut [T]` and a `Vec<T>` need no conversion, and the build checks the size and each offset. Any other struct crosses as an enum does.
+- **Rust has the fields in Rattle's order** if it can lay out each as MIR does, such as numbers, arrays and enums of names, and would still drop them in the order of the source. Then a `&T`, a `&mut [T]` and a `Vec<T>` need no conversion, and the build checks the size and each offset. Any other struct crosses as an enum with data does.
 
 Rattle **proved** the MIR behind these functions, for any value of these types. That the values cross intact is only **tested**: [the same operations](../generated/boundary/tests/crossing.rs) from safe Rust and in Rattle's interpreter agree on [its inputs](../rattle/boundary/mir/cases.txt), on each target [below](testing.md#what-is-tested).
 

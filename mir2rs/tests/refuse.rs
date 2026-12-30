@@ -614,14 +614,14 @@ fn callbacks_with_types_that_rust_cannot_have() {
     let with = |ty: &str, path: &str, own: &str| {
         let interface = function(&format!(
             "parameter x \"&mut (dyn FnMut({ty}) + Unconditional)\" \"{path}\""
-        )) + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" unit\nvariant \"B\" unit\n}\n";
+        )) + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" tuple\nfield \"0\" \"u8\" private\nvariant \"B\" unit\n}\n";
         let mir = format!(
             "fn c::f(_0: t5) -> unit {{ {BYTES} term t4 = unit term t5 = core::object::MutDyn<t4>
                  term t6 = c::E term t7 = u128 term t8 = {own} term t9 = generated_1<t8>
                  let _1: t8 let _2: t9 let _3: non_null let _4: non_null let _5: unit
                  _2 = construct t9.0(_1) _3 = extract _0.0.0 _4 = extract _0.0.1
                  _5 = call method table(_4).2.{FN_MUT}.0(_3, _2) return 0:unit }}
-             type core::object::MutDyn<t0> {{ variant(non_null, non_null) }} type c::E {{ variant() variant() }}
+             type core::object::MutDyn<t0> {{ variant(non_null, non_null) }} type c::E {{ variant(u8) variant() }}
              type generated_1<t0> {{ variant(t0) }} type core::slice::RefSlice<t0> {{ variant(non_null, usize) }} {VEC}"
         );
         export(&interface, &mir, "")
@@ -1326,25 +1326,80 @@ fn references_to_what_rust_lays_out_itself() {
         export(&interface, &mir, "")
     };
     let (copy, owned) = ("derive \"Copy\"", "drop \"c::E::impl-Drop::drop\"");
-    assert!(on_enum("&E", copy, "non_null").is_ok());
-    assert!(on_enum("&mut E", owned, "non_null").is_ok());
-    for (ty, lines, mir, message) in [
-        ("&'a E", copy, "non_null", "could be kept after the call"),
+    // Its variants are only names, so both have it as one byte.
+    for (ty, lines, mir) in [
+        ("&E", copy, "non_null"),
+        ("&'static E", copy, "non_null"),
+        ("&mut E", owned, "non_null"),
+        ("&[E]", copy, "t1"),
+    ] {
+        let api = on_enum(ty, lines, mir).unwrap_or_else(|error| panic!("{ty}: {error}"));
+        assert!(
+            api.contains("#[repr(u8)]\npub enum E") && !api.contains("lent_a0"),
+            "{ty}: {api}"
+        );
+    }
+    let error = on_enum("&[E]", owned, "t1").expect_err("it isn't `Copy`");
+    assert!(error.contains("aren't `Copy`"), "{error}");
+}
+
+/// Which enums Rust has just as MIR does, and the numbers that the build checks.
+#[test]
+fn enums_that_are_only_a_number() {
+    let on = |ty: &str, variants: &str, own: &str, mir: &str| {
+        let interface = function(&format!("parameter x \"{ty}\" \"c::E\"\nresult \"u32\""))
+            + &format!("public_type c::E {{\nderive \"Copy\"\nsend\nsync\nenum\n{variants}\n}}\n");
+        let mir = format!(
+            "fn c::f(_0: t1) -> u32 {{ term t0 = c::E term t1 = core::slice::RefSlice<t0> return 0:u32 }}
+             type c::E {{ {mir} {own} }} type core::slice::RefSlice<t0> {{ variant(non_null, usize) }}"
+        );
+        export(&interface, &mir, "")
+    };
+    let names = "variant \"A\" unit\nvariant \"B\" unit";
+    let two = "variant() variant()";
+    for (own, repr, checks) in [
+        ("", "u8", ["E::A as u8 == 0", "E::B as u8 == 1"]),
         (
-            "&'a mut E",
-            owned,
-            "non_null",
-            "could be kept after the call",
+            "discriminants [3, 200]",
+            "u8",
+            ["E::A as u8 == 3", "E::B as u8 == 200"],
         ),
         (
-            "&[E]",
-            copy,
-            "t1",
-            "a reference to elements of `E` would need a copy",
+            "discriminants [-1, 5]",
+            "i8",
+            ["E::A as i8 == -1", "E::B as i8 == 5"],
+        ),
+        (
+            "discriminants [-1, 200]",
+            "i16",
+            ["E::A as i16 == -1", "E::B as i16 == 200"],
+        ),
+        (
+            "discriminants [0, 65536]",
+            "u32",
+            ["E::A as u32 == 0", "E::B as u32 == 65536"],
         ),
     ] {
-        let error = on_enum(ty, lines, mir).expect_err(ty);
-        assert!(error.contains(message), "{ty}: {error}");
+        let api = on("&[E]", names, own, two).unwrap_or_else(|error| panic!("{own}: {error}"));
+        assert!(
+            api.contains(&format!("#[repr({repr})]\npub enum E")),
+            "{api}"
+        );
+        for it in checks {
+            assert!(api.contains(&format!("assert!({it});")), "{it}: {api}");
+        }
+    }
+    // Rust promises nothing here that MIR has, and one variant alone takes no room.
+    let data = "variant \"A\" tuple\nfield \"0\" \"u8\" private\nvariant \"B\" unit";
+    for (variants, mir) in [
+        (data, "variant(u8) variant()"),
+        ("variant \"A\" unit", "variant()"),
+    ] {
+        let error = on("&[E]", variants, "", mir).expect_err(variants);
+        assert!(
+            error.contains("elements of `E` would need a copy"),
+            "{error}"
+        );
     }
 }
 
@@ -1580,6 +1635,7 @@ fn numbers_and_arrays_behind_a_reference() {
         ("&mut [(u8, u8); 2]", elements),
         ("&[Option<u8>; 2]", elements),
         ("&[&u8; 2]", elements),
+        // A constant is a number by now, so a name is one of a `const` parameter.
         ("&[u8; KEY]", "no rule for the length `KEY`"),
         ("&[char; 2]", "no rule for its `char`"),
         ("&char", leads),
@@ -1613,9 +1669,9 @@ fn numbers_and_arrays_behind_a_reference() {
     assert!(api.contains("x: &mut [T; 2]"), "{api}");
     let error = of("&[T; 2]", "drop \"c::drop\"").expect_err("it isn't `Copy`");
     assert!(error.contains("aren't `Copy`"), "{error}");
-    let mir = "fn c::f(_0: non_null) -> u32 { term t0 = c::E term t1 = [t0; 4] return 0:u32 } type c::E { variant() variant() }";
+    let mir = "fn c::f(_0: non_null) -> u32 { term t0 = c::E term t1 = [t0; 4] return 0:u32 } type c::E { variant(u8) variant() }";
     let on_enum = function("parameter x \"&[E; 4]\" \"c::E\"\nresult \"u32\"")
-        + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" unit\nvariant \"B\" unit\n}\n";
+        + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" tuple\nfield \"0\" \"u8\" private\nvariant \"B\" unit\n}\n";
     cannot_export(&on_enum, mir, "elements of `E` would need a copy");
 }
 
@@ -1624,10 +1680,10 @@ fn numbers_and_arrays_behind_a_reference() {
 fn a_borrowed_number_cannot_escape() {
     let gives = |lines: &str, mir: &str| {
         let interface = function(lines)
-            + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" unit\nvariant \"B\" unit\n}\n";
+            + "public_type c::E {\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" tuple\nfield \"0\" \"u8\" private\nvariant \"B\" unit\n}\n";
         let mir = format!(
             "fn c::f({mir}) -> non_null {{ term t0 = u8 term t1 = [t0; 4] term t2 = c::E term t3 = unit term t4 = core::object::MutDyn<t3> return _0 }}
-             type c::E {{ variant() variant() }} type core::object::MutDyn<t0> {{ variant(non_null, non_null) }}"
+             type c::E {{ variant(u8) variant() }} type core::object::MutDyn<t0> {{ variant(non_null, non_null) }}"
         );
         export(&interface, &mir, "")
     };
@@ -1645,9 +1701,9 @@ fn a_borrowed_number_cannot_escape() {
     );
 
     for (lines, mir, message) in [
-        // MIR has the enum only for the call.
+        // MIR has the enum only for the call, and no other argument has the `'a`.
         (
-            "lifetime 'a\nparameter x \"&'a u8\"\nparameter y \"&E\" \"c::E\"\nresult \"&'a u8\"",
+            "lifetime 'a\nparameter x \"&u8\"\nparameter y \"&E\" \"c::E\"\nresult \"&'a u8\"",
             "_0: non_null, _1: non_null",
             "its result could keep a value that MIR only has for the call",
         ),
@@ -1664,6 +1720,162 @@ fn a_borrowed_number_cannot_escape() {
     ] {
         let error = gives(lines, mir).expect_err(message);
         assert!(error.contains(message), "{message}: {error}");
+    }
+}
+
+/// `Holder<'a>` that MIR has as Rust does, `Event<'a>` and `T` that Rust lays out in its own way, and a function of these.
+fn lends(lines: &str, mir: &str, result: &str) -> Result<String, String> {
+    let interface = function(lines)
+        + "public_type c::Holder {\nlifetime \"'a\"\ndrop \"c::drop\"\nfield \"0\" \"&'a [u8]\" private\n}\n"
+        + "public_type c::Event {\nlifetime \"'a\"\nderive \"Copy\"\nsend\nsync\nenum\nvariant \"A\" tuple\nfield \"0\" \"&'a [u8]\" private\nvariant \"B\" unit\n}\n"
+        + "public_type c::T {\ndrop \"c::T::impl-Drop::drop\"\nsend\nsync\nfield \"a\" \"String\" public\nfield \"b\" \"Vec<u8>\" public\n}\n";
+    let local = mir.split(", ").count();
+    let mir = format!(
+        "fn c::f({mir}) -> {result} {{ {BYTES} term t4 = core::slice::RefSlice<t0> term t5 = c::Event term t6 = bool
+             term t7 = core::result::Result<t5, t6> term t8 = c::Holder term t9 = c::T term t10 = core::option::Option<t9>
+             let _{local}: {result} return _{local} }}
+         fn c::drop(_0: non_null) -> unit {{ return 0:unit }}
+         type c::Holder {{ term t0 = u8 term t1 = core::slice::RefSlice<t0> variant(t1) }}
+         type c::Event {{ term t0 = u8 term t1 = core::slice::RefSlice<t0> variant(t1) variant() }}
+         type c::T {{ {BYTES} term t4 = std::string::String variant(t4, t3) }}
+         type std::string::String {{ {BYTES} variant(t3) }}
+         type core::result::Result<t0, t1> {{ variant(t0) variant(t1) }}
+         type core::option::Option<t0> {{ variant() variant(t0) }}
+         type core::slice::RefSlice<t0> {{ variant(non_null, usize) }} {VEC}"
+    );
+    export(&interface, &mir, "")
+}
+
+const OUT: &str = "parameter out \"&mut Vec<u8>\" \"alloc::vec::Vec\"\n";
+const KEPT: &str = "could be kept after the call";
+const HELD: &str = "its result could keep a value that MIR only has for the call";
+
+/// Its names say that a result borrows from another argument than the one that MIR only has for the call.
+#[test]
+fn a_result_beside_what_is_lent() {
+    let data = "parameter data \"&'a [u8]\"\n";
+    let event = "result \"Result<Event<'a>, bool>\" \"c::Event\"";
+    let api = lends(
+        &format!("lifetime 'a\n{data}{OUT}{event}"),
+        "_0: t4, _1: non_null",
+        "t7",
+    )
+    .expect("it only borrows `data`");
+    assert!(
+        api.contains("pub fn f<'a>(data: &'a [u8], out: &mut Vec<u8>) -> Result<Event<'a>, bool>"),
+        "{api}"
+    );
+    assert!(api.contains("core::ptr::write(a1, "), "{api}");
+    // So it is beside a `&` to a struct that Rust lays out in its own way, and to an `Option` of one.
+    for (ty, value) in [("&T", "T__ref_into_mir(a1)"), ("&Option<T>", "Some(it) =>")] {
+        let lines = format!("lifetime 'a\n{data}parameter x \"{ty}\" \"c::T\"\n{event}");
+        let api = lends(&lines, "_0: t4, _1: non_null", "t7");
+        let api = api.unwrap_or_else(|error| panic!("{ty}: {error}"));
+        assert!(api.contains(value) && !api.contains("ptr::write"), "{api}");
+    }
+
+    for (lines, message) in [
+        // The source leaves the lifetime out, or an argument that is lent has it too.
+        (
+            format!("lifetime 'a\n{data}{OUT}result \"Result<Event, bool>\" \"c::Event\""),
+            "has a lifetime without a name",
+        ),
+        (
+            format!("lifetime 'a\n{data}parameter x \"&mut Event<'a>\" \"c::Event\"\n{event}"),
+            HELD,
+        ),
+        // Nothing that is passed has it.
+        (
+            format!("lifetime 'a\nparameter data \"&[u8]\"\n{OUT}{event}"),
+            HELD,
+        ),
+        (
+            format!(
+                "parameter data \"&[u8]\"\n{OUT}result \"Result<Event<'static>, bool>\" \"c::Event\""
+            ),
+            HELD,
+        ),
+    ] {
+        let error = lends(&lines, "_0: t4, _1: non_null", "t7").expect_err(&lines);
+        assert!(error.contains(message), "{lines}: {error}");
+    }
+}
+
+/// What MIR only has for the call can't leave by the receiver, by another argument, by the result or for `'static`.
+#[test]
+fn what_is_lent_cannot_escape() {
+    let holder = "parameter out \"&mut Holder<'a>\" \"c::Holder\"\n";
+    for (name, lines, mir, result, message) in [
+        (
+            "by the receiver",
+            "on \"Holder<'a>\" \"c::Holder\"\non_lifetime 'a\nreceiver \"&mut self\"\nparameter x \"&'a T\" \"c::T\"".to_string(),
+            "_0: non_null, _1: non_null",
+            "unit",
+            KEPT,
+        ),
+        // Rust gives the result the receiver's lifetime, if it has no other.
+        (
+            "by the result, from the receiver",
+            "on \"T\" \"c::T\"\nreceiver \"&self\"\nresult \"&[u8]\"".to_string(),
+            "_0: non_null",
+            "t4",
+            HELD,
+        ),
+        (
+            "by the result, from the receiver and with a name",
+            format!("on \"T\" \"c::T\"\nlifetime 'a\nreceiver \"&self\"\nparameter data \"&'a [u8]\"\nresult \"&'a [u8]\""),
+            "_0: non_null, _1: t4",
+            "t4",
+            HELD,
+        ),
+        (
+            "by another argument",
+            format!("lifetime 'a\n{holder}parameter x \"&'a T\" \"c::T\""),
+            "_0: non_null, _1: non_null",
+            "unit",
+            KEPT,
+        ),
+        (
+            "for `'static`",
+            "parameter x \"&'static T\" \"c::T\"".to_string(),
+            "_0: non_null",
+            "unit",
+            KEPT,
+        ),
+        (
+            "for `'static`, to change",
+            OUT.replace("&mut", "&'static mut"),
+            "_0: non_null",
+            "unit",
+            KEPT,
+        ),
+        (
+            "for `'static`, in an `Option`",
+            "parameter x \"&'static Option<T>\" \"c::T\"".to_string(),
+            "_0: non_null",
+            "unit",
+            KEPT,
+        ),
+        (
+            "by the result",
+            format!(
+                "lifetime 'a\n{}result \"&'a [u8]\"",
+                OUT.replace("&mut", "&'a mut")
+            ),
+            "_0: non_null",
+            "t4",
+            KEPT,
+        ),
+        (
+            "by the result, without a name",
+            format!("{OUT}result \"&[u8]\""),
+            "_0: non_null",
+            "t4",
+            HELD,
+        ),
+    ] {
+        let error = lends(&lines, mir, result).expect_err(name);
+        assert!(error.contains(message), "{name}: {error}");
     }
 }
 

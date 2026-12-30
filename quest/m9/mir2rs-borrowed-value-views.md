@@ -18,7 +18,7 @@ Implementation steps:
 
 1. **Sound `exact` eligibility for `mir2rs`-emitted enums and Rust-guaranteed `Option` niches (`rattle-lower` + `mir2rs`):**
    - Extend `exact()` in [`rattle-lower/src/safe.rs:110-127`](/rattle-lower/src/safe.rs#L110-L127) and layout emission in [`mir2rs/src/boundary.rs`](/mir2rs/src/boundary.rs) ONLY for types whose Rust memory layout and tag encoding are guaranteed by the Rust language specification to match MIR on all three target layouts (64-bit, 32-bit 4-byte-aligned i686, 32-bit 8-byte-aligned wasm32/armv7, and big-endian):
-     - Exported unit and data-carrying enums that `mir2rs` itself emits with an explicit `#[repr(C, u8)]` / `#[repr(C, i32)]` (matching MIR's tag type, explicit discriminant values, and exact field order/offsets, with compile-time `const` size/align/offset assertions).
+     - Exported data-carrying enums (those whose variants are only names already are `Exact::Tag`) that `mir2rs` itself emits with an explicit `#[repr(C, u8)]` / `#[repr(C, i32)]` (matching MIR's tag type, explicit discriminant values, and exact field order/offsets, with compile-time `const` size/align/offset assertions).
      - `Option<T>` strictly where Rust guarantees null-pointer-style niche representation matching MIR's zero-niche layout (such as `Option<NonZero*>`). Keep general `Option<u32>` / `Option<Struct>` **non-exact** so `mir2rs` never casts a MIR pointer to a `core::option::Option` whose discriminant value/placement `rustc` does not guarantee.
    - Enable returning plain `&T` / `Option<&T>` and `&self` methods directly for `Value` structs whose fields are recursively `exact`.
 
@@ -27,6 +27,7 @@ Implementation steps:
      - Expose field getter methods that read directly from MIR's layout: plain values by copy, `exact` fields by `&'a F`, `Vec<E>` of exact `E` as `&'a [E]`, `String` as `&'a str`, general `Option<F>` decoded via MIR's tag (`rt::Enum::variant_of`) into Rust `Option<...>` without cloning the parent struct, and nested non-exact structs as `FRef<'a>`.
      - Expose explicit `.to_owned(&self) -> T` (using the existing `from_mir` converter) so costly deep conversions stay explicit per `AGENTS.md`.
      - Allow exported `&self` methods on `T` to be called on `TRef<'a>` directly with zero conversion (passing the underlying `*const mir::T` pointer straight into MIR).
+     - Give each `&T` parameter that is refused because it would convert every element of a `Vec`, such as `&Sps` (`#733`), a `TRef<'_>` in Rust instead.
    - Refuse any mutable `&mut T` return or aliasing hazard by name, preserving `mir2rs`'s fail-loud rule.
 
 3. **Verification (proven vs tested):**
@@ -38,6 +39,7 @@ Implementation steps:
 
 ## Closes
 
+- [mir2rs: export functions that borrow structs with a Vec, and slices of structs](https://github.com/kixel-ai/snek/issues/733) - only `&Sps` is left: `Vui`'s `Hrd` has a `Vec<SubLayerHrd>`, whose elements have a `Vec` themselves, so an export has to take an `SpsRef<'_>`
 - [mir2rs: allow returning borrowed references (&T) to Value structs with Vec/Option/enum fields](https://github.com/kixel-ai/snek/issues/629) - enables zero-copy borrowed lookups and `&self` methods on `Value` structs
 
 ## Related

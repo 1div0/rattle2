@@ -8,6 +8,7 @@ use rattle_ir::arms::Instance;
 use rattle_ir::interface::{self, Form, Impl, Interface, NON_ZERO, RANGE, Shape, Variant};
 use rattle_ir::layout::{Abi, Layout};
 use rattle_ir::surface::{STRING, Surface, VEC};
+use rattle_ir::syntax::Int;
 use rattle_ir::types::{Id, Result, Type, Types};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
@@ -36,9 +37,18 @@ pub enum Kind {
 pub struct Value {
     /// The one variant of a struct has no name.
     pub variants: Vec<(String, Form, Vec<Part>)>,
-    /// The order of a struct's fields in memory, if Rust has them just as MIR does.
-    pub order: Option<Vec<usize>>,
+    /// How Rust lays it out just as MIR does, if it can.
+    pub exact: Option<Exact>,
     pub traits: Traits,
+}
+
+/// A layout that both sides have, so that one can use the other's address of a value.
+#[derive(Debug, Clone)]
+pub enum Exact {
+    /// The order of a struct's fields in memory, for a `#[repr(C)]`.
+    Fields(Vec<usize>),
+    /// The integer that is all of an enum whose variants have no fields, for a `#[repr(u8)]` or its like.
+    Tag(Int),
 }
 
 #[derive(Debug, Clone)]
@@ -121,7 +131,7 @@ impl Kind {
     pub fn exact(&self) -> bool {
         match self {
             Kind::Opaque(_) => true,
-            Kind::Value(it) => it.order.is_some(),
+            Kind::Value(it) => it.exact.is_some(),
         }
     }
 }
@@ -495,7 +505,8 @@ impl<'p> Builder<'_, 'p> {
 
         let mut markers = [true, true];
         let mut traits = Traits::ALL;
-        let mut is_exact = shape.variants.is_none() && self.is_struct(id)?;
+        let is_struct = shape.variants.is_none() && self.is_struct(id)?;
+        let mut is_exact = is_struct;
         let (mut found, mut owners) = (Vec::new(), 0);
         for (variant, own) in variants.iter().zip(&own) {
             if own.len() != variant.fields.len() {
@@ -569,11 +580,50 @@ impl<'p> Builder<'_, 'p> {
         };
         // Fields that have only numbers keep their order, and so do two that Rust drops, in the order that it declares them.
         let is_ordered = order.is_sorted() || (variants[0].form == Form::Named && owners < 2);
+        let exact = match is_struct {
+            true => (is_exact && is_ordered).then_some(Exact::Fields(order)),
+            false => self.tag(id, path, variants)?.map(Exact::Tag),
+        };
         Ok(Value {
             variants: found,
-            order: (is_exact && is_ordered).then_some(order),
+            exact,
             traits,
         })
+    }
+
+    /// The integer that is all of an enum in memory, on each target. Rust guarantees the same for one whose variants are only
+    /// names, if it has this integer as its `repr` and the same numbers.
+    fn tag(&mut self, id: Id, path: &str, variants: &[Variant]) -> Result<Option<Int>> {
+        if !variants.iter().all(|it| it.form == Form::Unit) {
+            return Ok(None);
+        }
+        let numbers = &self.types.program.definitions[path].repr.discriminants;
+        let numbers: Vec<i64> = match numbers.len() {
+            0 => (0..variants.len() as i64).collect(),
+            count if count == variants.len() => numbers.clone(),
+            _ => return Ok(None),
+        };
+        let is_signed = numbers.iter().any(|&it| it < 0);
+        let all = self.layouts(id)?;
+        let tag = match (all[0].size, is_signed) {
+            (1, false) => Int::U8,
+            (2, false) => Int::U16,
+            (4, false) => Int::U32,
+            (8, false) => Int::U64,
+            (1, true) => Int::I8,
+            (2, true) => Int::I16,
+            (4, true) => Int::I32,
+            (8, true) => Int::I64,
+            // One variant has no tag, so there is nothing at its address.
+            _ => return Ok(None),
+        };
+        let mask = u128::MAX >> (128 - tag.bits());
+        let tags: Vec<_> = (numbers.iter())
+            .map(|&it| Some(i128::from(it) as u128 & mask))
+            .collect();
+        let is_same =
+            |it: &Rc<Layout>| it.size == all[0].size && it.tag == (0, it.size) && it.tags == tags;
+        Ok(all.iter().all(is_same).then_some(tag))
     }
 
     /// Whether Rust's type is `Send`, or else `Sync`.
@@ -931,6 +981,37 @@ pub trait Inspect {
         }
     }
 
+    /// Each lifetime that a value of this type has, or `None` if one has no name, or if the source may have left one out.
+    fn named_lifetimes(&self, surface: &Surface) -> Option<BTreeSet<String>> {
+        let mut found = BTreeSet::new();
+        let mut left = vec![surface];
+        while let Some(it) = left.pop() {
+            let own = match it {
+                Surface::Slice { lifetime, .. }
+                | Surface::Str { lifetime }
+                | Surface::Reference { lifetime, .. } => std::slice::from_ref(lifetime.as_ref()?),
+                Surface::Named {
+                    path, lifetimes, ..
+                } => {
+                    let shape = self.public(path)?;
+                    if !shape.generics.is_empty() || shape.lifetimes.len() != lifetimes.len() {
+                        return None;
+                    }
+                    lifetimes
+                }
+                // It is only for one call.
+                Surface::Callback(_) => return None,
+                _ => &[],
+            };
+            if own.iter().any(|it| interface::is_elided(it)) {
+                return None;
+            }
+            found.extend(own.iter().cloned());
+            left.extend(it.parts());
+        }
+        Some(found)
+    }
+
     fn is_wide(&self, id: Id) -> bool {
         match self.get(id) {
             Type::Int(it) => it.bits() == 128,
@@ -1208,7 +1289,8 @@ impl Inspect for Builder<'_, '_> {
                 .interface
                 .types
                 .get(path)
-                .is_some_and(|it| it.variants.is_some())
+                .and_then(|it| it.variants.as_ref())
+                .is_some_and(|all| all.iter().any(|it| it.form != Form::Unit))
             {
                 return Ok(false);
             }
