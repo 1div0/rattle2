@@ -1,14 +1,14 @@
 
-private class Given<T>(val value: T)
+private class TaskGiven<T>(val value: T)
 
-private class Started(val task: Long, val work: Long)
+private class TaskStarted(val task: Long, val work: Long)
 
 // What a worker made. The coroutine takes it, unless its cancellation came first: then whichever of the two is last drops it.
-private class Answer<T>(private val drop: (T) -> Unit) {
-    private var given: Given<T>? = null
+private class TaskAnswer<T>(private val drop: (T) -> Unit) {
+    private var given: TaskGiven<T>? = null
     private var isAbandoned = false
 
-    fun put(it: Given<T>) {
+    fun put(it: TaskGiven<T>) {
         if (synchronized(this) {
             if (!isAbandoned) given = it
             isAbandoned
@@ -39,10 +39,10 @@ private fun cancel(task: Lifetime) {
 
 // `start` moves the arguments into the work, which `run` has to end once, whatever happens. It gives nothing if the cancellation won.
 // Only this keeps JVM objects, and native code has no reference to any.
-private suspend fun <T> asynchronous(start: () -> Started, run: (Long) -> Given<T>?, drop: (T) -> Unit): T {
+private suspend fun <T> asynchronous(start: () -> TaskStarted, run: (Long) -> TaskGiven<T>?, drop: (T) -> Unit): T {
     // A coroutine that is cancelled already moves nothing.
     currentCoroutineContext().ensureActive()
-    val answer = Answer(drop)
+    val answer = TaskAnswer(drop)
     try {
         suspendCancellableCoroutine<Unit> { waiter ->
             val started = start()

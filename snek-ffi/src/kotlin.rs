@@ -129,11 +129,6 @@ pub fn files(library: &Library) -> Result<Files> {
     };
     for name in [
         "Frame",
-        "Given",
-        "Started",
-        "Answer",
-        "Dispatchers",
-        "EmptyCoroutineContext",
         "Cleanup",
         "ReaderPump",
         "ReaderStep",
@@ -156,6 +151,18 @@ pub fn files(library: &Library) -> Result<Files> {
         "Any",
     ] {
         claim(name.into())?;
+    }
+    // Any other library may have types of these names.
+    if !abi.api.async_functions.is_empty() {
+        for name in [
+            "TaskGiven",
+            "TaskStarted",
+            "TaskAnswer",
+            "Dispatchers",
+            "EmptyCoroutineContext",
+        ] {
+            claim(name.into())?;
+        }
     }
     for i in 0..abi.api.records.len() {
         let t = Type::Record(i);
@@ -579,9 +586,9 @@ impl Kotlin<'_> {
             "    /**\n     * `{0}` on a thread of Dispatchers.Default. It moves its arguments, but not in a coroutine that is cancelled already.\n     \
              * A cancellation resumes the coroutine at once, skips the call if that hasn't begun, and drops what it gives otherwise.\n     */\n    \
              @JvmStatic suspend fun {0}_async({1}): {result} = asynchronous<{result}>({{ call {{\n{setup}        \
-             Native.{2}({3})\n        checkStatus(0)\n        Started(b.getLong({4}), b.getLong({end}))\n    }} }}, {{ work -> call {{\n        \
+             Native.{2}({3})\n        checkStatus(0)\n        TaskStarted(b.getLong({4}), b.getLong({end}))\n    }} }}, {{ work -> call {{\n        \
              b.putLong(8, work)\n        Native.{2}_run(base, base + 8, base + {error_at}, base + {value_at})\n        \
-             if (b.get(0).toInt() != 0) null else Given({answer})\n    }} }}, {{ {drop} }})",
+             if (b.get(0).toInt() != 0) null else TaskGiven({answer})\n    }} }}, {{ {drop} }})",
             method(f),
             fields.join(", "),
             sig.name,
