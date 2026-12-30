@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Measure calls and copies through the native and WebAssembly snek packages.
+# measure.sh
+#
+# Measures the size of the combined WebAssembly package of `snek js` and of each of its crates alone, the size of the native addons, and what
+# calls through both cost. Nothing here fails on a number.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -10,7 +13,7 @@ out=$PWD/.tmp/javascript-measure
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$out"' EXIT
 rm -rf "$out"
 own=$PWD/snek-ffi/javascript
-mkdir -p "$out"/{node,web}/node_modules
+mkdir -p "$out"/{node/node_modules,web}
 
 package() {
 	local to=$out/node/node_modules/$1
@@ -18,13 +21,23 @@ package() {
 	cp -r "$out/made/$1/node" "$to"
 	nix develop .#llvm --command rattle/snek.sh c "$1_node" --name "$1" --node --out "$out/library/$1"
 	cp "$out/library/$1/$1.node" "$to/"
-	rattle/snek.sh js "$1" --out "$out/web/node_modules/$1"
 }
 
+# The package of a crate, or of `ffi`, which has all of them: for speed, and as small as it gets.
+web() {
+	rattle/snek.sh js "$1" --out "$out/web/$1"
+	rattle/snek.sh js "$1" --size --out "$out/web/$1-size"
+}
+
+crates=(ffi moq_wire slab moq_auth moq_mux_core)
 {
 	jobs=()
 	for it in slab moq_wire; do
 		package "$it" &
+		jobs+=($!)
+	done
+	for it in "${crates[@]}"; do
+		web "$it" &
 		jobs+=($!)
 	done
 	for it in "${jobs[@]}"; do wait "$it"; done
@@ -38,7 +51,18 @@ for it in slab moq_wire; do
 	echo "| \`$it\` | $(stat -c %s "$out/node/node_modules/$it/$it.node") |"
 done
 echo
-packages=("$out/node" "$out/web")
-LD_PRELOAD=$out/copies.so node "$own/measure.mjs" count "${packages[@]}" "$out/counter.node"
+echo "| The .wasm of \`snek js\` | Bytes | Gzipped | With \`--size\` | Gzipped |"
+echo "|---|---:|---:|---:|---:|"
+for it in "${crates[@]}"; do
+	row="| \`$it\` |"
+	for wasm in "$out/web/$it/index.wasm" "$out/web/$it-size/index.wasm"; do
+		row+=" $(stat -c %s "$wasm") | $(gzip -9 -c "$wasm" | wc -c) |"
+	done
+	echo "$row"
+done
 echo
-node "$own/measure.mjs" time "${packages[@]}"
+LD_PRELOAD=$out/copies.so node "$own/measure.mjs" count "$out/node" "$out/counter.node"
+echo
+node "$own/measure.mjs" cross "$out/web/ffi"
+echo
+node "$own/measure.mjs" time "$out/node" "$out/web/ffi"

@@ -507,7 +507,7 @@ if (chunk.tag === "Some") send(api.types.Slice_u8.bytes(chunk.fields._0)); // co
 - **A handle belongs to one `load`.** Each worker loads the library itself.
 - **It refuses, by name:** callbacks, arrays, a `&mut` of a plain value, a list to borrow of other than bytes, a borrow within another value, as two functions of `snek-moq` have, a value that borrows another inside an `Option`, a tuple or any other value, one that isn't `Sync` or borrows for two lifetimes, and a call that changes two such values, or changes one and gives a borrow. The package for Node has no `package.json` until [the packager](#packing-a-release) writes one.
 
-`just snek-ffi-javascript-measure` runs the same operations through the native Node addon and the WebAssembly package from `snek js`. It reports copy counts, elapsed CPU time and addon sizes for the current build. These are local measurements, not guarantees.
+`just snek-ffi-javascript-measure` runs the same operations through the native Node addon and the WebAssembly package from `snek js`. It reports the size of the addons and of the combined `.wasm`, how often native code copies a payload, what crosses into and out of WebAssembly, and CPU time for the current build. These are local measurements, not guarantees.
 
 ## Leaf calls
 
