@@ -54,10 +54,20 @@ NUMBERS = """zero one two three four five six seven eight nine ten eleven twelve
 twenty""".split()
 # The counts that a page has to state, each as a pattern with a group per number, and the method of Repo that counts them.
 COUNTS = (
-    ("docs/mir2llvm.md", r"\*\*(\S+) crates and (\S+) \[MIR files\]\([^)]*\) pass on Linux x64 and wasm32, plus (\S+) C bindings\b", "covered"),
-    ("docs/mir2llvm.md", r"^\| `linux-x64` including C bindings \| [\d,]+ \| ([\d,]+) \| ([\d,]+) \|$", "native_exceptions"),
+    (
+        "docs/mir2llvm.md",
+        r"\*\*(\S+) crates and (\S+) \[MIR files\]\([^)]*\) pass on every native target, and (\S+) of those crates and the files on wasm32\.\*\*"
+        r".* The other (\S+) crates are C, CPython and Node-API bindings\b",
+        "covered",
+    ),
+    ("docs/mir2llvm.md", r"\*\*`just ci` validates (\S+) crates and (\S+) files for wasm32\*\*", "covered_wasm32"),
+    ("docs/mir2llvm.md", r"\bin exactly one place\. Of (\S+) crates:$", "placed"),
+    ("docs/mir2llvm.md", r"^\| Covered \| (\S+) \|", "covered_crates"),
+    ("docs/mir2llvm.md", r"^\| `excluded` \| (\S+) \|", "excluded_crates"),
+    ("docs/mir2llvm.md", r"^\| `shadow-exempt` \| (\S+) \|", "shadow_crates"),
+    ("docs/development.md", r"\bacross (\S+) crates and (\S+) MIR fixtures, and [\d,]+ on wasm32 across (\S+) of those crates\b", "validated"),
+    ("docs/mir2llvm.md", r"^\| `linux-x64` including C bindings\b[^|]* \| [\d,]+ \| ([\d,]+) \| ([\d,]+) \|$", "native_exceptions"),
     ("docs/mir2llvm.md", r"^\| `wasm32` including web wrappers \| [\d,]+ \| ([\d,]+) \| ([\d,]+) \|$", "wasm32_exceptions"),
-    ("docs/testing.md", r"`calls` in a crate's `snek\.toml` turns this on, for (\S+) crates\b", "recorded"),
 )
 LINK = re.compile(r"(?<!!)\]\(([^()\s]+(?:\([^()\s]*\))?[^()\s]*)\)")
 
@@ -152,7 +162,10 @@ class Repo:
         root_manifest = tomllib.loads(self.text("snek.toml")) if "snek.toml" in self.files else {}
         self.root_externals = set(root_manifest.get("external", {}))
         self.skipped = root_manifest.get("skipped", [])
+        # The crates and files of MIR that mir2llvm-tv covers. The other two lists have the crates that it doesn't validate.
         self.coverage = tomllib.loads(self.text(COVERAGE)) if COVERAGE in self.files else {}
+        self.excluded = self.coverage.pop("excluded", {})
+        self.shadow = self.coverage.pop("shadow-exempt", [])
         # What each `**Proven**` row says: where, about which crates, and with which axioms.
         self.claims = []
         for file in sorted(self.files):
@@ -409,10 +422,37 @@ class Repo:
                     self.errors.append(f"{page}:{at}: `**Validated**` of {it}, which {COVERAGE} doesn't have")
 
     def covered(self):
-        """How many crates, files of MIR and C bindings mir2llvm-tv covers."""
-        bindings = {it for it, entry in self.coverage.items() if entry.get("c")}
-        files = {it for it in self.coverage if it.endswith(".mir")}
-        return len(self.coverage.keys() - bindings - files), len(files), len(bindings)
+        """How many crates and files of MIR mir2llvm-tv covers, how many of those crates on wasm32, and how many are C bindings."""
+        crates = {it: entry for it, entry in self.coverage.items() if not it.endswith(".mir")}
+        bindings = {it for it, entry in crates.items() if entry.get("c")}
+        wasm32 = [it for it, entry in crates.items() if it not in bindings and not self.untranslated_on_wasm32(it, entry)]
+        return len(crates), len(self.coverage) - len(crates), len(wasm32), len(bindings)
+
+    def untranslated_on_wasm32(self, folder, entry):
+        """Whether no export of a crate has LLVM there, so that nothing of it is validated."""
+        manifest = self.manifests.get(str(Path(folder).relative_to("rattle")), {})
+        exports = {export for it in ("rs", "js") for export in manifest.get(it, {}).get("exports", [])}
+        return bool(exports) and exports <= set(entry.get("wasm32", {}).get("untranslated", []))
+
+    def covered_wasm32(self):
+        _, files, wasm32, _ = self.covered()
+        return wasm32, files
+
+    def validated(self):
+        return self.covered()[:3]
+
+    def covered_crates(self):
+        return self.covered()[:1]
+
+    def excluded_crates(self):
+        return (len(self.excluded),)
+
+    def shadow_crates(self):
+        return (len(self.shadow),)
+
+    def placed(self):
+        """How many crates the coverage file has, in whichever place."""
+        return (self.covered()[0] + len(self.excluded) + len(self.shadow),)
 
     def native_exceptions(self):
         """How many items it has as unreached, and how many exports as untranslated."""
@@ -420,10 +460,6 @@ class Repo:
 
     def wasm32_exceptions(self):
         return tuple(sum(len(it.get("wasm32", {}).get(key, [])) for it in self.coverage.values()) for key in ("unreached", "untranslated"))
-
-    def recorded(self):
-        """How many crates have `calls`, in whichever section."""
-        return (sum(any("calls" in it for it in manifest.values() if isinstance(it, dict)) for manifest in self.manifests.values()),)
 
     def check_counts(self):
         for page, pattern, count in COUNTS:

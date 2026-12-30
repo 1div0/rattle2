@@ -49,6 +49,7 @@ fn checkout() -> (TempDir, PathBuf) {
         ("mir2rs/src/lib.rs", ""),
         ("rattle-ir/src/proof.rs", ""),
         ("rattle-lower/src/library.rs", ""),
+        ("snek-manifest/src/lib.rs", ""),
         ("rattle/low/snek.toml", "[rs]\nexports = []\n"),
         ("rattle/low/mir/calls.txt", "1"),
         ("README.md", ""),
@@ -92,6 +93,7 @@ fn embedded_rattle_paths(root: &Path) -> BTreeSet<String> {
         "mir2rs-rt",
         "rattle-ir",
         "rattle-lower",
+        "snek-manifest",
         "record",
         "snek",
     ] {
@@ -222,6 +224,7 @@ fn all_that_a_test_depends_on_is_in_its_key() {
         "generated/low/src/lib.rs",
         "generated/build.rs",
         "rattle-lower/src/library.rs",
+        "snek-manifest/src/lib.rs",
         "rattle/low/mir/calls.txt",
     ] {
         fs::write(root.join(file), "// changed").unwrap();
@@ -414,7 +417,7 @@ fn the_text_of_what_decides_is_in_each_key() {
         }
     }
     let mut all = vec![
-        "digest.rs".to_owned(),
+        "../../snek-manifest/src/digest.rs".to_owned(),
         "testing.rs".to_owned(),
         "tester.rs".to_owned(),
         "unix.rs".to_owned(),
@@ -518,7 +521,16 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
     assert_eq!(run_snek, ["crates"]);
     // These build or translate all programs.
     read_all_mir.sort_unstable();
-    assert_eq!(read_all_mir, ["clippy", "crates", "emit"]);
+    assert_eq!(
+        read_all_mir,
+        [
+            "clippy",
+            "crates",
+            "emit",
+            "mir2llvm-tv",
+            "mir2llvm-tv-heavy"
+        ]
+    );
     // So do these, or they run `snek`, which reads the manifest of every crate, or look for each crate that has a lock.
     read_all_manifests.sort_unstable();
     let expected = [
@@ -528,6 +540,8 @@ fn the_passes_of_quest_toml_name_what_they_depend_on() {
         "ffi",
         "ffi-release-consume",
         "ffi-release-reproduce",
+        "mir2llvm-tv",
+        "mir2llvm-tv-heavy",
         "plans-standing",
         "snek-ffi",
         "snek-ffi-c",

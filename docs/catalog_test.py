@@ -271,6 +271,10 @@ class Catalog(unittest.TestCase):
         self.refuses(tool("| It is the same | **Validated** for `low` |"), "rattle/deep/low")
         self.refuses(tool("| It is the same | **SMT-validated** from [MIR](../other.mir) |"), "other.mir", "doesn't have")
         self.refuses(tool("| `a` is the same | **Validated** |", coverage=""), "rattle/a,")
+        # The lists of what isn't validated cover nothing.
+        for unvalidated in ('shadow-exempt = ["rattle/deep/low"]\n["rattle/a"]\n', '["rattle/a"]\n[excluded]\n"rattle/deep/low" = "no rule"\n'):
+            self.assertEqual(self.run_on(tool("| `a` is the same | **Validated** |", unvalidated))[0], "")
+            self.refuses(tool("| `low` is the same | **Validated** |", unvalidated), "rattle/deep/low", "doesn't have")
         # One in a crate's own page that names none is about that crate.
         own = self.page(ROW + "\n| It is the same | **Validated** |")
         self.assertEqual(self.run_on(own | {catalog.COVERAGE: '["rattle/a"]\n'})[0], "")
@@ -278,28 +282,45 @@ class Catalog(unittest.TestCase):
 
     def test_stale_counts(self):
         coverage = (
+            'shadow-exempt = ["rattle/f", "rattle/g", "rattle/h"]\n[excluded]\n"rattle/d" = "no rule"\n"rattle/e" = "no rule"\n'
             '["it.mir"]\n["rattle/c"]\nc = true\n["rattle/a"]\nunreached = ["x", "y"]\nuntranslated = ["z"]\n'
-            '["rattle/a".wasm32]\nunreached = ["x"]\n["rattle/deep/low"]\n'
+            '["rattle/a".wasm32]\nunreached = ["x"]\nuntranslated = ["a::one"]\n["rattle/deep/low"]\n'
+            '["rattle/deep/low".wasm32]\nuntranslated = ["low::one", "low::two"]\n'
         )
-        page = (
-            "# LLVM\n\n**Two crates and one [MIR files](/docs) pass on Linux x64 and wasm32, plus 1 C bindings on native targets.**\n\n"
-            "| `linux-x64` including C bindings | 1,234 | 2 | 1 |\n| `wasm32` including web wrappers | 1,234 | 1 | 0 |\n"
+        llvm = (
+            "# LLVM\n\n**Three crates and one [MIR files](/docs) pass on every native target, and 1 of those crates and the files on wasm32.** "
+            "`low` isn't there. The other 1 crates are C, CPython and Node-API bindings.\n\n"
+            "| `linux-x64` including C bindings, and the same elsewhere | 1,234 | 2 | 1 |\n| `wasm32` including web wrappers | 1,234 | 1 | 3 |\n\n"
+            "Each is in exactly one place. Of 8 crates:\n\n| Covered | 3 | a |\n| `excluded` | 2 | b |\n| `shadow-exempt` | 3 | c |\n\n"
+            "**`just ci` validates 1 crates and one files for wasm32**\n"
         )
+        development = "# Development\n\nIt validates 9 items across 3 crates and one MIR fixtures, and 8 on wasm32 across 1 of those crates.\n"
+        page = llvm + development
 
         def given(old="", new=""):
             self.assertIn(old, page)
-            return {catalog.COVERAGE: coverage, "docs/mir2llvm.md": page.replace(old, new)}
+            return {
+                catalog.COVERAGE: coverage,
+                "docs/mir2llvm.md": llvm.replace(old, new),
+                "docs/development.md": development.replace(old, new),
+                "rattle/a/snek.toml": '[rs]\nexports = ["a::one", "a::two"]\n',
+                "rattle/deep/low/snek.toml": '[rs]\nexports = ["low::one", "low::two"]\n',
+            }
 
         self.assertEqual(self.run_on(given())[0], "")
-        self.refuses(given("Two crates", "Three crates"), "docs/mir2llvm.md:3", "Three, one, 1", "2, 1, 1")
-        self.refuses(given("Two crates", "Many crates"), "docs/mir2llvm.md:3", "Many")
+        self.refuses(given("Three crates", "Two crates"), "docs/mir2llvm.md:3", "Two, one, 1, 1", "3, 1, 1, 1")
+        self.refuses(given("Three crates", "Many crates"), "docs/mir2llvm.md:3", "Many")
+        self.refuses(given("and 1 of those crates and", "and 2 of those crates and"), "docs/mir2llvm.md:3", "Three, one, 2, 1")
+        self.refuses(given("The other 1", "The other 2"), "docs/mir2llvm.md:3", "Three, one, 1, 2")
         self.refuses(given("| 2 | 1 |", "| 2 | 2 |"), "docs/mir2llvm.md:5", "native_exceptions")
-        self.refuses(given("| 1 | 0 |", "| 0 | 0 |"), "docs/mir2llvm.md:6", "wasm32_exceptions")
-        self.refuses(given("Two crates", "Two things"), "doesn't state its covered counts")
-        said = "# Tests\n\n`calls` in a crate's `snek.toml` turns this on, for {} crates so far.\n"
-        calls = {"rattle/a/snek.toml": '[rs]\ncalls = "a::recorded"\n'}
-        self.assertEqual(self.run_on(calls | {"docs/testing.md": said.format("one")})[0], "")
-        self.refuses(calls | {"docs/testing.md": said.format("16")}, "docs/testing.md:3", "says 16")
+        self.refuses(given("| 1 | 3 |", "| 0 | 3 |"), "docs/mir2llvm.md:6", "wasm32_exceptions")
+        self.refuses(given("Of 8 crates", "Of 7 crates"), "docs/mir2llvm.md:8", "placed")
+        self.refuses(given("| Covered | 3 |", "| Covered | 4 |"), "docs/mir2llvm.md:10", "covered_crates")
+        self.refuses(given("| `excluded` | 2 |", "| `excluded` | 3 |"), "docs/mir2llvm.md:11", "excluded_crates")
+        self.refuses(given("| `shadow-exempt` | 3 |", "| `shadow-exempt` | 2 |"), "docs/mir2llvm.md:12", "shadow_crates")
+        self.refuses(given("validates 1 crates", "validates 2 crates"), "docs/mir2llvm.md:14", "covered_wasm32")
+        self.refuses(given("across 1 of", "across 2 of"), "docs/development.md:3", "validated")
+        self.refuses(given("Three crates", "Three things"), "doesn't state its covered counts")
 
     def test_numbers(self):
         self.assertEqual([catalog.number(it) for it in ("0", "56,586", "Sixteen", "twenty", "5,65", "some")], [0, 56586, 16, 20, None, None])
