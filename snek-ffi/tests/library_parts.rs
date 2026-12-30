@@ -242,6 +242,77 @@ exports = ["kept::cases::impl-Page::push"]
     assert_eq!(clause("panic_slab_Cache_new"), '⊥');
 }
 
+/// A crate's calls that a task can run are the library's, but for those that it doesn't export.
+#[test]
+fn listed_async_functions_that_the_library_exports() {
+    let fixture = Fixture::new();
+    fixture.crate_from("lent", "lent", "");
+    let folder = fixture.library(
+        r#"
+name = "tasks"
+[[crates]]
+crate = "lent"
+exports = ["lent::cases::taken"]
+"#,
+    );
+    let library = read(&folder, Caller::C).expect("a library");
+    let paths: Vec<_> = (library.api.async_functions.iter())
+        .map(|it| it.function.path.join("::"))
+        .collect();
+    assert_eq!(paths, ["tasks::lent::taken"]);
+
+    // One that the crate itself doesn't have is a mistake.
+    let manifest = fixture.root.path().join("rattle/lent/snek.toml");
+    let text = fs::read_to_string(&manifest).expect("a manifest");
+    let text = text.replace(
+        "async-functions = [",
+        "async-functions = [\"lent::cases::takn\", ",
+    );
+    fs::write(manifest, text).expect("a manifest");
+    let error = read(&folder, Caller::C).err().expect("a refusal");
+    assert!(
+        error.contains("no export at `lent::cases::takn`"),
+        "{error}"
+    );
+}
+
+/// Only the crate of an async function has to be free of panics, not all others of its library.
+#[test]
+fn async_functions_of_a_crate_that_may_panic_are_refused() {
+    let fixture = Fixture::new();
+    fixture.crate_from("lent", "lent", "");
+    fixture.crate_from("slab", "slab", "");
+    let folder = fixture.library(
+        r#"
+name = "tasks"
+[[crates]]
+crate = "lent"
+exports = ["lent::cases::taken"]
+[[crates]]
+crate = "slab"
+"#,
+    );
+    let panics = |name: &str| {
+        let manifest = fixture.root.path().join(format!("rattle/{name}/snek.toml"));
+        let text = fs::read_to_string(&manifest).expect("a manifest");
+        let text = match text.contains("[ffi]\n") {
+            true => text.replace("[ffi]\n", "[ffi]\nmay-panic = true\n"),
+            false => text + "\n[ffi]\nmay-panic = true\n",
+        };
+        fs::write(manifest, text).expect("a manifest");
+    };
+    panics("slab");
+    let library = read(&folder, Caller::C).expect("a library");
+    assert_eq!(library.api.async_functions.len(), 1);
+    assert!(!library.api.may_panic.is_empty());
+    panics("lent");
+    let error = read(&folder, Caller::C).err().expect("a refusal");
+    assert!(
+        error.contains("async function `tasks::lent::taken`: its crate may panic"),
+        "{error}"
+    );
+}
+
 #[test]
 fn single_crate_unknown_parts_still_refuses() {
     let fixture = Fixture::new();
