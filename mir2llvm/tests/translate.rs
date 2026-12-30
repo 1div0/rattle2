@@ -1638,7 +1638,12 @@ fn nothing_runs_a_model_only_crate() {
             model_only,
             ..Default::default()
         };
-        mir2llvm::translate(&program, &request, &Default::default()).map(|_| ())
+        mir2llvm::translate(
+            &program,
+            &request,
+            NativeOptions::new(NativeTarget::LinuxX64),
+        )
+        .map(|_| ())
     };
     assert_eq!(with(&["e".to_owned()]), Ok(()));
     let error = with(&["d".to_owned()]).expect_err("a model");

@@ -17,7 +17,6 @@ use rattle_ir::marks;
 use rattle_ir::syntax::Inline;
 use rattle_ir::types::{Id, Result, Types};
 use rattle_lower::mono::{FuncKind, Item, MonoProgram, MonoSignature, VTableId};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -104,15 +103,9 @@ fn tag(request: &Request, main: Option<&str>) -> String {
     let bound = request.binding.iter().flat_map(|it| it.exports.values());
     let exports = request.exports.iter().map(|it| symbol(it));
     let names: BTreeSet<String> = exports.chain(bound.cloned()).collect();
-    let mut hash = Sha256::new();
-    for name in main.into_iter().chain(names.iter().map(String::as_str)) {
-        // No name of C's or path has it.
-        hash.update(name.as_bytes());
-        hash.update([0]);
-    }
-    let hash = hash.finalize();
-    let digits: String = hash[..8].iter().map(|it| format!("{it:02x}")).collect();
-    format!("p{digits}.")
+    let parts: Vec<String> = main.map(String::from).into_iter().chain(names).collect();
+    let hash = rattle_ir::proof::hash_of_parts(&parts);
+    format!("p{}.", &hash[..16])
 }
 
 /// Writes this many modules. The first has the functions that C calls. A unit can be empty.
