@@ -173,7 +173,13 @@ fn check() -> Result<()> {
     jobs.retain(|it| seen.insert(it.name.clone()));
     // The last crates are the largest. What takes longest starts first, so that no lane waits for it at the end.
     jobs.reverse();
-    run_all(&folder, jobs)
+    run_all(&folder, jobs)?;
+    // Platform builds and failed runs keep their artifacts for inspection.
+    let variants = folder.join("variants");
+    if std::env::var("KEEP").as_deref() != Ok("1") && variants.is_dir() {
+        std::fs::remove_dir_all(&variants).map_err(|it| format!("{}: {it}", variants.display()))?;
+    }
+    Ok(())
 }
 
 /// Makes the programs for the systems with these names, such as `windows-x64@HOST:/d/src` for one that another host runs in a folder
@@ -348,7 +354,8 @@ fn run_all(folder: &Path, jobs: Vec<Job>) -> Result<()> {
     let count = jobs.len();
     let next = Mutex::new(jobs.into_iter());
     let failed = Mutex::new(Vec::new());
-    let lanes = std::thread::available_parallelism().map_or(2, |it| (it.get() / 2).clamp(2, 24));
+    let default = std::thread::available_parallelism().map_or(2, |it| (it.get() / 2).clamp(2, 24));
+    let lanes = test_workers(default).min(count.max(1));
     std::thread::scope(|scope| {
         for _ in 0..lanes {
             scope.spawn(|| {
@@ -374,6 +381,23 @@ fn run_all(folder: &Path, jobs: Vec<Job>) -> Result<()> {
         true => Ok(()),
         false => Err(format!("failed: {}", failed.join(", "))),
     }
+}
+
+fn test_workers(default: usize) -> usize {
+    let value = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .and_then(|it| it.parse::<usize>().ok())
+            .filter(|it| *it > 0)
+    };
+    if let Some(jobs) = value("SNEK_JOBS") {
+        return jobs;
+    }
+    ["QUEST_WORKERS", "CARGO_BUILD_JOBS"]
+        .into_iter()
+        .filter_map(value)
+        .fold(default, usize::min)
+        .max(1)
 }
 
 /// Makes a variant and runs the crate's tests with it.
@@ -421,6 +445,10 @@ fn gate<'t>(replays: &'t [Replay], runtimes: &'t Runtimes) -> Vec<Job<'t>> {
     jobs.push(Job {
         name: "helpers".into(),
         run: Box::new(helpers),
+    });
+    jobs.push(Job {
+        name: "shifts".into(),
+        run: Box::new(shifts),
     });
     for variant in [
         tested(),
@@ -742,13 +770,13 @@ fn library(
     changes: impl Fn(&mut Foreign),
 ) -> Result<(Built, Interface, Foreign)> {
     let options = &variant.options;
-    let (mut module, interface, foreign) = bound(own, options, changes)?;
+    let (mut module, package, foreign) = bound(own, options, changes)?;
     let tables = foreign.python.as_ref().map(|tables| {
         tables.add(
             &mut module,
             options.target,
             &foreign.binding,
-            &interface,
+            &package,
             &foreign.host,
             Abi::Abi3,
         )
@@ -771,7 +799,7 @@ fn library(
         library.extend(entry?);
     }
     let built = library.build(options, folder)?;
-    Ok((built, interface, foreign))
+    Ok((built, package.interface, foreign))
 }
 
 /// The checkout that a crate's folder in rattle/ is in.
@@ -784,7 +812,7 @@ fn bound(
     own: &Path,
     options: &Options,
     changes: impl Fn(&mut Foreign),
-) -> Result<(Module, Interface, Foreign)> {
+) -> Result<(Module, Package, Foreign)> {
     let mut foreign = kit::foreign(own)?;
     let Package { program, interface } = proof::package(own)?;
     library::check_axioms(own, &foreign.binding, &interface)?;
@@ -795,7 +823,7 @@ fn bound(
         ..Request::default()
     };
     let module = mir2llvm::translate(&program, &request, options)?;
-    Ok((module, interface, foreign))
+    Ok((module, Package { program, interface }, foreign))
 }
 
 /// CPython loads the library of `cpython_bytes` and makes the recorded calls again. What that calls is CPython's own.
@@ -908,11 +936,11 @@ fn declared(names: &BTreeSet<String>, folder: &Path) -> Result<BTreeMap<String, 
 /// The module of `boundary_py`, which calls every import of an extension, as it is before and after its tables.
 fn tables(root: &Path, options: &Options, abi: Abi) -> Result<(String, Module, Entry)> {
     let own = root.join("rattle/boundary_py");
-    let (mut module, interface, foreign) = bound(&own, options, |_| ())?;
+    let (mut module, package, foreign) = bound(&own, options, |_| ())?;
     let before = module.text.clone();
     let tables = foreign.python.ok_or("no tables")?;
     let (target, binding) = (options.target, &foreign.binding);
-    let entry = tables.add(&mut module, target, binding, &interface, &foreign.host, abi)?;
+    let entry = tables.add(&mut module, target, binding, &package, &foreign.host, abi)?;
     Ok((before, module, entry))
 }
 
@@ -1337,7 +1365,13 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
         has_debug,
         ..Options::default()
     };
-    let exports = ["small::exclusive", "small::steps", "small::through"].map(String::from);
+    let exports = [
+        "small::exclusive",
+        "small::saturated",
+        "small::steps",
+        "small::through",
+    ]
+    .map(String::from);
     // The table that this function gets last has it written twice, and with debug information its parameters too.
     let steps = Written {
         file: "small.rt".into(),
@@ -1359,11 +1393,16 @@ fn small(folder: &Path, has_debug: bool, runtimes: &Runtimes) -> Result<()> {
     std::fs::write(&module, text).map_err(|it| it.to_string())?;
     let (source, program) = (folder.join("small.c"), folder.join("small"));
     std::fs::write(&source, include_str!("small.c")).map_err(|it| it.to_string())?;
-    let mut clang = tools::clang(options.target);
-    clang.arg(&source).arg(tools::object(&module, 3, &options)?);
-    clang.arg(runtimes.get(options.target, false)?);
-    tools::run(clang.arg("-o").arg(&program))?;
-    tools::run(&mut Command::new(&program)).map(|_| ())
+    for level in [0, 3] {
+        let mut clang = tools::clang(options.target);
+        clang
+            .arg(&source)
+            .arg(tools::object(&module, level, &options)?);
+        clang.arg(runtimes.get(options.target, false)?);
+        tools::run(clang.arg("-o").arg(&program))?;
+        tools::run(&mut Command::new(&program))?;
+    }
+    Ok(())
 }
 
 /// Has this do something with what C can call of `stops.mir`.
@@ -1559,6 +1598,50 @@ fn shuffles(folder: &Path) -> Result<String> {
         let module = folder.join(format!("module{index}.ll"));
         std::fs::write(&module, text).map_err(|it| it.to_string())?;
         tools::object(&module, 3, &options)?;
+    }
+    Ok(" (only compiled)".into())
+}
+
+/// No target's shifts of 128 bits call a function, which would be the host's `libgcc` or nobody's.
+fn shifts(folder: &Path) -> Result<String> {
+    std::fs::create_dir_all(folder).map_err(|it| it.to_string())?;
+    let mut mir = String::new();
+    let mut exports = Vec::new();
+    for (name, ty, operator) in [
+        ("shl", "u128", "shl"),
+        ("lshr", "u128", "shr"),
+        ("ashr", "i128", "shr"),
+    ] {
+        mir += &format!(
+            "fn t::{name}(_0: {ty}, _1: u32) -> {ty} {{ let _2: {ty} _2 = {operator}.wrapping {ty} _0, _1 return _2 }}\n"
+        );
+        exports.push(format!("t::{name}"));
+    }
+    let request = Request {
+        exports: &exports,
+        ..Request::default()
+    };
+    for target in Target::ALL {
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let text = kit::translate(&mir, &request, &options)?;
+        for it in [" = shl i128 ", " = lshr i128 ", " = ashr i128 "] {
+            if !text.contains(it) {
+                return Err(format!("no `{it}` for {}: {text}", target.name()));
+            }
+        }
+        for level in [0, 3] {
+            let module = tools::save(folder.join(format!("{}-{level}.ll", target.name())), &text)?;
+            let object = tools::object(&module, level, &options)?;
+            let mut nm = Command::new("llvm-nm");
+            nm.args(["--undefined-only", "--format=just-symbols"]);
+            let called = tools::run(nm.arg(&object))?;
+            if !called.trim().is_empty() {
+                return Err(format!("{} calls {called}", module.display()));
+            }
+        }
     }
     Ok(" (only compiled)".into())
 }

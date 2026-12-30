@@ -255,6 +255,8 @@ impl Found {
 pub fn run(it: &Lookup) -> Result<ExitCode> {
     let manifest = Repo::find()?.manifest()?;
     let pins = Repo::pins(manifest.root(), &caches()?)?;
+    let store = crate::Store::open(&crate::cache()?, std::time::SystemTime::now())?;
+    store.toolchain(&pins.commit)?;
     ensure!(
         toolchain::is_here(&pins),
         "the pinned Rattle isn't here; run `snek toolchain`"

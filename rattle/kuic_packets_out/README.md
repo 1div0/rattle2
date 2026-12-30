@@ -3,7 +3,7 @@
 <!-- proven -->
 | Claim | How we know |
 |---|---|
-| [What a QUIC path sends](#quic-sending) fits the MTU, goes in flight beyond the congestion window only by a name that says why, and is at most 3 times what came from an address that isn't validated | **Proven** by Rattle, about its MIR, for each call. [A script](#quic-sending) reads the datagrams, but nothing compares them with `kuic` yet |
+| [What a QUIC path sends](#quic-sending) fits the MTU, goes in flight beyond the congestion window only by a name that says why, and is at most 3 times what came from an address that isn't validated | **Proven** by Rattle, about its MIR, for each call. Datagrams are **tested** by [scripts](#quic-sending) and against `kuic` in [the connection](../kuic_connection/README.md#a-connection-for-rust) |
 <!-- /proven -->
 
 Two crates make the datagrams of a path, at [`db25a88`](https://github.com/moq-dev/moq/tree/db25a8857684861cefd2bdd681d4ec310fd9c46d/rs/kuic):

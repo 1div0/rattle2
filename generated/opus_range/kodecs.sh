@@ -9,6 +9,8 @@ cd "$(dirname "$0")/../.."
 commit=$(rattle/snek.sh pins kodecs.syntax)
 mode=${1:-}
 root=$PWD
+# pins validated the override or built snek. Resolve its path before entering the copy.
+snek_bin=$(realpath "${SNEK_BIN:-${CARGO_TARGET_DIR:-$root/.tmp/targets}/snek-core/debug/snek}")
 # Each mode has a copy of its own, so they can run at once.
 case $mode in
 debug | release | asan | sim) copy=$root/.tmp/kodecs-range/$mode ;;
@@ -47,7 +49,7 @@ debug | release)
 asan)
 	nix develop --command just fetch-tests
 	# It was built above, and that shell may have another Rust.
-	nix develop --command "${CARGO_TARGET_DIR:-$root/target}/debug/snek" test --target asan -- test --locked -p kodecs-opus -p kodecs-opus-harness --tests
+	nix develop --command "$snek_bin" test --target asan -- test --locked -p kodecs-opus -p kodecs-opus-harness --tests
 	;;
 sim)
 	printf 'kodecs-opus-harness/benches/opus.rs::%s\n' 'decode[kodecs-opus/celt-fb-stereo]' \

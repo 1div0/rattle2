@@ -26,7 +26,7 @@ build() {
 	mkdir -p "$made"
 	rattle/snek.sh ffi "$given" --lang python --check --out "$made" >/dev/null
 	package=$made/python/$name
-	nix develop .#llvm --command rattle/snek.sh c "${name}_py" --python "$abi" "${flags[@]}" --out "$made/library" >"$made/log" 2>&1 || {
+	nix/with-llvm.sh rattle/snek.sh c "${name}_py" --python "$abi" "${flags[@]}" --out "$made/library" >"$made/log" 2>&1 || {
 		cat "$made/log" >&2
 		return 1
 	}

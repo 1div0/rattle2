@@ -15,6 +15,7 @@ fn outcome(crate_name: &str, printed: &str, is_narrow: bool) -> Outcome {
     };
     Outcome {
         ok: false,
+        dependencies: Default::default(),
         is_narrow,
         ran: vec!["it.trial".to_owned()],
         reused: 0,

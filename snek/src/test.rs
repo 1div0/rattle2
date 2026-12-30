@@ -1,5 +1,39 @@
 use super::*;
 
+#[test]
+fn raw_output_keeps_success_notes() {
+    let outcome = Outcome {
+        ok: true,
+        dependencies: checked::Dependencies::default(),
+        is_narrow: false,
+        ran: Vec::new(),
+        reused: 0,
+        crates: Vec::new(),
+        failures: Vec::new(),
+        notes: vec![Note {
+            step: "b.executable".to_owned(),
+            text: "declined b::hot\n".to_owned(),
+        }],
+        wrote: Vec::new(),
+        deleted: Vec::new(),
+        differs: Vec::new(),
+        outdated: BTreeSet::new(),
+    };
+    assert_eq!(raw_text(&outcome), "declined b::hot\n");
+}
+
+#[test]
+fn o3_diagnostics_conflict_with_foreign_modes() {
+    for words in [
+        "snek prove --o3 --notes --foreign a",
+        "snek prove --o3 --no-fallback --foreign a",
+        "snek prove --o3 --notes --image image a",
+        "snek prove --o3 --no-fallback --image image a",
+    ] {
+        assert!(Cli::try_parse_from(words.split(' ')).is_err(), "{words}");
+    }
+}
+
 fn parse(words: &str) -> Cli {
     Cli::try_parse_from(words.split(' ')).unwrap()
 }
@@ -171,7 +205,7 @@ stack = 4096
         lines: Mirs::new(&caches.join("snek"), mir::Kind::Lines),
         logic: Logic::default(),
         tools: Tools::default(),
-        out: repo.root.join(".tmp/proofs"),
+        out: None,
         seen: repo.seen(),
         repo,
         store,
@@ -184,13 +218,20 @@ stack = 4096
             image_tools: sandbox.image_tools_digest(),
             sandbox: sandbox.digest(),
         },
+        budget: drive::BUDGET,
         sandbox,
         hosted: Some(hosted_llvm::Builder::of_arm64(caches.join("hosted"))),
     };
     let mode = Mode::Prove { executable: None };
     let noted = |chains: &[Chain]| -> Result<Vec<String>> {
         // No step can run, as what a run says of its crates doesn't need one.
-        let (outcome, _) = host.run(chains, &mode, Policy::OnlyLook, Answers::Skip)?;
+        let (outcome, _) = host.run(
+            chains,
+            &mode,
+            Policy::OnlyLook,
+            Answers::Skip,
+            O3Options::default(),
+        )?;
         let notes = outcome.notes.into_iter();
         Ok(notes
             .filter(|it| it.text.starts_with("its axioms aren't checked here"))

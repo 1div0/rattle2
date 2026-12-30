@@ -6,16 +6,18 @@
 //! `--musl ROOT` links a static executable that needs no library or loader of the host. ROOT is a folder with musl's `include` and
 //! `lib`, with `lib/libclang_rt.builtins.a`, and with `lib/malloc.o`, an allocator, as `MIR2LLVM_MUSL` in that shell.
 
-use mir2llvm::{Facts, Options, Target, hosted, tools};
+use mir2llvm::hosted::Allocator;
+use mir2llvm::{Facts, Lto, Options, Target, hosted, tools};
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let mut args = args.as_slice();
-    let (mut plain, mut level, mut musl) = (false, 2, None);
+    let (mut plain, mut level, mut musl, mut lto_name, mut allocator_name) =
+        (false, 2, None, None, None);
     let mut options = Options {
         target: Target::host().ok_or("unsupported host")?,
         ..Options::default()
@@ -48,6 +50,14 @@ fn main() -> Result<(), String> {
             "--musl" => musl = Some(Path::new(value)),
             "--cpu" => options.cpu = word.into(),
             "--level" => level = word.parse().map_err(|_| "a level is from 0 to 3")?,
+            "--lto" => {
+                lto_name = Some(match word {
+                    "none" => Lto::None,
+                    "thin" => Lto::Thin,
+                    _ => return Err(format!("there is no LTO mode `{word}`")),
+                });
+            }
+            "--allocator" => allocator_name = Some(word),
             "--facts" => {
                 options.facts = match word {
                     "all" => Facts::ALL,
@@ -60,13 +70,22 @@ fn main() -> Result<(), String> {
     }
     let sanitized = options.is_sanitized;
     let [source, entry, count, output, libraries @ ..] = args else {
-        return Err("usage: hosted [--asan] [--program] [--musl ROOT] [--cpu NAME] [--level 0-3] [--facts all|none] PROGRAM.json CRATE::main UNITS OUTPUT [LIBRARY...]".into());
+        return Err("usage: hosted [--asan] [--program] [--musl ROOT] [--allocator system|mimalloc[:OBJECT]|heap[:OBJECT]] [--lto none|thin] [--cpu NAME] [--level 0-3] [--facts all|none] PROGRAM.json CRATE::main UNITS OUTPUT [LIBRARY...]".into());
     };
     let entry = entry.to_str().ok_or("invalid function name")?;
     let count: NonZeroUsize = count
         .to_str()
         .and_then(|it| it.parse().ok())
         .ok_or("expected a positive number of units")?;
+    let lto = lto_name.unwrap_or(if level >= 2 && count.get() > 1 && !sanitized {
+        Lto::Thin
+    } else {
+        Lto::None
+    });
+    let allocator = parse_allocator(allocator_name, musl)?;
+    if sanitized && allocator != Allocator::System {
+        return Err("a custom allocator cannot be combined with --asan".into());
+    }
     let jobs = std::thread::available_parallelism().map_err(|it| it.to_string())?;
     let bytes = std::fs::read(source).map_err(|it| format!("{source:?}: {it}"))?;
     let program = if plain {
@@ -79,7 +98,8 @@ fn main() -> Result<(), String> {
     let folder = tempfile::tempdir().map_err(|it| it.to_string())?;
     let folder = folder.path();
     eprintln!("Compiling {entry} with up to {jobs} LLVM jobs");
-    let objects = hosted::objects(&units, folder, level, &options, jobs, Duration::MAX)?;
+    let objects =
+        hosted::objects_with_lto(&units, folder, level, &options, jobs, Duration::MAX, lto)?;
     let hosted = tools::save(folder.join("hosted.c"), hosted::RUNTIME)?;
     if let Some(root) = musl {
         if sanitized || options.target.is_apple() {
@@ -87,8 +107,9 @@ fn main() -> Result<(), String> {
         }
         let mut link = static_link(root, &options);
         link.args(objects).arg(hosted).args(libraries);
-        // Before `libc.a`, whose own `malloc` is then left out.
-        link.arg(root.join("lib/malloc.o"));
+        if let Some(object) = allocator.object_path() {
+            link.arg(object);
+        }
         // Its own `libc.a` has the threads and the math too.
         link.arg(root.join("lib/libc.a"));
         link.arg(root.join("lib/libclang_rt.builtins.a"));
@@ -105,9 +126,49 @@ fn main() -> Result<(), String> {
         link.args(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]);
     }
     link.args(objects).arg(hosted).args(libraries);
+    if let Some(object) = allocator.object_path() {
+        link.arg(object);
+    }
     link.args(["-lm", "-o"]).arg(Path::new(output));
     tools::run_within(&mut link, Duration::MAX)?;
     Ok(())
+}
+
+/// Resolves an explicit standalone allocator choice. Bare `mimalloc` and
+/// `heap` names use the corresponding environment variable, or the mimalloc
+/// object supplied by `--musl`.
+fn parse_allocator(name: Option<&str>, musl: Option<&Path>) -> Result<Allocator, String> {
+    let Some(name) = name else {
+        return Ok(match musl {
+            Some(root) => Allocator::Mimalloc(root.join("lib/malloc.o")),
+            None => Allocator::System,
+        });
+    };
+    if name == "system" {
+        return Ok(Allocator::System);
+    }
+    let separator = name.find([':', '=']);
+    let (kind, path) = separator.map_or((name, None), |at| {
+        (&name[..at], Some(Path::new(&name[at + 1..])))
+    });
+    let path = path
+        .map(Path::to_owned)
+        .or_else(|| match kind {
+            "mimalloc" => std::env::var_os("MIR2LLVM_MIMALLOC").map(PathBuf::from),
+            "heap" => std::env::var_os("MIR2LLVM_HEAP").map(PathBuf::from),
+            _ => None,
+        })
+        .or_else(|| {
+            (kind == "mimalloc")
+                .then(|| musl.map(|root| root.join("lib/malloc.o")))
+                .flatten()
+        })
+        .ok_or_else(|| format!("--allocator {kind} needs an object path"))?;
+    match kind {
+        "mimalloc" => Ok(Allocator::Mimalloc(path)),
+        "heap" => Ok(Allocator::Heap(path)),
+        _ => Err(format!("there is no allocator `{kind}`")),
+    }
 }
 
 /// `clang` with musl alone, and nothing of the host. The start files go first and `crtn.o` last.

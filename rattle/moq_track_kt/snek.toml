@@ -75,6 +75,7 @@ borrows = [
 "moq_track_kt::of_engine::moq_track_Engine_abort" = "Java_org_kixel_rattle_moq_1track_Native_moq_1track_1Engine_1abort"
 "moq_track_kt::of_engine::moq_track_Engine_advance" = "Java_org_kixel_rattle_moq_1track_Native_moq_1track_1Engine_1advance"
 "moq_track_kt::of_engine::moq_track_Engine_allocated" = "Java_org_kixel_rattle_moq_1track_Native_moq_1track_1Engine_1allocated"
+"moq_track_kt::of_engine::moq_track_Engine_as_ref" = "Java_org_kixel_rattle_moq_1track_Native_moq_1track_1Engine_1as_1ref"
 "moq_track_kt::of_engine::moq_track_Engine_ask" = "Java_org_kixel_rattle_moq_1track_Native_moq_1track_1Engine_1ask"
 "moq_track_kt::of_engine::moq_track_Engine_begin" = "Java_org_kixel_rattle_moq_1track_Native_moq_1track_1Engine_1begin"
 "moq_track_kt::of_engine::moq_track_Engine_bytes" = "Java_org_kixel_rattle_moq_1track_Native_moq_1track_1Engine_1bytes"

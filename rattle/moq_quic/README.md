@@ -9,7 +9,7 @@
 | Groups and datagrams arrive as they were written over a network that loses, repeats and damages packets, and no client's streams can break the server | **Tested** by those scripts, in Rattle's interpreter and through `mir2rs`, [in detail](#what-the-scripts-do) |
 <!-- /proven -->
 
-[`native_moq`](../native_moq/README.md#moq-over-native-quic) uses this for real connections. [`moq_session`](../moq_session/README.md#sessions) says what to open, write and end, and [`kuic_conn`](../kuic_connection/README.md#a-connection-for-rust) has streams. [`Driver`](src/driver.rt) is between them. It has no IO, clock or lock, and one owner:
+[`native_moq`](../native_moq/README.md#moq-over-native-quic) uses this for real connections. [`moq_session`](../moq_session/README.md#sessions) says what to open, write and end, and [`kuic_conn`](../kuic_conn/README.md#quic-connection) has streams. [`Driver`](src/driver.rt) is between them. It has no IO, clock or lock, and one owner:
 
 ```rust
 let mut driver = Driver::new(is_client, now);

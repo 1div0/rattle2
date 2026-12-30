@@ -8,9 +8,9 @@
 | [Peer request admission, stream ownership, queue progress and GOAWAY](#requests-and-goaway), [namespaces and offered tracks between two sessions](#namespaces-and-offered-tracks), two endpoints coming to rest and interoperation with `moq-net` | **Tested** |
 <!-- /proven -->
 
-The same path in the IETF's `moq-transport`, draft 23, the newest that `moq-net` speaks: SETUP, SUBSCRIBE and its answer, groups with their objects, updates, an unsubscribe and PUBLISH_DONE, namespaces, and tracks that a publisher offers, from both sides. It is a spike, for [the plan](../PORTING.md#6-session-drivers).
+The IETF `moq-transport` counterpart to [`moq_session`](../moq_session/README.md#sessions), implementing draft 23 (the newest that `moq-net` speaks): SETUP, SUBSCRIBE and its answer, groups with their objects, updates, an unsubscribe and PUBLISH_DONE, namespaces, and tracks that a publisher offers, from both sides.
 
-- [`ietf_tracks`](../ietf_tracks) publishes a track to a peer or takes one from it, knows the tracks by their aliases, and has the messages. It runs on the engine and on `session_parts` and `session_tracks`, as `lite` does.
+- [`ietf_tracks`](../ietf_tracks) publishes a track to a peer or takes one from it, knows the tracks by their aliases, and has the messages. It runs on the engine and on `session_parts` and `session_tracks`, as [`moq_session`](../moq_session/README.md#sessions) (`moq-lite`) does.
 - [`moq_ietf_session`](.) gives each stream its role, in the same [`session_streams`](../session_streams). [`ietf_setup`](../ietf_setup/src/setup.rt) advertises MAX_REQUEST_UPDATES and checks PATH and AUTHORITY. [`ietf_requests`](../ietf_requests/src/request.rt) allocates local request IDs.
 - [`ietf_namespaces`](../ietf_namespaces/README.md#namespaces-of-moq-transport) has the namespaces of either side, and [`ietf_publish`](../ietf_publish/README.md#tracks-that-a-publisher-offers) the lists of tracks and what a PUBLISH offers.
 
@@ -79,7 +79,7 @@ The proof allowed three mistakes that we know of. The interpreter found the firs
 - A track that left out 64 groups in different places lost its subscription.
 - A group that came while its subscription wanted less was waited for once it wanted more.
 
-**It takes fewer instructions than `moq-net`**, counted as for `lite`, which is beside it:
+**It takes fewer instructions than `moq-net`**, measured the same way as [`moq_session`](../moq_session/README.md#sessions) (`lite`):
 
 | Frames of a group | `moq-net` | ours | | steps | ours for `lite` |
 |---|---:|---:|---:|---:|---:|
@@ -88,6 +88,6 @@ The proof allowed three mistakes that we know of. The interpreter found the firs
 | 30 of 1200 B | 506,352 | 270,202 | −47% | 139,591 | 269,153 |
 | 30 of 1200 B, each as it comes | 1,764,861 | 426,104 | −76% | 179,000 | 441,700 |
 
-These don't do the same work either, for the same reasons.
+As with [`moq_session`](../moq_session/README.md#sessions), the two sides do not do identical work (single-owner sans-IO vs. `moq-net`'s async runtime and broader feature set).
 
 **What it can't do** is in [the plan](../PORTING.md#6-session-drivers): among others fetches, TRACK_STATUS and datagrams. It refuses such a request with a reason. A subscriber that asks `moq-net`'s way for the group under way gets the next one, as that takes a fill.

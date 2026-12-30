@@ -2,9 +2,8 @@
 
 use crate::http;
 use crate::repo::{Pins, output};
-use crate::store::hash;
+use crate::store::{Store, hash};
 use anyhow::{Context, Result, ensure};
-#[cfg(test)]
 use snek::Digest;
 
 use std::fs::{self, File};
@@ -17,6 +16,11 @@ mod test;
 /// Our fork, which has the source of every commit that we pin.
 const SOURCE: &str = "https://github.com/kixel-ai/rattle";
 
+/// Shares the run's pin list without sharing a namespace with any step key.
+pub fn commit_key(commit: &str) -> Digest {
+    Digest::of_parts([b"rattle-commit\0".as_slice(), commit.as_bytes()])
+}
+
 /// Whether the pinned Rattle is here.
 pub fn is_here(pins: &Pins) -> bool {
     pins.checkout.exists() && pins.stdlib.exists()
@@ -24,7 +28,8 @@ pub fn is_here(pins: &Pins) -> bool {
 
 /// Gets the pinned Rattle, unless it is here: its source, and our bundle of this host's compiler and its proven standard library.
 /// Each has to have its pinned hash. What is in place never changes, and others may use it.
-pub fn fetch(pins: &Pins) -> Result<()> {
+pub fn fetch(pins: &Pins, store: &Store) -> Result<()> {
+    store.toolchain(&pins.commit)?;
     if is_here(pins) {
         return check(pins, &pins.stdlib);
     }

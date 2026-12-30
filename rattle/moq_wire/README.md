@@ -4,18 +4,18 @@
 | Claim | How we know |
 |---|---|
 | [moq's wire codecs](#wire-codecs) never panic, overflow or read out of bounds, whatever a peer sends, and always end | **Proven** by Rattle, about their MIR |
-| A message reads back as it was written | **Proven** for [22 of their messages](#wire-codecs), and **tested** for the rest |
+| A message reads back as it was written | **Proven** for [the messages listed in its table](#wire-codecs), and **tested** for the rest |
 | The codecs do the same as moq's own | **Tested**, [in detail](#wire-codecs) |
 <!-- /proven -->
 
-moq's sans-IO core at [`e54eebe`](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987), in seven crates: [`kio`](../kio)'s clock, [`kixel_net`](../kixel_net)'s paths, prefixes, identities, nodes, rates and grants, [`moq_coding`](../moq_coding)'s varints, versions, times and ledger, [`moq_framing`](../moq_framing)'s SETUP for either protocol, and the messages of [`moq_ietf`](../moq_ietf) (moq-transport drafts 18 to 23) and [`moq_lite`](../moq_lite) (moq-lite 01 to 07, and the link between two relays, `kixel-00-wip`, whose types of streams and datagrams start at 0x20 and whose messages are lite-07's). [`moq_wire`](.) is what Rust can call: the messages of [moq-lite](src/messages.rt) and of [moq-transport](src/drafts.rt) as plain values, and [paths](src/path.rt).
+moq's sans-IO core at [`1331ffe`](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e), in seven crates: [`kio`](../kio)'s clock, [`kixel_net`](../kixel_net)'s paths, prefixes, identities, nodes, rates and grants, [`moq_coding`](../moq_coding)'s varints, versions, times and ledger, [`moq_framing`](../moq_framing)'s SETUP for either protocol, and the messages of [`moq_ietf`](../moq_ietf) (moq-transport drafts 18 to 23) and [`moq_lite`](../moq_lite) (moq-lite 01 to 07, and the link between two relays, `kixel-00-wip`, whose types of streams and datagrams start at 0x20 and whose messages are lite-07's). [`moq_wire`](.) is what Rust can call: the messages of [moq-lite](src/messages.rt) and of [moq-transport](src/drafts.rt) as plain values, and [paths](src/path.rt).
 
 | Claim | How we know |
 |---|---|
 | Every function ends, and none panics, overflows, or reads out of bounds, whatever the bytes | **Proven** by Rattle, for `usize` of 32 and 64 bits. The standard library below it is only proven for x86-64 Linux |
 | A message reads back as it was written, and leaves the bytes behind it | **Proven** for those below, if the caller keeps what encoding doesn't check, which each message's `Keeps` says |
 | The same for all other messages | **Tested** |
-| What path prefixes grant | **Proven**, [as below](../moq_auth/README.md#authorization) |
+| What path prefixes grant | **Proven**, in [`moq_auth`](../moq_auth/README.md#authorization) |
 | What [the ledger, live ranges, rates](src) and the rest answer | **Tested**. Their proofs only say that they end and don't panic |
 | Both do the same as moq's own crates | **Tested** by [`just parity moq_wire`](../../parity/net/src): 4.2 million messages, 3 million of them valid and at least 38,000 of each kind, 500,000 streams of announcements, and 500,000 random scripts for each of eleven other parts. Private parts of `moq-net` too, in a copy that has our tests in it |
 

@@ -40,7 +40,7 @@ mkdir -p "$out"/{abi3,abi3t,replay}
 pythons=$(nix build --no-link --print-out-paths "$PWD#pythons")
 # AddressSanitizer's runtime has to be there before CPython allocates.
 export SANITIZE=1 LEVEL=1
-resources=$(nix develop .#llvm --command clang -print-resource-dir)
+resources=$(snek-ffi/asan.sh)
 if [ "$(uname)" = Darwin ]; then
 	run=(env "DYLD_INSERT_LIBRARIES=$resources/lib/darwin/libclang_rt.asan_osx_dynamic.dylib")
 	link=("-Wl,-undefined,dynamic_lookup")

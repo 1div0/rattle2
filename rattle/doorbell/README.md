@@ -7,7 +7,7 @@
 | A notified thread then runs | **Tested**, [in detail](#is-a-sleeper-woken) |
 <!-- /proven -->
 
-Rattle has more ways to wait and to share than the crates above use. For each we asked which of our waits it would serve, tried it, and counted. **Only `Condvar::listen` earned a place, and only with a helper of ours.**
+Rattle has more ways to wait and to share than most crates here use. For each we asked which of our waits it would serve, tried it, and counted. **Only `Condvar::listen` earned a place, and only with a helper of ours.**
 
 **Most waits go away with what they wait for.** [One owner for each thread](../hls/README.md#levels-or-one-owner) needs no lock, so it has nothing to wait for but its sockets. These stay:
 

@@ -1,5 +1,6 @@
 //! `snek bench`: how fast Rattle's own x86-64 binary of each program is, against a commit's or against LLVM's.
 
+use crate::O3Options;
 use crate::measure_core::go;
 use crate::repo::Tree;
 #[cfg(feature = "rs")]
@@ -53,6 +54,12 @@ pub struct Bench {
     /// Print everything as JSON
     #[arg(long)]
     pub json: bool,
+    /// Print functions that Rattle's O3 optimizer declines
+    #[arg(long)]
+    pub notes: bool,
+    /// Refuse Rattle's O3 fallback path
+    #[arg(long)]
+    pub no_fallback: bool,
 }
 
 /// What a cost is of.
@@ -146,6 +153,10 @@ impl Other {
 type Wanted = Vec<(String, Vec<Option<String>>)>;
 
 pub fn run(host: &Host, words: &Bench) -> Result<Report> {
+    ensure!(
+        !(host.uses_hosted() && (words.notes || words.no_fallback)),
+        "--notes and --no-fallback apply only to Rattle's x86-64 -O3 backend, not hosted mir2llvm"
+    );
     let valgrind = (!words.wall).then(valgrind).transpose()?;
     let rustc = words.compare_rs.then(rustc).transpose()?;
     let mut wanted = Wanted::new();
@@ -162,7 +173,15 @@ pub fn run(host: &Host, words: &Bench) -> Result<Report> {
         }
     }
     let mut programs = Vec::new();
-    let built = build(host, &wanted, words.compare_rs)?;
+    let built = build(
+        host,
+        &wanted,
+        words.compare_rs,
+        O3Options {
+            notes: words.notes,
+            no_fallback: words.no_fallback,
+        },
+    )?;
     for ((folder, _), built) in wanted.iter().zip(&built) {
         programs.push(program(host, folder, built.native)?);
     }
@@ -171,7 +190,11 @@ pub fn run(host: &Host, words: &Bench) -> Result<Report> {
         let mirs = mirs.filter_map(|(it, built)| Some((entry(&it.folder), built.mir?)));
         let mirs: Vec<_> = mirs.collect();
         let compile = |it: &(String, Digest)| compile(&host.store, rustc, it.1, &it.0);
-        for (it, compiled) in programs.iter_mut().zip(at_once(&mirs, compile)) {
+        for (it, compiled) in
+            programs
+                .iter_mut()
+                .zip(at_once(&mirs, compile, crate::jobs::bounded(drive::JOBS)?))
+        {
             it.other = Some(Other {
                 program: compiled?,
                 is_native: false,
@@ -244,10 +267,14 @@ struct Built {
 }
 
 /// Compiles each program with our `main`, and gives the MIR of what that runs too.
-fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
+fn build(host: &Host, wanted: &Wanted, has_mir: bool, o3: O3Options) -> Result<Vec<Built>> {
+    let (allocator, allocator_digest, cgus) = crate::hosted_codegen_config(host.uses_hosted())?;
     let (mut known, mut plan, mut names) = (
         BTreeMap::new(),
-        Plan::new().for_hosted(host.uses_hosted()),
+        Plan::new()
+            .for_hosted(host.uses_hosted())
+            .hosted_codegen(allocator, allocator_digest, cgus)
+            .o3_options(o3.notes, o3.no_fallback),
         BTreeMap::new(),
     );
     for (folder, entries) in wanted {
@@ -285,7 +312,7 @@ fn build(host: &Host, wanted: &Wanted, has_mir: bool) -> Result<Vec<Built>> {
             })?;
         }
     }
-    let made = go(host, &plan, drive::JOBS, &names)?;
+    let made = go(host, &plan, host.budget(), &names, o3.notes)?;
     let find = |folder: &str, kind: Kind| {
         let is_it = |it: &(StepId, &snek::plan::Step)| {
             it.1.kind == kind
@@ -329,7 +356,7 @@ fn at_base(tree: &Tree, store: &Store, programs: &mut [Program]) -> Result<()> {
             shared.push(it);
         }
     }
-    let built = build(&host, &wanted, false)?;
+    let built = build(&host, &wanted, false, O3Options::default())?;
     for ((it, (_, entries)), built) in shared.into_iter().zip(wanted).zip(built) {
         // Its folder in the shared cache goes with that run, and this one still needs the file.
         let program = fs::read(host.store.file(built.native)?)?;
@@ -366,7 +393,11 @@ fn rustc() -> Result<String> {
 }
 
 /// Does this for each, a few at a time, and gives what came of them in the same order.
-fn at_once<T: Sync, U: Send>(all: &[T], act: impl Fn(&T) -> Result<U> + Sync) -> Vec<Result<U>> {
+fn at_once<T: Sync, U: Send>(
+    all: &[T],
+    act: impl Fn(&T) -> Result<U> + Sync,
+    worker_count: usize,
+) -> Vec<Result<U>> {
     let next = AtomicUsize::new(0);
     let work = || {
         let mut done = Vec::new();
@@ -379,7 +410,7 @@ fn at_once<T: Sync, U: Send>(all: &[T], act: impl Fn(&T) -> Result<U> + Sync) ->
         }
     };
     let mut done: Vec<_> = thread::scope(|scope| {
-        let workers: Vec<_> = (0..drive::JOBS).map(|_| scope.spawn(work)).collect();
+        let workers: Vec<_> = (0..worker_count).map(|_| scope.spawn(work)).collect();
         let ended = workers.into_iter().map(|it| it.join());
         ended
             .flat_map(|it| it.unwrap_or_else(|it| std::panic::resume_unwind(it)))
@@ -460,8 +491,8 @@ fn measure(
         });
     }
     // While one program is timed, no other of ours takes the processor.
-    let jobs = if valgrind.is_some() { drive::JOBS } else { 1 };
-    let made = go(host, &plan, jobs, &BTreeMap::new())?;
+    let jobs = if valgrind.is_some() { host.budget() } else { 1 };
+    let made = go(host, &plan, jobs, &BTreeMap::new(), false)?;
     let read = |steps: &Vec<StepId>| {
         let mut all = Vec::new();
         for (index, step) in steps.iter().enumerate() {

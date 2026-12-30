@@ -92,6 +92,24 @@ pub fn passes(names: &str, from: &Path, to: &Path) -> Command {
     opt
 }
 
+/// `opt` with a module summary, for a bitcode file that will enter ThinLTO.
+/// The summary is part of the pre-link artifact and is required for the
+/// linker to build an index instead of treating the input as regular LTO.
+pub fn thinlto_passes(names: &str, from: &Path, to: &Path) -> Command {
+    let pipeline = names.strip_prefix("default<").map_or_else(
+        || names.to_owned(),
+        |rest| format!("thinlto-pre-link<{rest}"),
+    );
+    let mut command = Command::new("opt");
+    command
+        .arg(format!("-passes={pipeline}"))
+        .arg(from)
+        .arg("-module-summary")
+        .arg("-o")
+        .arg(to);
+    command
+}
+
 /// What runs over each module of ours: LLVM's own passes at this level, and AddressSanitizer's if the options want it.
 pub fn pipeline(level: u32, options: &Options) -> String {
     let mut passes = Vec::new();

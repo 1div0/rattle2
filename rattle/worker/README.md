@@ -19,12 +19,12 @@ Another worker is a reader whose transport is a queue. If that queue is full, no
 | The engine's [table](src/shelf.rt) has every `SliceRef` that is out, each once, so none leaks or goes back twice | **Proven** ([`AllOut`](specs/Lib.antt)) |
 | While all groups, each counted once and with those that readers still send, have at most **half** of the bytes that the slabs may take, a group that fits in a slab is only lost for a lack of memory. That holds for any sizes, in any order | **Proven** for each call of the table (`full`, on [`put`](src/shelf.rt)). Above half it isn't true: 256 groups of just over half a slab take all 256 slabs |
 | The groups on the heap have at most half of the bytes that the slabs may take, so both together at most 1.5 times | **Proven** (`few`), without what the allocator adds |
-| A new track gets all of its groups after [400 quiet ones](../../worker/tests/quiet.rs) | **Tested** with the sizes of [the report](https://github.com/kixel-ai/rattle2/issues/117), and lost each one before |
+| A new track gets all of its groups after [400 quiet ones](../../worker/tests/quiet.rs) | **Tested** with the sizes of [the report](https://github.com/kixel-ai/snek/issues/117), and lost each one before |
 | The table gives a reader the bytes that were put there under that number, whatever else changed | **Proven** for each call of the table. That the engine asks for the right cell is **tested** |
 | Each group from where a reader [starts](src/cursor.rt) to where it is counts as taken or as lost | **Proven**, as an invariant of the type. That a taken one was sent is **tested** |
 | No path through the engine drops a reader that it took out of a list, or a track that another worker has to hear of | **Proven** by [linear types](src/owed.rt): a path that forgets one doesn't compile. That it goes to the right list is **tested** |
-| The table does what [a plain list](src/quiet.rt) does, with few and small slabs | **Tested** on 206 inputs, in Rattle's interpreter and in the translation |
-| After any hand-overs, evictions and full queues, every reader gets the newest group | **Tested** on 206 inputs, in Rattle's interpreter and in the translation, and on 500,000 random ones without proofs. This is not proven |
+| The table does what [a plain list](src/quiet.rt) does, with few and small slabs | **Tested** on 83 recorded inputs, in Rattle's interpreter and in the translation |
+| After any hand-overs, evictions and full queues, every reader gets the newest group | **Tested** on 83 recorded inputs, in Rattle's interpreter and in the translation, and on 500,000 random ones without proofs. This is not proven |
 | The queues, the sleep and the wake | **Tested**, and the queue has `unsafe`: by [threads](../../worker/tests/threads.rs) in ThreadSanitizer and AddressSanitizer, and by one queue between two threads in Miri. ThreadSanitizer sees a race if either `Release` in the queue is `Relaxed` |
 
 ## Against moq

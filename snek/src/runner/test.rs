@@ -79,7 +79,13 @@ impl World {
     fn says(&self, plan: &Plan, asks: &Asks, action: Action) -> (Verdict, bool) {
         let toolchain = self.host.toolchain.clone();
         let policy = Policy::Reuse;
-        let session = Session::weighted(plan, toolchain, policy, drive::BUDGET, drive::weight);
+        let session = Session::weighted(
+            plan,
+            toolchain,
+            policy,
+            drive::HEAVY.saturating_sub(1).max(1),
+            drive::weight,
+        );
         let folders = BTreeMap::new();
         let done = self
             .host
@@ -264,4 +270,27 @@ fn confirmation_checks_the_saved_states_and_the_pin() {
     // Corrupt the last hint, leaving both the compiler and its expected hash alone.
     *runner.host.0.last_mut().unwrap() ^= 1;
     assert!(runner.confirm(&world.host.toolchain).is_err());
+}
+
+#[test]
+#[ignore = "it needs the toolchain and the runner: rattle/test_runner.sh"]
+fn a_pass_with_another_bundle_of_the_same_library_counts_for_nothing() {
+    let mut world = World::new(TWO);
+    let before = crate::checked::Tree::of(&world.host).expect("its files");
+    assert_eq!(
+        crate::checked::Tree::of(&world.host).expect("them again"),
+        before
+    );
+    let pinned = world.host.toolchain.clone();
+    world.host.toolchain.stdlib = "0".repeat(64);
+    assert_ne!(
+        crate::checked::Tree::of(&world.host).expect("another library"),
+        before
+    );
+    world.host.toolchain = pinned;
+    world.host.toolchain.compiler = Digest::of(b"a different compiler");
+    assert_ne!(
+        crate::checked::Tree::of(&world.host).expect("another compiler"),
+        before
+    );
 }

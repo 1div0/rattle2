@@ -13,6 +13,8 @@ pub(crate) fn run(
     check: bool,
     executable: bool,
     o3: bool,
+    notes: bool,
+    no_fallback: bool,
     tests: bool,
     unproved: bool,
     foreign: bool,
@@ -23,10 +25,13 @@ pub(crate) fn run(
     limits: Limits,
 ) -> Result<ExitCode> {
     let mut host = Host::open()?;
-    let has_out = out.is_some();
-    if let Some(out) = out {
-        host.out = out;
+    if (notes || no_fallback) && host.uses_hosted() {
+        bail!(
+            "--notes and --no-fallback apply only to Rattle's x86-64 -O3 backend, not hosted mir2llvm"
+        );
     }
+    let has_out = out.is_some();
+    host.out = out;
     let level = match o3 {
         true => Some(Level::O3),
         false => executable.then_some(Level::Default),
@@ -61,14 +66,14 @@ pub(crate) fn run(
     if let Some(tree) = &tree
         && !no_cache
         && !recheck
-        && let Some(said) = tree.said(&checked, SystemTime::now())
+        && let Some(said) = tree.said(&checked, &host.store, SystemTime::now())
         && host.has_kept()
     {
         if let Some(runner) = &host.runner {
             runner.confirm(&host.toolchain)?;
         }
         println!(
-            "nothing changed since this host checked all of this, which said the following; --recheck does it again, and also writes .tmp/proofs"
+            "nothing changed since this host checked all of this, which said the following; --recheck does it again, and --out DIR also exports MIR"
         );
         print!("{said}");
         return Ok(ExitCode::SUCCESS);
@@ -105,19 +110,26 @@ pub(crate) fn run(
     } else {
         Policy::Reuse
     };
-    let mut ran = host.run(&chains, &mode, policy, answers);
+    let mut ran = host.run(
+        &chains,
+        &mode,
+        policy,
+        answers,
+        O3Options { notes, no_fallback },
+    );
     tidy(&host.store, limits);
     if let Ok((outcome, _)) = &mut ran {
         outcome.notes.extend(left_out);
     }
-    let ran = ran?;
+    let mut ran = ran?;
+    let dependencies = std::mem::take(&mut ran.0.dependencies);
     let said = ran.0.text(&ran.1);
     let done = finish(ran, chosen.json, raw)?;
     if let Some(tree) = tree
         && done == ExitCode::SUCCESS
         && Tree::of(&host).ok().as_ref() == Some(&tree)
     {
-        tree.passed(&checked, &said)?;
+        tree.passed(&checked, said, dependencies)?;
     }
     if upload && done == ExitCode::SUCCESS {
         let programs: Vec<_> = chains.into_iter().filter_map(|it| it.program).collect();

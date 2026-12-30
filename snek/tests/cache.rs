@@ -40,3 +40,30 @@ fn prune_deletes_and_says_so() {
     assert_eq!(said, expected);
     assert!(!object.exists());
 }
+
+#[test]
+fn prune_keeps_the_checkout_pin_without_a_live_proof() {
+    let cache = TempDir::new().unwrap();
+    let checkout = TempDir::new().unwrap();
+    let current = "a".repeat(40);
+    fs::write(checkout.path().join("snek.toml"), format!(
+        "repository = 'owner/project'\nupstream = {{}}\n[rattle]\ncommit = '{current}'\nhosts = {{}}\n"
+    )).unwrap();
+    let rattle = cache.path().join("snek/rattle");
+    let [keep, gone] = [current, "b".repeat(40)].map(|it| rattle.join(it));
+    for path in [&keep, &gone] {
+        fs::create_dir_all(path).unwrap();
+        fs::File::create(path.with_extension("used"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_snek"))
+        .args(["cache", "prune", "--cache-days", "1"])
+        .env("XDG_CACHE_HOME", cache.path())
+        .env("CARGO_MANIFEST_DIR", checkout.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(keep.is_dir() && !gone.exists());
+}

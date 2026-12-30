@@ -156,8 +156,8 @@ fn host_only() -> Vec<Runner> {
 pub struct Rattle {
     /// The commit of its source.
     pub commit: String,
-    /// What each host that proves runs of it, in the order of their names. Every `sources.sha256` attests them all, so that it is the
-    /// same whichever of them wrote it.
+    /// What each host that proves runs of it, in the order of their names. The keys of a host's steps have its own, and no `sources.sha256`
+    /// has any, so that it is the same whichever of them wrote it.
     pub hosts: BTreeMap<Host, Binaries>,
 }
 
@@ -165,6 +165,9 @@ pub struct Rattle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[non_exhaustive]
 pub enum Host {
+    /// ARM64 macOS, whose compiler `mir2llvm` makes.
+    #[serde(rename = "aarch64-darwin")]
+    Arm64Darwin,
     /// ARM64 Linux, whose compiler `mir2llvm` makes.
     #[serde(rename = "aarch64-linux")]
     Arm64Linux,
@@ -177,6 +180,7 @@ impl Host {
     /// The name that `snek.toml` has for it.
     pub fn as_str(self) -> &'static str {
         match self {
+            Host::Arm64Darwin => "aarch64-darwin",
             Host::Arm64Linux => "aarch64-linux",
             Host::X64Linux => "x86_64-linux",
         }
@@ -185,6 +189,7 @@ impl Host {
     /// The one with this architecture and system, by Rust's names for them.
     pub fn of(arch: &str, os: &str) -> Option<Self> {
         match (arch, os) {
+            ("aarch64", "macos") => Some(Host::Arm64Darwin),
             ("aarch64", "linux") => Some(Host::Arm64Linux),
             ("x86_64", "linux") => Some(Host::X64Linux),
             _ => None,
@@ -261,7 +266,7 @@ pub enum Glue {
     C,
     /// CPython.
     Python,
-    /// Node-API and React Native.
+    /// Node-API.
     Node,
     /// The JVM.
     Kotlin,

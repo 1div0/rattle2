@@ -513,6 +513,9 @@ fn uniform_shifts_are_register_operations_for_speed_and_size() {
         let assembly = std::fs::read_to_string(folder.path().join("lib.s")).expect("assembly");
         let expected = if cfg!(target_arch = "x86_64") {
             ["psrlw", "vpsrlw"].as_slice()
+        } else if cfg!(all(target_arch = "aarch64", target_vendor = "apple")) {
+            // Apple LLVM spells a right shift by a negated count as `ushl`.
+            ["ushr", "ushl"].as_slice()
         } else {
             // A negative register count shifts right. USHR takes an immediate.
             ["ushl"].as_slice()
@@ -557,5 +560,32 @@ fn uniform_shifts_are_register_operations_for_speed_and_size() {
     assert!(
         assembly.contains("i16x8.shr_u"),
         "no wasm SIMD shift in {assembly}"
+    );
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn avx2_without_fma_keeps_runtime_dispatch() {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, mut text) in crate_of(FLOATS, REACHES, true).unwrap() {
+        if name == "lib.rs" {
+            text.push_str("\nuse mir::avx2; use simd::choice;\n");
+        }
+        std::fs::write(folder.path().join(name), text).unwrap();
+    }
+    let output = std::process::Command::new("rustc")
+        .args([
+            "--edition=2024",
+            "--crate-type=lib",
+            "-Ctarget-feature=+avx2,-fma",
+            "lib.rs",
+        ])
+        .current_dir(folder.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }

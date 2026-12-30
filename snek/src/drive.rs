@@ -1,5 +1,6 @@
 //! Runs a plan: starts what the session says, each step on a thread that waits for its sandbox.
 
+use crate::heavy::HeavySlots;
 #[cfg(feature = "llvm")]
 use crate::hosted_llvm;
 #[cfg(feature = "llvm")]
@@ -12,14 +13,17 @@ use crate::store::{Store, Trust, copy};
 #[cfg(feature = "llvm")]
 use anyhow::{Context, ensure};
 use anyhow::{Result, bail};
+#[cfg(feature = "llvm")]
+use mir2llvm::{Lto, hosted::Allocator};
 use snek::Digest;
-use snek::plan::{HOSTED_JOINED, HOSTED_PROVEN, Kind, Step, StepId};
+#[cfg(feature = "llvm")]
+use snek::plan::{HOSTED_JOINED, HOSTED_PROVEN};
+use snek::plan::{Kind, Step, StepId};
 use snek::session::{Ended, Found, Order, Outputs, Policy, Resolved, Session};
 use std::collections::BTreeMap;
 #[cfg(feature = "llvm")]
 use std::fs;
 use std::fs::File;
-use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
@@ -33,7 +37,7 @@ mod test;
 pub const JOBS: usize = 5;
 
 /// How much of [`BUDGET`] a theorem takes.
-const HEAVY: usize = 4;
+pub const HEAVY: usize = 4;
 
 /// What the steps that run at once may weigh together.
 pub const BUDGET: usize = JOBS * HEAVY;
@@ -63,7 +67,7 @@ enum Event {
     Ended(StepId, Ended, String, u8),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ExecutionContext<'a> {
     repo: &'a Repo,
     store: &'a Store,
@@ -74,6 +78,7 @@ struct ExecutionContext<'a> {
     hosted: Option<&'a Builder>,
     #[cfg(feature = "llvm")]
     policy: Policy,
+    heavy: Result<HeavySlots, String>,
 }
 
 /// Runs all that the session wants. Each step's progress goes to stderr.
@@ -105,11 +110,12 @@ pub fn run(
         hosted,
         #[cfg(feature = "llvm")]
         policy: session.policy(),
+        heavy: HeavySlots::new(store.cache_root(), JOBS).map_err(|it| format!("{it:#}")),
     };
     thread::scope(|scope| {
         // The threads that look steps up end when this does.
         let asker = asker;
-        let lookers = thread::available_parallelism().map_or(1, NonZero::get);
+        let lookers = crate::store::lookers();
         for _ in 0..lookers {
             let (sender, asked) = (sender.clone(), &asked);
             scope.spawn(move || {
@@ -133,6 +139,7 @@ pub fn run(
                     _ => return,
                 };
                 let sender = sender.clone();
+                let context = context.clone();
                 scope.spawn(move || {
                     let (ended, text, status) = match plan.step(id) {
                         Some(step) => execute(step, &resolved, &context),
@@ -171,7 +178,17 @@ fn execute(
     context: &ExecutionContext<'_>,
 ) -> (Ended, String, u8) {
     let start = Instant::now();
-    let done = try_execute(step, resolved, context);
+    let done = if weight(step) >= HEAVY {
+        match context.heavy.as_ref() {
+            Err(error) => Err(anyhow::anyhow!(error.clone())),
+            Ok(pool) => match pool.acquire() {
+                Ok(_slot) => try_execute(step, resolved, context),
+                Err(error) => Err(error),
+            },
+        }
+    } else {
+        try_execute(step, resolved, context)
+    };
     let (word, ended, text, status) = match done {
         Ok((status, outputs, text)) if status == 0 => {
             ("passed", Ended::Passed(outputs), text, status)
@@ -257,17 +274,74 @@ fn try_execute(
                 backend == hosted_llvm::BACKEND_DIGEST,
                 "hosted build was made by a different mir2llvm backend; rerun it"
             );
-            let (level, proven) = match rest {
-                [] => (2, true),
-                [unproved] if unproved == "--unproved" => (2, false),
-                [o3, whole] if o3 == "-O3" && whole == "--whole-program" => (3, true),
-                [o3, whole, unproved]
-                    if o3 == "-O3" && whole == "--whole-program" && unproved == "--unproved" =>
-                {
-                    (3, false)
-                }
-                _ => bail!("a hosted build has an unknown option"),
+            let (level, rest) = if rest.first().is_some_and(|it| it == "-O3")
+                && rest.get(1).is_some_and(|it| it == "--whole-program")
+            {
+                (3, rest.get(2..).unwrap_or_default())
+            } else {
+                (2, rest)
             };
+            // Older plans omit the explicit choices. New plans include them so
+            // the outer step key changes with every hosted code-generation
+            // choice and helper builds cannot inherit a caller's environment.
+            let mut proven = true;
+            let mut lto = if level >= 2 { Lto::Thin } else { Lto::None };
+            let mut lto_explicit = false;
+            let mut allocator = Allocator::System;
+            let mut count = std::num::NonZeroUsize::MIN;
+            let mut allocator_digest = None;
+            let mut words = rest.iter();
+            while let Some(word) = words.next() {
+                match word.as_str() {
+                    "--unproved" => proven = false,
+                    "--lto" => {
+                        lto_explicit = true;
+                        lto = match words.next().map(String::as_str) {
+                            Some("none") => Lto::None,
+                            Some("thin") => Lto::Thin,
+                            Some(value) => bail!("a hosted build has unknown LTO mode `{value}`"),
+                            None => bail!("--lto needs none or thin"),
+                        };
+                    }
+                    "--allocator" => {
+                        let value = words.next().context("--allocator needs a value")?;
+                        allocator = hosted_llvm::parse_allocator_spec(value)?;
+                    }
+                    "--cgus" => {
+                        let value = words.next().context("--cgus needs a positive integer")?;
+                        count = std::num::NonZeroUsize::new(
+                            value.parse().context("--cgus needs a positive integer")?,
+                        )
+                        .context("--cgus needs a positive integer")?;
+                    }
+                    "--allocator-digest" => {
+                        allocator_digest = Some(
+                            words
+                                .next()
+                                .context("--allocator-digest needs a value")?
+                                .to_owned(),
+                        );
+                    }
+                    _ => bail!("a hosted build has an unknown option `{word}`"),
+                }
+            }
+            if lto == Lto::Thin && (level < 2 || count.get() <= 1) {
+                if lto_explicit {
+                    bail!("ThinLTO requires an optimized build with more than one codegen unit");
+                }
+                lto = Lto::None;
+            }
+            if let Some(expected) = allocator_digest {
+                let object = allocator
+                    .object_path()
+                    .context("--allocator-digest requires a custom allocator")?;
+                let bytes = fs::read(object)?;
+                let actual = Digest::of_parts([bytes.as_slice()]).to_string();
+                ensure!(
+                    actual == expected,
+                    "hosted allocator object changed; rebuild the plan"
+                );
+            }
             let hosted = context.hosted.context(
                 "this snek binary has no mir2llvm hosted backend; rebuild it with the `llvm` feature",
             )?;
@@ -291,12 +365,15 @@ fn try_execute(
                 bail!("a hosted build needs exactly one MIR package to compile")
             };
             let package = read(package)?;
-            let executable = hosted.build(
+            let executable = hosted.build_with(
                 &package,
                 entry,
                 level,
                 context.policy == Policy::Afresh,
                 proven,
+                lto,
+                allocator,
+                count,
             )?;
             let bytes = fs::read(executable)?;
             let digest = context.store.add_bytes(&bytes)?;

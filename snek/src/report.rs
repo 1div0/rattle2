@@ -104,6 +104,8 @@ pub struct Note {
 #[derive(Debug, Serialize)]
 pub struct Outcome {
     pub ok: bool,
+    #[serde(skip)]
+    pub dependencies: crate::checked::Dependencies,
     /// Whether it is a trial of just some functions.
     #[serde(skip)]
     pub is_narrow: bool,
@@ -126,6 +128,8 @@ impl Outcome {
     /// Adds what came of a second run after this one.
     pub fn extend(&mut self, then: Outcome) {
         self.ok &= then.ok;
+        self.dependencies.steps.extend(then.dependencies.steps);
+        self.dependencies.objects.extend(then.dependencies.objects);
         self.ran.extend(then.ran);
         self.reused = self.reused.saturating_add(then.reused);
         self.crates.extend(then.crates);
@@ -546,7 +550,7 @@ pub fn explain(
                 "its inputs are the same, but no run with them had passed, or the cache no longer has it"
                     .to_owned()
             },
-            Why::Asked => "its inputs are the same, but `--no-cache` asked for it".to_owned(),
+            Why::Asked => "its inputs are the same, but this run explicitly asked for it".to_owned(),
             _ => "a trial always runs".to_owned(),
         };
         let word = if step.has_failed { "failed" } else { "ran" };

@@ -73,6 +73,8 @@ All this says nothing of longer tracks, of two tracks at once, or of a delivery 
 
 [Fourteen more](../../generated/moq_session/tests/follow/model.rs) follow a track of up to three groups for readers that come, change, leave and come back, while a scripted publisher answers at any time, gives groups up, or ends. In each fair run every reader gets what it wants, or hears that it won't come. If the publisher gives a group up and doesn't say so, or doesn't say where the track ended, the model finds it. [Eight more](../../generated/moq_session/tests/model_followed.rs) have ours on both sides, also with one group at a time, with a track that a subscription by hand feeds too, and with a START that is lost, which is found. That scene has no group. With one group it has 2.7 million states and runs only by hand, and passed.
 
+## Testing and interop
+
 [Random scripts](../../generated/moq_session/tests/interpreter.rs), 5,000 in each run, go further: 40 bytes in each direction, any part of what waits, time that passes, and a session of any of these sizes. Each has to come to rest too. [Another kind](src/life.rt), also 5,000, plays the life of a session: tokens that are granted, refused, changed, expire or are withdrawn, estimates and targets, GOAWAY and its deadline, with time that likes to stop right at a deadline or 1 ms before it. A ledger beside them says what each peer may have, and nothing else may come. [A third](src/announcing.rt), 5,000 more, changes what each side announces, wants and grants, by the connection or by tokens that expire, with as few as 12 streams. In the end each shows just what the other announces and the rights let through. [A fourth](src/naming.rt), 5,000 more, changes the tracks of a few broadcasts, and who lists them. A copy that the subscriber keeps from the news has to be what the publisher has. [A fifth](src/framing.rt), 5,000 more in release and 1,000 in debug, has a track of any kind, with or without times, compression and payloads, whose groups say where they end or don't. Every group that arrives has to be the one that was written. Half of the subscribers have an engine without room for the track. They may lose groups, and still have to come to rest within a few seconds. [A sixth](src/feeding.rt), 5,000 more, trades datagrams on tracks that come, change their priority, lose their rights and end, over a transport that loses, repeats and swaps them and whose limit changes. [A seventh](src/serving.rt), 5,000 more, is a peer that asks for ranges and changes them, while groups come late, out of order, or not at all, get old, and are aborted or evicted, and few of them can have a stream. [A model](../range_checks/src/audit.rt) has all that the peer was told, and knows what it may expect: one answer for each range, one stream or one word for each group, for the right reason and not too late, the most urgent group first, the end of each group that a range cuts short, and a word on each key in the time of a group that ended without saying so to the peer. The same scripts run once more on a track with times, where a group also says until when it goes, and gets too old by the media. Besides, [every script of four steps](../../generated/moq_session/tests/ranges.rs) out of eleven runs, in three settings. [An eighth](src/following.rt), 5,000 more, follows a track from a peer that answers, loses, repeats and ends as the script says, for up to 70 readers.
 
 **It talks with `moq-net`.** `just parity moq_session` connects one of ours with one of `moq-net`'s, in memory. Each is publisher and subscriber, and client and server. They exchange whole tracks, 500 groups at once, and groups that `moq-net` ends without saying where. They join a live edge, start at a time, update, unsubscribe and refuse. `moq-net`'s subscriber asks ours for several ranges, and gets each group once. [One scripted peer](../../parity/wire/tests/session/ranges.rs) asks both publishers for the same ranges of the same track, by hand and at random, and changes them. They say the same, but for differences that the test names. On a track with times, only eleven cases by hand compare them. Of several broadcasts of a path, each gets the one that it names. Each hears what the other announces, changes and ends, also as relays that trade routes. That follows the rights of either side as they change, come with a token, and expire. Each also lists the tracks of the other, with what they say of themselves, as they come, finish or go, across one of `moq-net`'s relays, and up to the limit of either. What was listed can be read. Datagrams go both ways, of up to the largest size, until the track ends, the subscriber leaves or the rights do. An identity that a session minted stays one, whether we list such a broadcast or announce it further.
@@ -83,115 +85,15 @@ A subscriber that loses a group before it hears where that ends may never hear w
 
 **The Rust is tested** on [conversations](mir/cases.txt) that Rattle's interpreter runs too, some with hostile bytes, in debug, release and AddressSanitizer ([only built](../../docs/testing.md#which-tests-run-on-32-bits) for wasm32 and armv7), and on [some of them](../../docs/testing.md#which-cases-miri-runs) in Miri.
 
-Tests found six mistakes that the proof allowed, while we wrote it. A GROUP in two pieces closed the session. After an update, a START left out groups that were still under way, groups were named twice, and a DROP of an old range closed the session. A stream that the peer had stopped was never reset. A STOP that came before its RESET hid the reason. A review found nine more, and [each has a test](../../generated/moq_session/tests/endpoints.rs) that fails without its fix:
+**What proofs didn't catch:** Rattle's proofs rule out panics, endless loops, and unbounded buffers, but not protocol-level logic bugs (75+ were found during development across subscriptions, ranges, timed/compressed tracks, announcements, track lists, and datagrams—including stream-exhaustion deadlocks, missed gaps, and dropped datagrams). Regression tests live in [`endpoints.rs`](../../generated/moq_session/tests/endpoints.rs), [`endpoints/frames.rs`](../../generated/moq_session/tests/endpoints/frames.rs), [`announce.rs`](../../generated/moq_session/tests/announce.rs), [`ranges.rs`](../../generated/moq_session/tests/ranges.rs), [`listing.rs`](../../generated/moq_session/tests/listing.rs), [`datagrams.rs`](../../generated/moq_session/tests/datagrams.rs), and [`follow/direct.rs`](../../generated/moq_session/tests/follow/direct.rs).
 
-- A reader left out the first group if the second came earlier.
-- No group said GROUP_END, and one that came without it was taken for whole.
-- The end of a frame in a chunk of its own became another frame.
-- A subscriber that kept up lost a group whose front the engine had dropped.
-- A group whose stream was stuck outlived the subscriber's max age.
-- An update dropped that max age.
-- A subscription that didn't fit ended the application's track, and stopped streams that nobody had opened.
-- A Track Stream stayed open after its subscription.
-- An answer woke a reader of the application that didn't wait.
-
-Later reviews found twelve more, and fixing those another one. Each has a test there too:
-
-- **Both sides stopped for good.** If an update came before START, and the groups had all the streams that a subscription gets, the publisher waited for a stream before it answered, and the subscriber for the answer before it read. The model had never run out of streams, and now does. A contract rules it out too.
-- An update that no newer group followed was never answered.
-- Once all 256 streams were taken, groups that were still in the cache were given up. Now they wait for a stream, and the subscription that waited for longest gets the next.
-- A stuck group lost its deadline once the engine had evicted it.
-- A reader waited a second for a group that a DROP, a SKIP or a GROUP_END had already ruled out.
-- A group without frames was lost if its stream ended before START.
-- START called a group over that had been cut short.
-- A max age was over up to 99 ms early.
-- An update of the max age didn't hold for the groups that were under way.
-- A reset of the Track Stream ended a subscription that already had its answer.
-- A request for a broadcast of a certain identity got another one's groups.
-- A group that was still the newest was called old once the engine had dropped its front.
-- A session that closed itself over a mistake of the peer's left its subscriptions open, and their readers waiting.
-
-Times, compression and headers had four, all found by these tests:
-
-- **A slow group was lost behind 64 later ones.** On a track with times each group is a run of its own, and a subscriber that kept 64 of them gave up the lowest gap, though the group in it was still coming. Now it gives up one that no open group is in, if there is any.
-- A reader waited a second at each hole, although the group before it said where it ends.
-- A stream that was blocked didn't hear that its group had got too old by its media.
-- To compress a frame of a group that was finished left its encoder in use.
-
-Reviews found eight more in them. All but the last have a test that fails without the fix:
-
-- **A subscription never ended.** Its engine had no room for a group on a track with times, so nobody said which keys came behind it.
-- A frame over the limit of one reader ended the group for all of them. Now only that reader loses the group.
-- A group that was stopped after its GROUP_END was queued left the keys behind it unnamed.
-- A group that `append` started too early stayed open without a frame, and the track never got past it.
-- A first frame at another time than its group's key went in, and then every subscriber's stream was reset. Now the application hears it.
-- A frame that was refused for its length still said where its group starts, so the group before it had to end there.
-- The keys behind a lost group were given up when the next one ended, not when it started.
-- An encoder stayed after its track was closed or its group evicted, until another group needed one.
-
-A planted mistake went unseen at first: a frame's time stayed for a later one that has none. [A test](../../generated/moq_session/tests/endpoints/frames.rs) now sees it.
-
-With many ranges, the model, the talks with `moq-net` and tests of the draft's rules found five more that the proof allowed:
-
-- A slice that ended just where its group did said no GROUP_END, so the subscriber couldn't tell that no more frames come.
-- A stream stayed open if an update moved its end before what it still had to say.
-- An update left the end of a group that was under way where it was.
-- A closed session still had something due.
-- A second SUBSCRIBE with an ID that is in use was served. That is a violation.
-
-Reviews found four more:
-
-- **A subscription with 4,096 runs gave up its lowest gap, also if a group waited in it** or one before it was still going to say what is there. Now it ends.
-- **Where 64 gaps or more were before a subscription, it didn't hear of new ones.** One step of the search looked at so many, and then took it for done.
-- A group that got too old just as the peer's stream had no room left was never named.
-- A live join that goes further back than the first group started with a group that never was, and no test had looked at that. Now the model and the random talks with `moq-net` do.
-
-Ranges on a track with times brought seven more. The [random scripts](src/serving.rt) found the first five, and a look at the draft the sixth:
-
-- **A subscription never ended.** The keys that a group on its way could still account for weren't looked at again once that group was lost.
-- The same happened to keys past the newest group once a group before them ended without a word on where it ends.
-- Keys in the time of a group that had no stream yet were named, and then the group went out and accounted for them again.
-- A stream that ended could still get a new priority.
-- A group that was evicted while it was the newest never got too old, so its stream kept a priority that no range asked for.
-- A gap that the publisher declared was named as dropped, not as skipped.
-- **All gaps were named at once, before the groups between them went out.** Our subscriber tells 64 runs of keys apart, so it gave up a group that was still to come. A test of slow groups found that one.
-
-So the proof kept out panics, endless loops and buffers without a bound, and none of these 56, which are about what a session should say and when.
-
-Announcements had twelve mistakes that the proof allowed as well. Talks with `moq-net`, the scripts and the model found five:
-
-- Their stream started with the number of another one. Our own two ends agreed on that.
-- An end that left before the peer's SETUP failed.
-- Broadcasts were still shown after their peer had finished its stream, and a grant that changed after that closed the session.
-- A region that was granted and taken away again left a prefix waiting for good.
-
-The other three came up while we stated `write`'s contract, for which it had no proof. A side that left in the midst of the peer's edit closed the session over it. When the peer left in the midst of our batch, its floor was lost, and our side could never leave. When it left in the midst of our edit, the rest was lost.
-
-A review found four more:
-
-- **Broadcasts that came and went piled up without a bound** if the application never asked for the news.
-- So did changes of what a peer lets us ask for, while it left our edit without an answer.
-- A relay that decides on another one's rights after it has read its SETUP closed the session before. No script had begun without rights. Now they do, and find it.
-- A relay that asked for all anew, in one edit, wasn't told what there is.
-
-Each has [a test](../../generated/moq_session/tests/announce.rs) that fails without its fix.
-
-Lists of tracks had six. The random scripts found one: a second request for the same list replaces the first, but the first may arrive later, and then it replaced the newer one. Now the order counts in which the peer opened them. A review found three more, of which the last cost time only:
-
-- A track that had finished before it was offered was told of as removed.
-- `publish` told peers a maximum age that this side didn't keep to. Now it does.
-- To hear of one track copied all that waited behind it.
-
-A later round found two more:
-
-- **A broadcast whose identity a session had minted couldn't be listed by it**, since an application got only the text. Now it gets an `Identity`, which only `announced` can give as a minted one, and each call takes that.
-- A new broadcast hid the one that was announced at its path as soon as it had a track, before it was announced itself.
-
-Datagrams had one that the proof allowed, and the random scripts found it: **no datagram ever left**, as a subscription forgot that it had some once its stream was looked at.
+## Broadcasts, tracks, and ranges
 
 **Which broadcast a request gets that names no identity:** the newest of those that are announced at its path, as with `moq-net`, even if that has no track yet. So publish the tracks of a new one before announcing it. `moq-net` has nothing for the peer if none is announced, and ours then gives the newest that has a track. A [talk](../../parity/wire/tests/session/tracks.rs) takes both through the same nine steps.
 
 **One that names an identity gets that broadcast or is refused,** by `subscribe` as by `list`. If that one is announced no more, a subscription goes on as long as its track does. Once the track is closed, the subscription fails, and no other broadcast of the path takes over. So does `moq-net`. Both say UNROUTABLE if the broadcast is gone, so that the subscriber asks elsewhere, and INTERNAL_ERROR if only its track is. All this is tested, not proven.
+
+## Performance
 
 **It takes fewer instructions than `moq-net`.** `just rs-bench moq_session` compares the first two, and `swole` counts all three. It sends one group from one session to another. "Steps" has no transport, and the other two use the same one, in memory:
 
@@ -203,6 +105,8 @@ Datagrams had one that the proof allowed, and the random scripts found it: **no 
 | 30 of 1200 B, each as it comes | 1,276,170 | 460,937 | −64% | 196,655 |
 
 These don't do the same work. `moq-net` also has statistics, and works across threads. Times and compression aren't in use here. That a session knows of them costs a group of small frames 1% to 2%, most of it once for each group, and one of large frames nothing. That a track may have several subscriptions, each with many ranges, costs a group 2% to 5%. Ours copies each frame into a slab, which is what most of the third row is, where `moq-net` shares its bytes.
+
+## Following tracks, frames, and datagrams
 
 **A track is followed for its readers.** `follow` takes a track from a peer, `ask` says what a reader wants of it, and `unfollow` ends that. Without `ask`, a reader takes what is there. `Event::Over` says that the peer has no more of it, and `track_info` what it said of the track. `subscribe` asks for one range by hand, also beside others.
 
@@ -243,6 +147,8 @@ So a session [has a limit](../session_ranges/src/budget.rt), `Config.ranges`, by
 - moq-lite 08 plans to drop those sizes, so don't build on them.
 
 **Datagrams** need a transport that has them, so the driver says how large one may be, and 0 over QMux. Then nobody can subscribe to such a track, which gets NOT_SUPPORTED, where `moq-net` answers and sends nothing. After `Event::Datagrams`, `next_datagram` and `datagram` lend the next one, the most urgent first. A driver without room for it drops it. The bytes are copied into a slab when they are written, and once more into the one that leaves. On both sides a track drops a time of 2^61 or more if its times have units, as `moq-net` does. The draft doesn't say what becomes of a subscription whose subscriber finishes its half: ours ends with a FIN if it had its answer, and else with a reset, as with `moq-net`.
+
+## Limits
 
 **What it can't do:** it mounts nothing elsewhere, and speaks no version before 07, though `moq-net` does for clients that are deployed. Two relays tell each other all, so between them announcements begin once each has the rights to all. After a GOAWAY, its node takes what goes through the session as the last choice. An endpoint has one session, so nothing here tests what that does to others. Nor does the node know which peer is a client, as [`session_routes`](../session_routes/src/routes.rt) always passes `local: false`. With several sessions on one node, a client could name another relay as its claim's announcer, and by ending the claim hold back that relay's own.
 

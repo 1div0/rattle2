@@ -1,14 +1,14 @@
 // Written by `snek ffi`. Do not edit.
 
-ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere, IsWhole };
+ghost { from Rattle.ffi_runtime.specs.Cross use IsLoan, IsSome, IsThere };
 ghost { from Rattle.ffi_runtime.specs.Nodes use IsLend };
 
 use boundary_raw::calls::*;
 use boundary_raw::types::*;
-use ffi_runtime::call::{self, Text, missing, refused};
+use ffi_runtime::call::{self, Hold, Text, missing, refused};
 use ffi_runtime::cross::{Borrow, Loan, Near};
 use ffi_runtime::exclusive::Exclusive;
-use ffi_runtime::gate::unseen;
+use ffi_runtime::gate::{Status, unseen};
 use std::mem::MaybeUninit;
 use std::slice::from_ref;
 use std::slot::Slot;
@@ -328,6 +328,7 @@ pub unsafe fn boundary_reverse_cases(c_bytes: boundary_Bytes_ref, c_status: Opti
 pub unsafe fn boundary_after(c_acks: boundary_Vec_Acked_ref, c_count: usize, c_status: Option<&mut i32>) -> boundary_Vec_Acked_ref
     requires { ⊤ }
 {
+    if c_acks.lent.view_range().is_some() { refused(c_status, Status::Outlived); return boundary_Vec_Acked_ref { lent: Borrow::none() }; }
     if c_acks.lent.is_none() { missing() }
     let a0 = match c_acks.lent.begin() {
         Err(why) => {
@@ -833,6 +834,16 @@ pub unsafe fn boundary_last_shelf(c_shelves: Option<&boundary_Vec_Shelf>, c_stat
     match given { None => None, Some(it) => Some(boundary_Shelf { handle: call::handle(it) }) }
 }
 
+pub unsafe fn boundary_Bytes_callback_check(source: Option<&boundary_Bytes>) -> i32
+    requires { ⊤ }
+{
+    let Some(source) = source else { return 1 };
+    match call::take(&source.handle) {
+        Err(why) => call::code(why),
+        Ok(it) => { call::put_back(it.own()); 0 }
+    }
+}
+
 pub unsafe fn boundary_piped(c_bytes: boundary_Bytes_ref, c_pipe: Option<&'static boundary_piped_pipe>, c_pipe_data: Option<&'static boundary_piped_pipe_data>, c_status: Option<&mut i32>) -> Option<boundary_Bytes>
     requires { ⊤ }
 {
@@ -889,6 +900,26 @@ pub unsafe fn boundary_scaled(c_it: boundary_Scale) -> boundary_Scale
 {
     let given = boundary::values::scaled(lift_boundary_Scale(c_it));
     lower_boundary_Scale(given)
+}
+
+pub unsafe fn boundary_Message_callback_check(source: Option<&boundary_Message>) -> i32
+    requires { ⊤ }
+{
+    let Some(source) = source else { return 1 };
+    match call::take(&source.handle) {
+        Err(why) => call::code(why),
+        Ok(it) => { call::put_back(it.own()); 0 }
+    }
+}
+
+pub unsafe fn boundary_String_callback_check(source: Option<&boundary_String>) -> i32
+    requires { ⊤ }
+{
+    let Some(source) = source else { return 1 };
+    match call::take(&source.handle) {
+        Err(why) => call::code(why),
+        Ok(it) => { call::put_back(it.own()); 0 }
+    }
 }
 
 pub unsafe fn boundary_sent(c_message: Option<&boundary_Message>, c_send: Option<&'static boundary_sent_send>, c_send_data: Option<&'static boundary_sent_send_data>, c_status: Option<&mut i32>) -> Option<boundary_Message>

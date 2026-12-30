@@ -75,6 +75,15 @@ impl Cache {
         Ok(())
     }
 
+    #[cfg(feature = "rs")]
+    pub fn tidy(&self, limits: Limits) -> Result<()> {
+        if self.root.is_dir() {
+            let now = SystemTime::now();
+            crate::store::throttled(&self.root, limits, now, || self.collect(limits, now, false))?;
+        }
+        Ok(())
+    }
+
     /// Deletes what nobody used for too long, and then what was used longest ago, until the rest fits. Whoever reads an entry
     /// meanwhile finds it damaged.
     pub fn collect(&self, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Collected> {

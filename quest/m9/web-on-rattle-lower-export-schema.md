@@ -23,4 +23,4 @@ Non-goals: inventing a second shared schema beside `ExportSchema`, rewriting `mi
 
 ## Related
 
-- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/quest/m13/spike-direct-mir2llvm-ffi.md) - shares `ExportSchema` / `LoweredUnit` across FFI and web backends
+- [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/docs/direct-mir2llvm-ffi-spike.md) - shares `ExportSchema` / `LoweredUnit` across FFI and web backends

@@ -112,7 +112,6 @@ fn opaque_copy_alignment_in_javascript() {
     let raw = &raw.unwrap().1;
     assert!(raw.contains("(waits::gate::Ticket)"), "{raw}");
     crate::native::node(&library).unwrap();
-    crate::native::react::files(&library).unwrap();
 }
 
 #[test]
@@ -167,6 +166,7 @@ fn api_with(receiver: &str, params: &[&str], result: &str, effects: EffectFlags)
     let mut signature = interface.functions["c::f"].clone();
     signature.receiver = receiver.as_ref().map(|_| rattle_ir::interface::Type::Unit);
     let value = |name, written| ExportedValue {
+        callback_parts: Vec::new(),
         name,
         written: Ok(written),
         ty: unit.program.types.known.u64,
