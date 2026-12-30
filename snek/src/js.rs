@@ -56,24 +56,23 @@ pub fn run(task: Task) -> Result<()> {
             .unwrap_or_else(|| repo.folder(folder))
     };
     let source = if let Some(library) = library {
-        let mut all = Vec::new();
         for folder in folders {
-            all.extend(texts(&repo, &externals, &place(&folder))?);
+            verify_sources(&repo, &externals, &place(&folder))?;
         }
         let exports = library_exports(&library);
         let package = Package {
             program: library.program,
             interface: library.interface,
         };
-        Source::new(package, exports, &all)
+        Source::new(package, exports)
     } else {
         let mut sources = Vec::new();
         for folder in folders {
             let path = place(&folder);
             let exports = exports(&manifest, &folder, task.include_tests)?;
-            let texts = texts(&repo, &externals, &path)?;
+            verify_sources(&repo, &externals, &path)?;
             let package = proof::package(&path).map_err(|it| anyhow!(it))?;
-            sources.push(Source::new(package, exports, &texts).map_err(|it| anyhow!(it))?);
+            sources.push(Source::new(package, exports).map_err(|it| anyhow!(it))?);
         }
         Source::join(sources)
     };
@@ -136,15 +135,14 @@ fn exports(manifest: &Manifest, folder: &str, include_tests: bool) -> Result<Vec
 
 /// Read and verify the .rt files named by a package's proof. The names may point at files in the
 /// checkout, at a crate bundled by snek, or at a pinned external checkout.
-fn texts(
+fn verify_sources(
     repo: &Repo,
     externals: &crate::external::Externals,
     folder: &Path,
-) -> Result<Vec<(String, String)>> {
+) -> Result<()> {
     let hashes = folder.join("mir/sources.sha256");
     let all =
         fs::read_to_string(&hashes).with_context(|| format!("can't read {}", hashes.display()))?;
-    let mut texts = Vec::new();
     for line in all.lines() {
         let (hash, path) = line
             .split_once("  ")
@@ -157,10 +155,9 @@ fn texts(
             proof::hash_of(&bytes) == hash,
             "{path} isn't what the proof of its MIR read"
         );
-        let text = String::from_utf8(bytes).with_context(|| format!("{path} isn't UTF-8"))?;
-        texts.push((path.to_owned(), text));
+        std::str::from_utf8(&bytes).with_context(|| format!("{path} isn't UTF-8"))?;
     }
-    Ok(texts)
+    Ok(())
 }
 
 fn source_file(repo: &Repo, externals: &crate::external::Externals, path: &str) -> Result<Vec<u8>> {
