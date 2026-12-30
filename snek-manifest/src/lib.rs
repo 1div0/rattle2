@@ -163,6 +163,9 @@ pub struct Binaries {
     pub compiler: Digest,
     /// The hash of the bundle with that compiler, the logic and the proven standard library.
     pub stdlib: Digest,
+    /// The hash of the path and the bytes of each file in that bundle, as `snek toolchain` says it. Without it nothing proves there. A
+    /// commit from before this key has none.
+    pub manifest: Option<Digest>,
 }
 
 /// A repository that crates are ported from.
@@ -447,6 +450,9 @@ pub struct Ffi {
     /// Whether an export of this crate may panic. The proof of the glue shows of every other export that it does not.
     #[serde(default)]
     pub may_panic: bool,
+    /// Exported functions that C and C++ can also start as a cancellable task.
+    #[serde(default)]
+    pub async_functions: Vec<String>,
 }
 
 /// A program kept only for WebAssembly GC tests.
@@ -667,6 +673,19 @@ impl Entry {
             }
             if !self.rs.as_ref().is_some_and(|rs| rs.exports.contains(path)) {
                 return Err(format!("it doesn't export {path}, which is to be left out"));
+            }
+        }
+        let mut tasks = BTreeSet::new();
+        for path in &ffi.async_functions {
+            if !tasks.insert(path) {
+                return Err(format!("async-functions: duplicate `{path}`"));
+            }
+            // A library of several crates may leave one out, so it couldn't tell that from a mistake.
+            if !self.rs.as_ref().is_some_and(|rs| rs.exports.contains(path)) {
+                return Err(format!("async-functions: no export at `{path}`"));
+            }
+            if ffi.refused.contains(path) {
+                return Err(format!("async-functions: `{path}` is refused"));
             }
         }
         if let Some([poll, wake]) = &ffi.poll {

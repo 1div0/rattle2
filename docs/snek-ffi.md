@@ -76,8 +76,8 @@ if (slab_Bytes_ref_hold(chunk, &held) == SNEK_STATUS_OK) { // nothing changes or
 | A C function calls the crate's only where its `requires` holds, stays in bounds and never overflows. It panics only if the crate may, as `boundary` does. Else it ends the process where C broke a rule that it can see, such as a null handle | **Proven** by Rattle, about the 64-bit MIR of [each glue crate](../rattle/slab_c). The C, C++, Go, Swift, Kotlin and Node wrappers and handshakes are tested only |
 | Who may use a value that has a handle, and how long a borrow stands | **Proven** [of the runtime](../rattle/ffi_runtime/README.md#who-may-use-a-handle), for any number of threads |
 | No function leaks what it takes, frees it twice or uses it after | **Checked by Rattle's compiler**, by types that are linear. No theorem states it. `unsafe` could get around it, so [a test](../snek-ffi/tests/committed.rs) looks for it in all that `snek ffi` writes: no body has any |
-| Each of the 1,659 C functions of `boundary`, `moq_wire`, `slab` and [a small library written by hand](../rattle/lent) does what Rattle's interpreter does, through LLVM | **Tested** by [`snek-ffi/test.sh`](../snek-ffi/test.sh), with AddressSanitizer in C and in the library: each call that the interpreter recorded. It fails if no test calls a function. The interpreter calls nothing of [`kept`](../rattle/kept), which only tests by hand do, in [Swift](../snek-ffi/swift/kept.swift) and [JavaScript](../snek-ffi/javascript/kept.mjs). That leaves out the `==`, hash and `zeroed` of its `Bytes` |
-| Each of the 1,887 C++ functions over them does too, and every value is freed once | **Tested** by the same calls [from C++](../snek-ffi/examples/replay/cpp.rs), also with AddressSanitizer |
+| Each of the 1,670 C functions of `boundary`, `moq_wire`, `slab` and [a small library written by hand](../rattle/lent) does what Rattle's interpreter does, through LLVM | **Tested** by [`snek-ffi/test.sh`](../snek-ffi/test.sh), with AddressSanitizer in C and in the library: each call that the interpreter recorded. It fails if no test calls a function. The interpreter calls nothing of [`kept`](../rattle/kept), which only tests by hand do, in [Swift](../snek-ffi/swift/kept.swift) and [JavaScript](../snek-ffi/javascript/kept.mjs). That leaves out the `==`, hash and `zeroed` of its `Bytes` |
+| Each of the 1,902 C++ functions over them does too, and every value is freed once | **Tested** by the same calls [from C++](../snek-ffi/examples/replay/cpp.rs), also with AddressSanitizer |
 | Enum values and tags match Rattle's `#[repr(i32)]` with `-fshort-enums` | **Tested** by compiling the generated headers and replaying [`boundary`'s recorded calls](../rattle/boundary/src/calls.rt) in C11, C23 and C++23 |
 | A string, a list, a message and bytes go from one call into another with no copy | **Tested** in [C](../snek-ffi/replay/handles.c), [C++](../snek-ffi/replay/handles.cpp) and [Go](../snek-ffi/go/uses_test.go), by counting copies and allocations |
 | A handle that moved, and a borrow whose value was changed, moved or freed since `as_ref` or a function lent it, are refused, and not read | **Tested** there too, also from several threads. That the runtime under them refuses it is **proven** |
@@ -148,6 +148,24 @@ const auto held = chunk.hold(); // or until the guard goes: held.span()
 Three crates never crossed, as each exports one of those shapes: `comb`, `kodecs_h264` and `moq_json`. `boundary` has more shapes than any other crate, to test `mir2rs`. [Twenty-five of its exports](../snek-ffi/replay/refused.rs) are refused, [each by its reason](../snek-ffi/tests/committed.rs). The tests here replay the rest.
 
 rust2 has futures, callback traits and constants too, which we left out, as no proven crate exports any.
+
+**A call can also run elsewhere, and be cancelled**, in C and C++. `async-functions` below `[ffi]` in a crate's `snek.toml` names free functions, and each gets an `_async` form beside its own:
+
+```c
+static void routed(void *user_data, bool cancelled, lent_Vec_Mark *error, lent_Vec_Mark *value); // owns both, and at most one is there
+
+lent_set_dispatcher(dispatch, queue); // once. It gets each lent_work, which any thread runs once with lent_work_run
+status = lent_routed_async(marks, true, routed, user_data, &task);
+lent_task_cancel(task); // asks. If the result was there first, the callback gets it
+lent_task_free(task);   // doesn't cancel. The callback still runs
+lent_shutdown();        // waits for all dispatched work, so something else has to run it
+```
+
+- **The callback runs exactly once**, on the thread that runs the work, and maybe before the call returns. A cancelled call drops its result or its error first, and gives neither.
+- **A call that takes a handle returns a status**, as any checked call does, and gives the task through its last parameter. C++ returns the task, or throws. If a handle or a null output is refused, nothing started: the callback never runs, no task is written, and `user_data` stays the caller's. A call that takes no handle returns the task itself.
+- **`_shutdown` ends admission for good**, so a later call runs its callback before it returns, as cancelled. It waits until each dispatch and callback returned, so call it before the host's runtime goes away, and never from a callback. `_started` reads one atomic and no lock, so a child may call it after `fork`.
+- **It refuses, by name:** a method, an argument or a result that borrows, a result that is neither plain nor one handle, a function that isn't `#[total]`, and one of a crate that `may-panic`.
+- **What is proven** is [the task's state machine](../rattle/ffi_runtime/README.md#tasks), about its MIR for 64 bits. The headers, what LLVM makes of the library, and the races of cancelling and shutting down are **tested** with AddressSanitizer by [`snek-ffi/test.sh`](../snek-ffi/test.sh) and ThreadSanitizer by [`snek-ffi/async.sh`](../snek-ffi/async.sh). The second only sees the C and C++ around the library.
 
 **A change that breaks callers is refused.** `snek ffi --lock` writes what a crate exports to its `api.json`, as for [`moq_wire`](../rattle/moq_wire/api.json), [`slab`](../rattle/slab/api.json) and [`ffi`'s library](../ffi/api.json). Each later run compares C's declarations with those, the types that are the same in C, such as `Cache` and `Option<Cache>`, and which handles many threads may read at once. `--breaking` lets a change through, and `just ci` fails if the file isn't of the MIR. For `boundary`, whose examples may change, [its C surface](../snek-ffi/surface/boundary.h) is there for a review to read.
 
