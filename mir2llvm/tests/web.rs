@@ -557,6 +557,14 @@ fn a_borrow_ends_with_its_memory() {
         parameter it \"&'a [Set]\" \"t::Set\"
         result \"&'a [Set]\" \"t::Set\"
     }
+    public_fn t::nothing {
+        lifetime \"a\"
+        parameter it \"&'a [Nothing]\" \"t::Nothing\"
+        result \"&'a [Nothing]\" \"t::Nothing\"
+    }
+    public_type t::Nothing {
+        derive \"Copy\"
+    }
     public_type t::Set {
         derive \"Drop\"
         drop \"t::impl-Drop-for-Set::drop\"
@@ -564,6 +572,7 @@ fn a_borrow_ends_with_its_memory() {
     }";
     let mir = "fn t::same(_0: t1) -> t1 { term t0 = u8 term t1 = core::slice::RefSlice<t0> return _0 }
     fn t::all(_0: t1) -> t1 { term t0 = t::Set term t1 = core::slice::RefSlice<t0> return _0 }
+    fn t::nothing(_0: t1) -> t1 { term t0 = t::Nothing term t1 = core::slice::RefSlice<t0> return _0 }
     fn \"t::impl-Drop-for-Set::drop\"(_0: non_null) -> unit {
         term t0 = t::Set let _1: raw_pointer let _2: usize let _3: unit
         _1 = load *(_0: t0).0.0.0.0.0.0
@@ -572,6 +581,7 @@ fn a_borrow_ends_with_its_memory() {
         return _3
     }
     fn \"heap::alloc::impl-Allocator-for-Heap::deallocate\"(_0: non_null, _1: raw_pointer, _2: usize, _3: usize) -> unit { return 0:unit }
+    type t::Nothing { variant() }
     type t::Set {
         term t0 = u8 term t1 = alloc::alloc::Global term t2 = impl \"alloc::alloc::impl-Allocator-for-Global\"
         term t3 = alloc::vec::Vec<t0, t1, t2> variant(t3)
@@ -581,7 +591,7 @@ fn a_borrow_ends_with_its_memory() {
     type alloc::vec::Header<t0> { variant(non_null, usize, usize) }
     type alloc::alloc::Global { variant() }";
     let package = rattle_fixtures::package("t", interface, mir).expect("a package");
-    let exports = vec!["t::same".into(), "t::all".into()];
+    let exports = vec!["t::same".into(), "t::all".into(), "t::nothing".into()];
     let source = Source::new(package, exports).expect("a source");
     let out = tempfile::tempdir().expect("a folder");
     build(&source, Level::Speed, out.path());

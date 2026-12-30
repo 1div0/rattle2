@@ -10,7 +10,7 @@ Make mismatched FFI headers, wrappers, and compiled native libraries fail closed
    - **Node:** `::contract` exported from `NAME.node` and verified against `index.json` (plus exact export-table check) in `bindNative()`, plus exact `argc == COUNT` checking in [`mir2llvm/src/node.rs`](/mir2llvm/src/node.rs) (`node.call.N`).
 2. **Fail-closed C status returns & dead-API cleanup:** return `snek_status` directly as a `[[nodiscard]]` return value (`SNEK_STATUS_OK = 0` on success, moving value outputs into null-checked `out` parameters) so callers cannot reuse stale `snek_status`, skip checking errors, or receive `MaybeUninit::uninit()` opaque structs by value; remove `{lib}_status_holder()` (which always returns `NULL`) or implement thread-local holder tracking.
 3. **Close Node, Kotlin `ReaderPump`, and `may-panic` API contract holes:**
-   - **Node (`native.mjs`):** make composite `[Symbol.dispose]()` atomic (no half-moved `(HandleA, HandleB)` corruption), respect `types[of].is_copy` in `inputs().take()` (so passing an opaque `Copy` record `f(x, x)` works without destroying `x`), and eagerly reject `SharedArrayBuffer` in `api.view()`.
+   - **Node (`native.mjs`):** make composite `[Symbol.dispose]()` atomic (no half-moved `(HandleA, HandleB)` corruption), respect `types[of].is_copy` in `inputs().take()` (so passing an opaque `Copy` record `f(x, x)` works without destroying `x`), and eagerly reject `SharedArrayBuffer` in `api.borrowBytes()`.
    - **Kotlin (`kotlin.rs` / `readers.kt`):** mark `ReaderPump`-owned `POLL`/`POP`/`HOLD`/`CLOSE` methods `internal` when `ffi.poll` is set so callers cannot bypass `ReaderPump` and steal wake tokens.
    - **`may-panic` auditability:** record `may-panic` (scoped per function where possible, not silently stripping `#![never_panics]` crate-wide with no record) in `api.json`, generated header comments, and `snek-ffi.json`.
 
@@ -36,7 +36,7 @@ Implementation steps:
    - Record `may_panic` (per function / library) in `api.json`, generated header comments, and `snek-ffi.json`, and keep `#![never_panics]` on non-panicking glue functions instead of dropping it silently for an entire multi-crate library.
 
 3. **Fix Node runtime & Kotlin `ReaderPump` encapsulation ([`snek-ffi/src/native/native.mjs`](/snek-ffi/src/native/native.mjs), [`snek-ffi/src/kotlin.rs`](/snek-ffi/src/kotlin.rs), [`snek-ffi/src/kotlin/readers.kt`](/snek-ffi/src/kotlin/readers.kt)):**
-   - In `native.mjs`: make composite `[Symbol.dispose]()` validate/reserve all member handles before freeing any (or mark each freed member moved individually so a failed `HandleB` cannot leave a half-dead composite live); honor `types[of].is_copy` in `inputs().take()` so opaque `Copy` values can be passed multiple times (`f(x, x)`) and are not consumed in `commit()`; reject `!(bytes.buffer instanceof ArrayBuffer)` eagerly in `view(bytes)`.
+   - In `native.mjs`: make composite `[Symbol.dispose]()` validate/reserve all member handles before freeing any (or mark each freed member moved individually so a failed `HandleB` cannot leave a half-dead composite live); honor `types[of].is_copy` in `inputs().take()` so opaque `Copy` values can be passed multiple times (`f(x, x)`) and are not consumed in `commit()`; reject `!(bytes.buffer instanceof ArrayBuffer)` eagerly in `borrowBytes(bytes)`.
    - In `kotlin.rs`: when `ffi.poll` is configured, emit `POLL`, `POP`, `HOLD`, and `CLOSE` as `internal` on `Bindings` so callers must go through `ReaderPump` and cannot steal wake tokens.
 
 4. **Verification (proven vs tested):**

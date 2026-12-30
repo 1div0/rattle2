@@ -221,15 +221,6 @@ export async function binding({ folder }, host) {
 	exercise(api, names);
 	const { request } = await host.load(folder + "/own.mjs");
 	assert(request(api, encode("demo")) === "demo", "a request in an arena");
-	const zst = description.types.findIndex((type) => {
-		const list = type.vec ?? type.string ?? type.slice ?? type.text;
-		return list !== undefined && Number.isInteger(list.memory) && description.memories[list.memory]?.linear === 0;
-	});
-	if (zst >= 0) {
-		const sparse = [];
-		sparse.length = 0x8000_0000;
-		refuses(RangeError, () => api.copyIn(zst, sparse), "array too long");
-	}
 	return true;
 }
 
@@ -243,6 +234,12 @@ export async function borrows({ folder }, host) {
 	const set = numbered((it) => it.struct);
 	const sets = numbered((it) => it.slice && description.memories[it.slice.memory].of === set);
 	assert(bytes >= 0 && set >= 0 && sets >= 0, "a description with each type");
+
+	const nothings = numbered((it) => it.slice && description.memories[it.slice.memory].linear === null);
+	assert(nothings >= 0, "a list whose elements have no bytes");
+	const sparse = [];
+	sparse.length = 0x8000_0000;
+	refuses(RangeError, () => api.copyIn(nothings, sparse), "array too long");
 
 	const copied = api.t.same(api.copy(Uint8Array.of(1, 2, 3)));
 	assert(showBytes(api, copied) === "1,2,3", "a borrow of a region");

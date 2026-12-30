@@ -132,6 +132,33 @@ function bytes(slab) {
 		}
 	}
 	store[Symbol.dispose]();
+	fills(slab);
+}
+
+// Memory that grows or is used again while a callback fills it would lose what the callback writes.
+function fills(slab) {
+	const { StreamSlab } = slab.slab;
+	const store = StreamSlab.new(16, 4);
+	const region = slab.reserve(4);
+	const inner = [
+		() => slab.reserve(1 << 20),
+		() => slab.region(1 << 20, 1),
+		() => slab.copy(new Uint8Array(1 << 20)),
+		() => slab.end(),
+		() => region.write([1]),
+		() => region.fill(() => 0),
+		() => StreamSlab.append(store, region),
+	];
+	region.fill((into) => {
+		for (const run of inner) refuses(run, TypeError, "re-entrant");
+		into.set([1, 2, 3, 4]);
+	});
+	ok(hex(region.readBytes()) === "01020304", "a fill lost its bytes");
+	refuses(() => region.fill(() => { throw new RangeError("the callback's own"); }), RangeError, "the callback's own");
+	refuses(() => region.fill(async () => 0), TypeError, "can't wait");
+	region.write([5]);
+	ok(hex(region.readBytes()) === "05020304", "a fill that threw ended");
+	store[Symbol.dispose]();
 }
 
 // Whoever finds the native functions can't break them either.

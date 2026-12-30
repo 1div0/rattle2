@@ -44,8 +44,12 @@ export function regions(memory, base = 0) {
 	let reserved = base;
 	let scratch = base;
 	let explicitEnd = base;
+	// Growing or reusing the memory during `fill` would lose what its callback writes.
+	let filling = false;
+	const idle = () => { if (filling) throw new TypeError("re-entrant call during a region fill"); };
 
 	function region(offset, length, isTemporary = false) {
+		idle();
 		if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(length) || length < 0 || length > 0x7fff_ffff)
 			throw new RangeError("invalid byte range");
 		const at = base + offset;
@@ -58,6 +62,7 @@ export function regions(memory, base = 0) {
 			at,
 			length,
 			write(source, offset = 0) {
+				idle();
 				const range = ranges.get(token);
 				if (!range) throw new TypeError("expired region");
 				if (!Number.isSafeInteger(offset) || offset < 0 || offset > length) throw new RangeError("invalid byte offset");
@@ -72,12 +77,18 @@ export function regions(memory, base = 0) {
 				return new Uint8Array(memory.buffer, at, length).slice();
 			},
 			fill(run) {
+				idle();
 				const range = ranges.get(token);
 				if (!range) throw new TypeError("expired region");
 				if (typeof run !== "function") throw new TypeError("expected fill callback");
-				const result = run(new Uint8Array(memory.buffer, at, length));
-				if (typeof result?.then === "function") throw new TypeError("a region fill can't wait");
-				return result;
+				filling = true;
+				try {
+					const result = run(new Uint8Array(memory.buffer, at, length));
+					if (typeof result?.then === "function") throw new TypeError("a region fill can't wait");
+					return result;
+				} finally {
+					filling = false;
+				}
 			},
 		};
 		Object.freeze(token);
@@ -88,6 +99,7 @@ export function regions(memory, base = 0) {
 	}
 
 	function reserve(length) {
+		idle();
 		if (!Number.isSafeInteger(length) || length < 0) throw new RangeError("invalid reserved length");
 		if (temporary.size) throw new TypeError("cannot reserve while a temporary copy is live");
 		const at = Math.max(reserved, scratch, Math.ceil(explicitEnd / 16) * 16);
@@ -99,6 +111,7 @@ export function regions(memory, base = 0) {
 	}
 
 	function copy(bytes) {
+		idle();
 		if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
 		// Growing the memory may detach what the bytes are of.
 		const source = bytes.slice();
@@ -112,6 +125,7 @@ export function regions(memory, base = 0) {
 	}
 
 	function end() {
+		idle();
 		for (const token of temporary) ranges.delete(token);
 		temporary.clear();
 		scratch = reserved;
@@ -119,6 +133,7 @@ export function regions(memory, base = 0) {
 
 	return {
 		range(token) {
+			idle();
 			const range = ranges.get(token);
 			if (!range) throw new TypeError("expected a region from this instance");
 			return range;

@@ -72,3 +72,33 @@ fn qualified_names_survive_a_different_export_order() {
         assert!(!out.contains("readonly Vec:"));
     }
 }
+
+#[test]
+fn a_later_export_renames_nothing() {
+    let list = |element| Type::List {
+        element,
+        text: false,
+        can_make: true,
+        can_split: true,
+    };
+    let names = ["u8", "Vec<u8>", "u64", "Vec<u64>"].map(String::from);
+    let types = [
+        Type::Integer(8, false),
+        list(0),
+        Type::Integer(64, false),
+        list(2),
+    ];
+    let (before, old) = generate(&names[..2], &types[..2], []).unwrap();
+    let (after, new) = generate(&names, &types, []).unwrap();
+    let declared = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|it| it.contains("Vec_u8"));
+        lines.map(String::from).collect()
+    };
+    assert!(!declared(&before).is_empty());
+    assert_eq!(declared(&before), declared(&after));
+
+    let path = |it| serde_json::to_value(it).unwrap()["types"]["Vec_u8"].clone();
+    let (old, new) = (path(old), path(new));
+    assert!(old.is_object());
+    assert_eq!(old, new);
+}
