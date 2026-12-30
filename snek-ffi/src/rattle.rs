@@ -40,12 +40,7 @@ pub fn raw_of(library: &str) -> String {
 
 /// The crates with the C functions of a library whose header has the hash `contract`: the files, each from the folder of all crates.
 /// All of it is `#![never_panics]`, but for the exports of `Api::may_panic`, which say so themselves.
-pub fn files(
-    abi: &Abi,
-    sources: &Sources,
-    names: &Names,
-    contract: u64,
-) -> Result<Files> {
+pub fn files(abi: &Abi, sources: &Sources, names: &Names, contract: u64) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names);
     writer.library(contract);
     (0..abi.api.objects.len()).for_each(|i| writer.holds(i));
@@ -53,12 +48,7 @@ pub fn files(
 }
 
 /// The same typed operations over ffi_runtime, with only JNI entry points in the resulting library.
-pub fn jni(
-    abi: &Abi,
-    sources: &Sources,
-    names: &Names,
-    contract: u64,
-) -> Result<Files> {
+pub fn jni(abi: &Abi, sources: &Sources, names: &Names, contract: u64) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names);
     writer.jni_access();
     writer.line(

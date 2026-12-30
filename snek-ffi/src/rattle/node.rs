@@ -57,12 +57,7 @@ struct Glue<'a> {
 }
 
 /// The crates of Rattle with the functions of an addon, for the folder of all crates.
-pub fn files(
-    abi: &Abi,
-    native: &Native,
-    sources: &Sources,
-    names: &Names,
-) -> Result<Files> {
+pub fn files(abi: &Abi, native: &Native, sources: &Sources, names: &Names) -> Result<Files> {
     let mut writer = Writer::new(abi, sources, names);
     writer.for_python = true;
     let mut glue = Glue {

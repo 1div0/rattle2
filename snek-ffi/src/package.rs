@@ -290,10 +290,5 @@ pub fn files(library: &Library) -> Result<Files> {
 /// The crate of Rattle with the C functions that the header of [`files`] declares, for a folder [`crate_of`](crate::rattle::crate_of) it.
 pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
     let abi = Abi::new(&library.api, &library.name)?;
-    rattle::files(
-        &abi,
-        &library.sources,
-        names,
-        header::contract_hash(&abi),
-    )
+    rattle::files(&abi, &library.sources, names, header::contract_hash(&abi))
 }
