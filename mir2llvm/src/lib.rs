@@ -59,6 +59,7 @@ use std::fmt;
 use std::num::NonZeroUsize;
 use tools::Image;
 
+pub use emit::{translate_text, typed_vertical_slice};
 #[doc(hidden)]
 pub use libcall::wide;
 pub use options::{Facts, NativeOptions, Options, Wasm32Options};

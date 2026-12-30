@@ -284,13 +284,13 @@ impl NativeTarget {
         self.triple().contains("-windows-")
     }
 
-    /// The attributes by which a system can go up the stack from any instruction of a function, as `clang` has them. Apple's own
-    /// `backtrace` goes by frame pointers, and its crash reports and all other systems by the tables.
-    pub fn traceable(self) -> &'static str {
+    /// What `frame-pointer` is for a function that a system can go up the stack from, beside its `uwtable`, as `clang` has them.
+    /// Apple's own `backtrace` goes by frame pointers, and its crash reports and all other systems by the tables.
+    pub fn frame_pointer(self) -> Option<&'static str> {
         match (self.is_apple(), self.is_arm()) {
-            (false, _) => " uwtable",
-            (true, true) => " uwtable \"frame-pointer\"=\"non-leaf\"",
-            (true, false) => " uwtable \"frame-pointer\"=\"all\"",
+            (false, _) => None,
+            (true, true) => Some("non-leaf"),
+            (true, false) => Some("all"),
         }
     }
 

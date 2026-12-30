@@ -177,7 +177,7 @@ impl Library<'_> {
             if options.has_debug {
                 // Its types would lead to the headers of this host.
                 clang.args(["-gline-tables-only", "-fdebug-compilation-dir=."]);
-                // As `Target::traceable` has them for the rest.
+                // The rest has `uwtable` for them.
                 clang.arg("-fasynchronous-unwind-tables");
                 clang.arg(match target.is_windows() {
                     true => "-gcodeview",
