@@ -6,7 +6,9 @@ use mir2llvm::library::Library;
 use mir2llvm::node::Host;
 use mir2llvm::python::Abi as PythonAbi;
 use mir2llvm::web::{Built, Level, Source};
-use mir2llvm::{Binding, Facts, Module, Options, Request, Target};
+use mir2llvm::{
+    Binding, Facts, Features, Module, NativeOptions, NativeTarget, Request, UnprovedProgram,
+};
 use mir2llvm_tv::subject::Subject;
 use mir2llvm_tv::verdict::{self, Kind};
 use rattle_ir::pkg::Package;
@@ -94,7 +96,8 @@ impl Bound {
         Ok(c.ok_or_else(|| format!("{} has no [c]", self.name))?)
     }
 
-    fn module(&self, options: &Options) -> Result<(Binding, Module), Error> {
+    /// Its facts are taken for granted, as no proof is of a random crate.
+    fn module(&self, options: &NativeOptions) -> Result<(Binding, Module), Error> {
         let Package { program, interface } = &self.glue.package;
         let binding = Binding::from(self.c()?);
         let checked = binding.clone().verify(&self.folder, program, interface)?;
@@ -103,19 +106,19 @@ impl Bound {
             interface: Some(interface),
             ..Request::default()
         };
-        let module = mir2llvm::translate(program, &request, options)?;
+        let program = UnprovedProgram::new(program).assume_proven_for_testing();
+        let module = mir2llvm::translate(program, &request, *options)?;
         Ok((binding, module))
     }
 
     /// Makes the library that a program loads, with AddressSanitizer if it can have that. `kind` is what the caller needs beside the
     /// functions.
     pub fn build(&self, out: &Path, kind: Extra, is_sanitized: bool) -> Result<PathBuf, Error> {
-        let target = Target::host().ok_or("no library is for this host")?;
-        let options = Options {
-            target,
+        let target = NativeTarget::host().ok_or("no library is for this host")?;
+        let options = NativeOptions {
             facts: Facts::ALL,
             is_sanitized,
-            ..Options::default()
+            ..NativeOptions::new(target)
         };
         let c = self.c()?;
         let (binding, mut module) = self.module(&options)?;
@@ -127,6 +130,7 @@ impl Bound {
             name,
             modules: Vec::new(),
             sources: Vec::new(),
+            drivers: BTreeSet::new(),
             exports: BTreeSet::new(),
             host: BTreeSet::new(),
             may_take: BTreeSet::new(),
@@ -175,11 +179,11 @@ impl Bound {
 
     /// Has `mir2llvm-tv` compare what C calls with its MIR.
     pub fn validate(&self) -> Result<Validated, Error> {
-        let target = Target::host().ok_or("no library is for this host")?;
+        let target = NativeTarget::host().ok_or("no library is for this host")?;
         settle(Subject::of_crate(
             &self.folder,
             self.glue.package.clone(),
-            target,
+            target.into(),
             &[],
         )?)
     }
@@ -238,7 +242,7 @@ pub fn web(
         Aliases::default(),
     )?;
     std::fs::create_dir_all(work)?;
-    Built::new(&source, "", Level::Speed, work)?.write(out)?;
+    Built::new(&source, Features::default(), Level::Speed, work)?.write(out)?;
     if let Some(tamper) = tamper {
         for name in ["index.mjs", "index.json"] {
             let mut text = std::fs::read_to_string(out.join(name))?;

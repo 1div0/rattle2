@@ -9,7 +9,7 @@ fn c_module() -> (Subject, String) {
     let subject = Subject::of_crate(
         &root().join("rattle/c_abi_models"),
         rattle_ir::proof::package(&root().join("rattle/c_abi_models")).unwrap(),
-        Target::LinuxX64,
+        mir2llvm::NativeTarget::LinuxX64.into(),
         &[],
     )
     .unwrap();
@@ -160,11 +160,7 @@ fn wire_web_subject() -> Subject {
 
 fn web_parts(subject: &Subject) -> mir2llvm::web::Web {
     let source = subject.web.as_ref().unwrap();
-    let options = Options {
-        target: Target::Wasm32,
-        facts: Facts::default(),
-        ..Options::default()
-    };
+    let options = Wasm32Options::default();
     mir2llvm::web::emit(source, &options, &subject.plain).unwrap()
 }
 
@@ -352,7 +348,7 @@ fn catches_wrong_lent_pointer_and_borrow_length() {
     let subject = Subject::of_crate(
         &root().join("rattle/slab_c"),
         rattle_ir::proof::package(&root().join("rattle/slab_c")).unwrap(),
-        Target::LinuxX64,
+        mir2llvm::NativeTarget::LinuxX64.into(),
         &[],
     )
     .unwrap();
@@ -452,7 +448,13 @@ fn checks_web_variant_discriminant() {
 fn glue(name: &str) -> (Subject, String) {
     let folder = root().join("rattle").join(name);
     let package = rattle_ir::proof::package(&folder).unwrap();
-    let subject = Subject::of_crate(&folder, package, Target::LinuxX64, &[]).unwrap();
+    let subject = Subject::of_crate(
+        &folder,
+        package,
+        mir2llvm::NativeTarget::LinuxX64.into(),
+        &[],
+    )
+    .unwrap();
     let module = subject.translate(&subject.exports).unwrap();
     (subject, module)
 }

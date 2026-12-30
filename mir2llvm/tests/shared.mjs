@@ -121,7 +121,8 @@ export class Web extends Values {
 			const item = this.memories[list.memory].of;
 			const { integer } = this.types[item];
 			if (integer?.[0] === 8 && !integer[1]) return hexOf(items);
-			return items.map((it, i) => this.show(item, [it], wanted?.[i]));
+			// The `map` of a typed array would make numbers of what this shows.
+			return Array.from(items, (it, i) => this.show(item, [it], wanted?.[i]));
 		}
 		const { tag, fields } = this.own.split(value);
 		const index = t.enum?.findIndex((it) => it.name === tag);
