@@ -90,6 +90,13 @@ class Catalog(unittest.TestCase):
         linked = "| `a` and `low` end | **Proven**, if [these](it.axioms) hold |"
         self.assertEqual(self.run_on(given | self.page(linked))[0], "")
 
+    def test_no_proof_takes_what_a_stand_in_has_to_keep(self):
+        given = {"rattle/a/stand-ins.axioms": ""}
+        self.assertEqual(self.run_on(given)[0], "")
+        linked = ROW.replace("**Proven** by Rattle", "**Proven** by Rattle, and its Rust is tested against [these](stand-ins.axioms)")
+        self.assertEqual(self.run_on(given | self.page(linked))[0], "")
+        self.refuses(given | {"rattle/a/it.axioms": ""}, "only holds with rattle/a/it.axioms")
+
     def test_axioms_apply_only_to_the_crates_in_the_row(self):
         given = {"rattle/a/it.axioms": ""}
         first = "| `a` ends | **Proven** if [these](it.axioms) hold |"

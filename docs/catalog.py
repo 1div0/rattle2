@@ -27,6 +27,8 @@ from os.path import dirname, join, normpath, relpath
 from pathlib import Path
 
 VERDICTS = ("**Proven", "**Tested", "**Validated", "Checked", "Trusted")
+# What Rust in the place of a proven crate has to keep. No proof of MIR assumes it, so no `**Proven**` row rests on it.
+STAND_INS = "/stand-ins.axioms"
 HEADER = ["| Claim | How we know |", "|---|---|"]
 # What others wrote and `just third-party-prove` proves isn't in a crate of ours. This file pins it.
 OTHERS = {"rattle/corpus": "third_party.tsv"}
@@ -118,6 +120,11 @@ class Repo:
     def text(self, file):
         return (self.root / file).read_text()
 
+    def own_axioms(self, folder):
+        """What the proof of this folder's MIR assumes. `stand-ins.axioms` is about Rust in the place of a crate that is proven."""
+        return {it for it in self.files
+                if dirname(it) == folder and it.endswith(".axioms") and not it.endswith(STAND_INS)}
+
     def axioms(self, crate):
         """The direct and transitive axiom files used by a crate's proof."""
         path = self.resolve(crate)
@@ -125,7 +132,7 @@ class Repo:
             return set()
         name = self.crate_names[path]
         folder = self.crates[name]
-        found = {it for it in self.files if dirname(it) == folder and it.endswith(".axioms")}
+        found = self.own_axioms(folder)
         manifest = self.manifests[path]
         # FFI crates are proved by a sibling `<crate>_models` program. Its
         # imports.axioms are the proof assumptions for the library crate.
@@ -134,7 +141,7 @@ class Repo:
                            self.manifests[model_path].get("deps", [])[:1] in ([path], [self.crate_names[path]])), None)
         if not found and model_path is not None:
             model_folder = self.crates[self.crate_names[model_path]]
-            found |= {it for it in self.files if dirname(it) == model_folder and it.endswith(".axioms")}
+            found |= self.own_axioms(model_folder)
         c = manifest.get("c", {})
         taking = [section for section, present in (
             ("[foreign]", "foreign" in manifest),
@@ -157,7 +164,7 @@ class Repo:
         seen.add(path)
         name = self.crate_names[path]
         folder = self.crates[name]
-        found = {it for it in self.files if dirname(it) == folder and it.endswith(".axioms")}
+        found = self.own_axioms(folder)
         manifest = self.manifests[path]
         for dependency in manifest.get("deps", []):
             found |= self.axiom_files(dependency, seen)
@@ -265,7 +272,8 @@ class Repo:
                 self.errors.append(f"{page}: has no `<!-- proven -->` rows")
             pinned = OTHERS.get(dirname(page))
             for where, line, is_proven in rows:
-                linked = {it[0] for link in links(line) if (it := target(page, link)) and it[0].endswith(".axioms")}
+                linked = {it[0] for link in links(line) if (it := target(page, link)) and it[0].endswith(".axioms")
+                          and not it[0].endswith(STAND_INS)}
                 cells = re.split(r"(?<!\\)\|", line)
                 verdict = cells[2]
                 if tested := re.search(r"\*\*tested\b", verdict, flags=re.IGNORECASE):
