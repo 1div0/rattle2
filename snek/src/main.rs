@@ -52,7 +52,6 @@ mod rs_cache;
 mod runner;
 mod sandbox;
 mod seen;
-mod stdlib;
 mod store;
 #[cfg(test)]
 mod test;
@@ -88,6 +87,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 use external::Externals;
 use mir::{Mirs, Named, Releases};
 use older::Older;
+use rattle_ir::modules::needs_image;
 use rattle_ir::pkg::{self, Package};
 use repo::{Reader, Repo};
 use report::{Failure, Line, Note, Outcome};
@@ -99,7 +99,6 @@ use snek::cases::{self, Case};
 use snek::explain::{self, Record, Was};
 use snek::ledger::{self, Standing, Target};
 use snek::manifest::{Manifest, name_of};
-use snek::modules::needs_image;
 use snek::plan::{Aim, Claim, Crate, Kind, Level, Logic, Mode, Plan, Printing, StepId, Tools};
 use snek::session::{Policy, Session, State, Toolchain};
 use snek::{answers, goals};
@@ -725,17 +724,16 @@ impl Host {
             && it.mir().is_some()
             && !c.imports.is_empty()
         {
-            // Without one, the comparison says what belongs there.
             let path = self
                 .repo
                 .root
                 .join(folder)
                 .join(rattle_lower::binding::AXIOMS);
-            let list = if path.exists() {
-                fs::read(path)?
-            } else {
-                Vec::new()
-            };
+            // A proof of it says what belongs there.
+            if !path.exists() {
+                return Ok(Standing::rejected());
+            }
+            let list = fs::read(path)?;
             let axioms = c.imports.keys().cloned().collect();
             return Ok(standing.with_imports(axioms, snek::Digest::of(&list)));
         }
@@ -748,6 +746,78 @@ impl Host {
         };
         let list = fs::read_to_string(self.store.file(list)?)?;
         Ok(standing.named(&list)?)
+    }
+
+    /// What is known of a crate, with what its Rust is worth beside its MIR.
+    fn line(
+        &self,
+        folder: String,
+        target: Option<Target>,
+        settled: Result<Standing, ledger::LedgerRejection>,
+    ) -> Line {
+        let ours = self.repo.inside(&folder);
+        let rs = ours.and_then(|it| self.manifest.rs(it));
+        let has_stand_ins = rs.is_some_and(|it| !it.stand_ins.is_empty());
+        Line::new(folder, target, settled).with_rust(has_stand_ins)
+    }
+
+    /// Whether the translation of this folder's program takes contracts as given that its proof doesn't show, or could run what is only
+    /// for proofs.
+    fn has_contracts(&self, folder: &str) -> bool {
+        let own = self.repo.folder(folder);
+        let chain = self.manifest.chain(folder).unwrap_or_default();
+        self.manifest.c(folder).is_some_and(|it| {
+            !it.imports.is_empty() || own.join(rattle_lower::binding::AXIOMS).exists()
+        }) || self.manifest.rs(folder).is_some_and(|it| {
+            !it.stand_ins.is_empty() || own.join(rattle_lower::stand_ins::AXIOMS).exists()
+        }) || chain.iter().any(|it| self.manifest.is_model_only(it))
+    }
+
+    /// Compares those contracts with the files of axioms beside the program, whose package was just printed.
+    fn check_contracts(&self, folder: &str, package: Package) -> Result<()> {
+        let own = self.repo.folder(folder);
+        let models = self.manifest.model_only();
+        let checked = if let Some(c) = self.manifest.c(folder) {
+            rattle_lower::binding::Binding::from(c)
+                .verify(&own, &package.program, &package.interface)
+                .and_then(|binding| {
+                    let exports: Vec<_> = c.exports.keys().cloned().collect();
+                    rattle_lower::stand_ins::check_models(
+                        &package,
+                        Some(&binding),
+                        &exports,
+                        &models,
+                    )
+                })
+        } else if self.manifest.rs(folder).is_some() {
+            rattle_lower::library::Library::check(&own, package, models)
+        } else {
+            let js = self.manifest.js(folder).map(|it| &it.exports);
+            let exports: Vec<_> = js.into_iter().flat_map(|it| it.keys().cloned()).collect();
+            rattle_lower::stand_ins::check_models(&package, None, &exports, &models)
+        };
+        checked.map_err(|it| anyhow::anyhow!("{}: {it}", self.repo.path(folder)))
+    }
+
+    /// The same for a run that keeps nothing else of the program.
+    fn check_printed(&self, session: &Session<'_>, folder: &str) -> Result<()> {
+        let path = self.repo.path(folder);
+        let printed = session.plan().aims().iter().find_map(|it| match &it.claim {
+            Claim::Answered { printed, .. } if it.folder == path => Some((it, printed)),
+            _ => None,
+        });
+        let (aim, (step, name)) = printed.with_context(|| {
+            format!("{path} takes contracts as given, and nothing here prints its MIR to compare them with")
+        })?;
+        // What failed is in the outcome.
+        if ledger::settle(session, aim)? != Standing::Answered {
+            return Ok(());
+        }
+        let outputs = session.outputs(*step).and_then(|it| it.get(name));
+        let digest = outputs.with_context(|| format!("{name} is gone"))?;
+        let package = Package::read(&fs::read(self.store.file(*digest)?)?)
+            .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
+        self.check_contracts(folder, package)
     }
 
     /// The crates of these chains that Git doesn't have whole.
@@ -908,7 +978,7 @@ impl Host {
             };
             // Nobody tested most crates.
             if settled != Ok(Standing::Unknown) || target == Target::Mir {
-                lines.push(Line::new(folder, Some(target), settled));
+                lines.push(self.line(folder, Some(target), settled));
             }
         }
         if targets.contains(&Target::Mir) {
@@ -1050,7 +1120,7 @@ impl Host {
         let mut sources = (answers != Answers::Skip)
             .then(|| self.repo.sources())
             .transpose()?;
-        let mut befores = Vec::new();
+        let (mut befores, mut contracts) = (Vec::new(), Vec::new());
         let (mut asks, mut notes) = (Asks::default(), Vec::new());
         let mut foreign_image_unchecked = false;
         for chain in chains {
@@ -1084,7 +1154,7 @@ impl Host {
                     }
                     let printing = Printing {
                         wanted,
-                        cases: inputs,
+                        cases: Some(inputs),
                     };
                     befores.push(Before {
                         folder: folder.clone(),
@@ -1092,6 +1162,16 @@ impl Host {
                         cases,
                     });
                     Some(printing)
+                }
+                // One that keeps nothing still has to know what the translation takes as given.
+                (Some(folder), None)
+                    if matches!(mode, Mode::Prove { .. }) && self.has_contracts(folder) =>
+                {
+                    contracts.push(folder.clone());
+                    Some(Printing {
+                        wanted: repo::wanted(&self.manifest, folder)?,
+                        cases: None,
+                    })
                 }
                 _ => None,
             };
@@ -1286,7 +1366,14 @@ impl Host {
                 Ok(it) => Ok(self.named(&aim.folder, it)?),
                 Err(why) => Err(why),
             };
-            let line = Line::new(aim.folder.clone(), target, settled);
+            // It only printed the MIR, and `check_printed` says what of that is wrong.
+            if answers == Answers::Skip
+                && matches!(aim.claim, Claim::Answered { .. })
+                && settled == Ok(Standing::Answered)
+            {
+                continue;
+            }
+            let line = self.line(aim.folder.clone(), target, settled);
             let standing = &line.standing;
             // A sandbox that didn't work says nothing about the crate.
             let is_clear = !aim
@@ -1345,6 +1432,9 @@ impl Host {
         });
         copied.into_iter().collect::<Result<()>>()?;
         if answers == Answers::Skip {
+            for folder in &contracts {
+                self.check_printed(&session, folder)?;
+            }
             return Ok((outcome, folders));
         }
         let mut sources = self.repo.sources()?;
@@ -1510,6 +1600,7 @@ impl Host {
         let known = package.filter(|it| {
             answers == Answers::Check
                 && c.is_none()
+                && !self.has_contracts(&before.folder)
                 && wanted.shown.is_empty()
                 && self.mirs.is_committed(&own, *it)
         });
@@ -1519,10 +1610,8 @@ impl Host {
                 let json = read(printed)?.into_bytes();
                 let package = Package::read(&json)
                     .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
-                if let Some(c) = c {
-                    let binding = rattle_lower::binding::Binding::from(c);
-                    rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
-                        .map_err(|it| anyhow::anyhow!(it))?;
+                if c.is_some() || self.has_contracts(&before.folder) {
+                    self.check_contracts(&before.folder, package)?;
                 }
                 if !wanted.shown.is_empty() {
                     let text = pkg::text(&json, &wanted.shown).map_err(|it| anyhow::anyhow!(it))?;
@@ -1754,14 +1843,16 @@ fn fetch(words: &[String]) -> Result<()> {
 }
 
 /// Refuses programs of which Git has the MIR of other sources than these.
-fn ensure_fresh<'a>(
+pub(crate) fn ensure_fresh<'a>(
     repo: &Repo,
     manifest: &Manifest,
     folders: impl Iterator<Item = &'a String>,
 ) -> Result<()> {
     let (mut sources, mut stale) = (repo.sources()?, Vec::new());
     for folder in folders {
-        if affected::is_stale(repo, manifest, &mut sources, folder)? {
+        if affected::is_stale(repo, manifest, &mut sources, folder)
+            .with_context(|| format!("while checking freshness of {folder}"))?
+        {
             stale.extend(manifest.kept_in(folder));
         }
     }
@@ -1780,12 +1871,30 @@ fn ensure_fresh<'a>(
     Ok(())
 }
 
+/// Check the named programs before a translator or tester can consume their
+/// MIR. Callers may explicitly opt out only for local debugging.
+pub(crate) fn ensure_named_fresh(repo: &Repo, manifest: &Manifest, names: &[String]) -> Result<()> {
+    let folders: Vec<_> = names
+        .iter()
+        .map(|name| affected::named(repo, manifest, name))
+        .collect::<Result<_>>()?;
+    ensure_fresh(repo, manifest, folders.iter())
+}
+
 fn upload(words: &[String], is_check: bool) -> Result<ExitCode> {
     if is_check {
         let repo = Repo::find()?;
         let manifest = repo.manifest()?;
         let releases = Releases::of(manifest.root());
         let folders = kept(&manifest, words)?;
+        // Generated FFI crates have their Rattle source in the per-run glue
+        // staging area. Materialize that view before comparing their source
+        // ledgers, just as `fetch` does, so upload checks test the generated
+        // bytes instead of treating every generated crate as absent.
+        let chains: Vec<_> = folders.iter().filter_map(|it| manifest.chain(it)).collect();
+        let generated = glue::among(&manifest, chains.iter().flatten().map(String::as_str));
+        glue::write_all(&repo, &manifest, &generated)?;
+        ensure_fresh(&repo, &manifest, folders.iter())?;
         for kind in mir::Kind::ALL {
             let named = committed(&repo, &manifest, &folders, kind)?;
             releases.check(&named, kind)?;
@@ -1930,6 +2039,10 @@ fn interpret(words: &tester::Words, limits: Limits) -> Result<ExitCode> {
     } else {
         words.crates.clone()
     };
+    if !words.allow_stale_mir {
+        glue::stage_for_names(&host.repo, &host.manifest, &names)?;
+        ensure_named_fresh(&host.repo, &host.manifest, &names)?;
+    }
     let chains = host.crates().chains(&names, Folders::Each)?;
     for (name, chain) in names.iter().zip(&chains) {
         ensure!(
