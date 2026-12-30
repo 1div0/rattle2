@@ -29,10 +29,6 @@ Implementation steps:
    - **Proven:** Rattle's 64-bit MIR proofs are unchanged.
    - **Tested only:** Extend [`docs/catalog_test.py`](/docs/catalog_test.py) with negative controls (stale/unproved status JSON, unlinked conditional axiom, `**Validated**` row for a crate absent from `coverage.toml`, stale `stand-ins.axioms`) and run `just ci`.
 
-## Related
-
-- [Expand mir2llvm-tv gate to all permanent crates with fail-closed coverage](/quest/m12/full-corpus-mir2llvm-tv-gate.md) - expands `mir2llvm-tv/coverage.toml`
-
 ## Hosts
 
 - linux - runs `docs/catalog_test.py`, `snek status --json`, and `just ci`

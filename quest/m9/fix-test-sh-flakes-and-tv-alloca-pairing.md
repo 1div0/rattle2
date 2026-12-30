@@ -42,7 +42,7 @@ Implementation steps:
 ## Related
 
 - [Derive and check the paths of quest.toml mechanically](/quest/m9/generate-quest-toml-paths.md) - regenerates `quest.toml` paths if landed before this quest
-- [Expand mir2llvm-tv gate to all permanent crates with fail-closed coverage](/quest/m12/full-corpus-mir2llvm-tv-gate.md) - surfaced `#743`
+- [mir2llvm-tv gate over all permanent crates](https://github.com/kixel-ai/snek/pull/739) - surfaced `#743`
 
 ## Hosts
 
