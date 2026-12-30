@@ -46,6 +46,7 @@ pub struct Emitter<'t, 'p> {
     seen_types: HashSet<Id>,
     addressed: BTreeSet<MonoFuncId>,
     calls: Vec<Item>,
+    callback_dispatches: BTreeSet<DispatchId>,
     roots: BTreeSet<Item>,
     /// The exports at which to start looking for SIMD leaves, grouped by module.
     leaf_exports: BTreeMap<usize, BTreeSet<Item>>,
@@ -108,6 +109,7 @@ pub fn emit(unit: &LoweredUnit, request: &Request) -> Result<Output> {
         seen_types: HashSet::new(),
         addressed: BTreeSet::new(),
         calls: Vec::new(),
+        callback_dispatches: unit.callback_dispatches()?,
         roots: BTreeSet::new(),
         leaf_exports: BTreeMap::new(),
         picks: BTreeSet::new(),
@@ -578,7 +580,11 @@ impl Emitter<'_, '_> {
     fn dispatch_text(&mut self, id: DispatchId) -> Result<Written> {
         let it = &self.unit.program[id];
         let dispatch = &it.dispatch;
-        let mut arms = self.external_arms(dispatch)?;
+        let mut arms = if self.callback_dispatches.contains(&id) {
+            self.external_arms(dispatch)?
+        } else {
+            String::new()
+        };
         for &(table, target) in it.arms.as_ref().map_err(Clone::clone)? {
             let value = match (&dispatch.purpose, target) {
                 (Purpose::Constant(_, ty), DispatchArm::Constant(target)) => {
