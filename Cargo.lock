@@ -726,7 +726,6 @@ dependencies = [
  "rattle-lower",
  "serde",
  "serde_json",
- "sha2",
  "snek-manifest",
  "snek-ts",
  "tempfile",
@@ -778,6 +777,7 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "serde",
+ "snek-manifest",
  "tempfile",
  "toml",
 ]
@@ -990,6 +990,7 @@ dependencies = [
  "kio",
  "rand",
  "rand_pcg",
+ "rattle-ir",
  "snek",
  "snek_ledger",
  "snek_plan",
