@@ -542,7 +542,7 @@ That is a library at `-O3` after stripping, and **all of it is tables for a way 
 | It refuses [what it can't do at 32 bits](#what-it-refuses-at-32-bits) | **Tested**, [each by its name](../mir2llvm/tests/web/translate.rs) |
 | The [runtime steps](../rattle/mir2llvm_wasm_rt) and [integer helpers](../rattle/mir2llvm_wide) meet their contracts | **Proven** by Rattle for 64-bit MIR. The allocator uses explicit 32-bit sizes and addresses |
 | The steps integrate with the [C driver](../mir2llvm/src/wasm32.c) and [libcall wrappers](../mir2llvm/src/libcall.rs) | **Tested** against an allocator model and JavaScript `BigInt`, with a disassembly check for recursive calls |
-| The [binding](../mir2llvm/web.mjs) checks moves, loans, UTF-8 and arenas, and its declarations type-check | **Tested** in the same engines. The [consumer](../mir2llvm/tests/consumer.mts) runs on it unchanged |
+| The [binding](../mir2llvm/web.mjs) checks moves, loans, UTF-8, arenas and the [kind and length of each array](../mir2llvm/tests/web/arrays.mjs), and its declarations type-check | **Tested** in the same engines. The [consumer](../mir2llvm/tests/consumer.mts) runs on it unchanged |
 | `clang`, `llvm-link`, `opt`, `llc`, `wasm-ld`, `wasm-opt` and the engines | Trusted |
 
 `just llvm-web` runs all of that, and `just ci` does when one of its files changes. The driver supplies the heap base, reads and grows memory, follows the requested links, copies or clears bytes and traps on abort. The Rattle steps compute the class, padding, allocation or growth request and arena state. The module has no imports and runs one step at a time. The driver can retry a step once after growth because a failed step preserves the heap.
@@ -581,6 +581,8 @@ const isValid = api.arena(() => {
 - **`arena(run)`** puts the allocator back to where it was, so it frees whatever `run` made in one step, without a call for each. `run` can't wait, and handles from outside can't go in. A package has none if one of its statics could keep what an arena frees, and says so.
 - **Bytes go in without a copy:** `reserve(length)` gives a region of the module's memory. Use `region.write(bytes)` for a checked copy, `region.readBytes()` for a fresh copy, or `region.fill(callback)` for a synchronous zero-copy fill. Pass the region to lend it. `release` frees it, and what still borrows from it is refused after. `RegionPool` keeps revocable leases for frames in flight.
 - **Numbers come out without a copy where no write can break them:** `withView(handle, callback)` gives the matching TypedArray only for the callback, for a `Vec<T>` or `&mut [T]` of fixed-width integers or `MaybeNan` floats. JavaScript has no read-only TypedArray, so it refuses each shared `&[T]`, plain `f32` and `f64`, which are never NaN, and a list that another handle still borrows. Use `copyOut` for those. It also refuses `String`, `&str`, `usize`, `isize`, 128 bits, re-entrant calls and thenables. `copyOut`, `copyBytes` and `copyText` are copies, by name.
+- **A `[T; N]` of fixed-width numbers is a typed array, always a copy:** `[u8; 32]` is a `Uint8Array` of 32, `[u64; 2]` a `BigUint64Array` of 2, by value, in a public field, an `Option` or a `Vec`. JavaScript has to pass that kind with exactly `N` elements. Another kind is a `TypeError`, another length a `RangeError`, and either leaves each handle as it was. No declaration says the length, as TypeScript has no such type.
+- **A type with a private field is opaque, whatever that field is.** The package has its size, its alignment and how to drop it, and nothing of its fields.
 - **A trap ends the instance**, as with WasmGC, since memory may be halfway through a change.
 
 An arena isn't faster for small requests: [neither below](#beside-mir2rs) gains from one, as `split` and `validate` consume all handles anyway. It is what makes a forgotten handle harmless.
@@ -602,6 +604,7 @@ By the name of the construct, and of the function that has it:
 - **`usize::BITS`, which Rattle's `core` has as 64.** MIR has only the number, so `mirtext` [records](proving.md#the-package-of-a-crate) in `needs_64bit` each `BITS` that isn't of a type with a fixed size, and a package with any is refused. In the library only `{:p}` reads it, which is refused where a program can reach it.
 - Threads, `Wait`, `Wake`, `spin_loop`, `asm fn`, pages of memory and other calls of a system. A `Mutex` wakes others when it unlocks, so one is refused too.
 - A float's remainder, `mul_add`, and casts from floats to 128 bits, for which the runtime has no code.
+- An array of anything but numbers of 8 to 64 bits, by value or in a public field: `bool`, `usize`, `isize`, `u128`, `i128`, structs and other arrays. A reference to any array is refused too, as only Rust has a rule for one.
 - What JavaScript could break: an export with a `requires`, a returned reference, a `&mut` to a number, and a callback. A slice of `usize` or `isize` is accepted with four bytes per element in wasm32 linear memory, as `moq_jitter`'s `expect` takes. These are 32-bit words even though their MIR integer type is 64 bits.
 
 #### What no error shows on wasm32

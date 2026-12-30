@@ -20,6 +20,7 @@ use crate::code::{Scalar, U32};
 use crate::emit::Emitter;
 use crate::value;
 use crate::{Module, Options, Request, Target};
+use rattle_ir::interface::Shape;
 use rattle_ir::layout::Width;
 use rattle_ir::surface::Surface;
 use rattle_ir::syntax::Format;
@@ -106,6 +107,13 @@ pub struct List {
     pub memory: usize,
 }
 
+/// A fixed-size array of numbers.
+#[derive(Debug, Serialize)]
+pub struct Array {
+    pub of: usize,
+    pub len: u64,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Variant {
     pub name: String,
@@ -142,11 +150,13 @@ pub enum Is {
     String(List),
     Slice(List),
     Vec(List),
+    /// A typed array of JavaScript's, which is a copy.
+    Array(Array),
     Reference(usize),
     /// A tuple is a struct whose fields have no names.
     Struct(Variant),
     Enum(Vec<Variant>),
-    /// Only its crate looks into it.
+    /// Only its crate looks into it, so its fields may be of any type.
     Hidden,
 }
 
@@ -323,6 +333,7 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         avx2_roots: Vec::new(),
     });
     let stand_ins = BTreeMap::new();
+    let names = BTreeMap::new();
     let mut types = Types::new(program);
     if !types.has_own_heap() {
         return Err("no translation for a program with an allocator of its own".into());
@@ -345,6 +356,7 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         interface,
         modules: &modules,
         stand_ins: &stand_ins,
+        names: &names,
     };
     let mut entries = safe::prepare_web(boundary, &mut types, &mut exports)?;
     entries.extend(plain.iter().map(|it| (it.clone(), vec![])));
@@ -505,12 +517,23 @@ fn drop_shell(emitter: &mut Emitter, number: usize, path: &str) -> Result<String
     Ok(emitter.defined(&head, code))
 }
 
+/// Whether one of JavaScript's typed arrays has these as its elements: a number of up to 64 bits, whose width isn't the target's.
+fn is_element(emitter: &Emitter, id: ExportedTypeId) -> Result<bool> {
+    let own = emitter.unit.exports.ty(id);
+    let is_word = matches!(emitter.types.get(own.ty), Type::Usize | Type::Isize);
+    Ok(match own.structure.clone()? {
+        Structure::Integer { bits, .. } => bits <= 64 && !is_word,
+        Structure::Float(_) | Structure::MaybeNan(_) => true,
+        _ => false,
+    })
+}
+
 fn drop_name(number: usize) -> String {
     format!("drop {number}")
 }
 
-fn visibility(shape: &rattle_ir::interface::Shape) -> (bool, bool) {
-    let has_private = shape.fields.iter().any(|field| !field.is_public);
+fn visibility(shape: &Shape) -> (bool, bool) {
+    let has_private = shape.has_private();
     let has_ghosts = {
         let mut all = shape.variants.iter().flatten();
         shape.has_owns || !shape.ghosts.is_empty() || all.any(|variant| !variant.ghosts.is_empty())
@@ -617,6 +640,11 @@ impl Describer {
             Structure::MaybeNan(Format::F32) => Is::MaybeSingle,
             Structure::MaybeNan(Format::F64) => Is::MaybeDouble,
             Structure::Hidden => Is::Hidden,
+            Structure::Struct(_) if own.shape.is_some_and(Shape::has_private) => Is::Hidden,
+            Structure::Array(it, len) if is_element(emitter, it)? => Is::Array(Array {
+                of: self.number(emitter, it)?,
+                len,
+            }),
             Structure::Character | Structure::NonZero { .. } | Structure::Array(..) => {
                 return Err(format!("no web binding for `{}`", own.written.rust()));
             }
