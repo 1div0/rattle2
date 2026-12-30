@@ -18,7 +18,7 @@ llvm-web *args:
 hosted *args:
     quest gate rattle/hosted.sh {{ args }}
 
-# Check that what `mir2llvm` writes means what its MIR does, for all crates of mir2llvm-tv/coverage.toml or these, as with `just tv rattle/varint`. `--fast` and `--heavy` select the CI sets.
+# Check that what `mir2llvm` writes means what its MIR does, for all crates of mir2llvm-tv/coverage.toml or these, as with `just tv rattle/varint`. `--fast` is the quick CI set, and `--check-coverage --all-targets` the whole one: that the file has every crate with a binding, and each for every target.
 [group('test')]
 tv *crates:
     cargo build -p mir2llvm-tv
@@ -42,7 +42,7 @@ tv-unit *args:
 [group('test')]
 [positional-arguments]
 fuzz-mir *args:
-    mir2llvm-fuzz/run.sh "$@"
+    quest gate mir2llvm-fuzz/run.sh "$@"
 
 # Make a shared and a static library that C calls of these crates, which have a `[c]` in their snek.toml, from their MIR and with no Rust. It goes to .tmp/c, and `just fetch` gets the MIR. `--target windows-x64` makes it for another system than this host's, and `--target all` for each.
 [group('ffi')]

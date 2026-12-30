@@ -35,7 +35,6 @@ Spike plan (time-boxed):
 ## Related
 
 - [C and web wrapper validation](/docs/mir2llvm.md#each-function-against-its-mir)
-- [Add ThinLTO across mir2llvm CGUs and opt-in allocator for standalone hosted binaries](/quest/m21/mir2llvm-thinlto-and-hosted-allocator.md) - sibling `m21` quest optimizing multi-CGU `mir2llvm` builds
 
 ## Hosts
 

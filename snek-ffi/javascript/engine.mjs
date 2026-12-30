@@ -19,6 +19,7 @@ async function loaded(crate) {
 }
 const packages = Object.fromEntries(await Promise.all(Object.keys(cases).map(async (crate) => [crate, await loaded(crate)])));
 const kept = await loaded("kept");
+const { bindNative } = await import(`${at("slab")}/native.mjs`);
 const require = createRequire(import.meta.url);
 const raw = Object.fromEntries(["slab", "kept"].map((it) => [it, require(`${at(it)}/${it}.node`)]));
 const read = (crate, file) => text(`${folder}/${crate}/${file}`).catch(() => undefined);
@@ -38,7 +39,7 @@ const uses = {
 	async kept() {
 		const api = await kept.load();
 		const { Page, Reader } = api.kept;
-		const page = Page.new(api.view(new Uint8Array(1000)));
+		const page = Page.new(api.borrowBytes(new Uint8Array(1000)));
 		const reader = Page.reader(page);
 		return {
 			handles: [reader, raw.kept["Page::reader"](raw.kept["Page::new"](new Uint8Array(1)))],
@@ -58,14 +59,14 @@ const uses = {
 
 if (isMainThread) {
 	const consumer = await import(`${folder}/consumer.mjs`);
-	for (const it of await suite({ packages, kept, raw, read, collect, consumer, only })) console.log(it);
+	for (const it of await suite({ bindNative, packages, kept, raw, read, collect, consumer, only })) console.log(it);
 	for (const part of ["misuse", "kept"].filter(has)) {
 		await threads(part);
 		console.log(`threads: each has its own handles of ${part === "kept" ? "kept" : "slab"}`);
 	}
 } else {
 	// Another thread loads the same library again, while the first one uses it too.
-	parentPort.postMessage(await suite({ packages, kept, raw, read, collect, consumer: null, only }));
+	parentPort.postMessage(await suite({ bindNative, packages, kept, raw, read, collect, consumer: null, only }));
 }
 
 async function threads(part) {

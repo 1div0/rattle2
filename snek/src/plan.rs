@@ -6,7 +6,7 @@
 use crate::Digest;
 use crate::answers::{self, Wanted};
 use crate::bench::Programs;
-use crate::manifest::{self, LIBRARY};
+use crate::manifest;
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -14,6 +14,8 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+use rattle_ir::modules::is_for_tests;
+use rattle_ir::stdlib::LIBRARY;
 
 #[cfg(test)]
 mod test;
@@ -44,25 +46,6 @@ const HOSTED_BACKEND_DIGEST: &str = env!("SNEK_HOSTED_DIGEST");
 const IMAGE: &str = "image";
 /// How many bytes of stack that code can count on. A TLS handshake needs more than Rattle's own 100 KiB.
 const FOREIGN_STACK: &str = "1048576";
-
-/// Whether a path has a `ForTests` component, matching Rattle's prover.
-///
-/// The `.antt` suffix is removed only from the final component. This keeps
-/// names such as `ForTestsExtra.antt` and `MyForTests.antt` distinct.
-pub fn is_for_tests(path: &str) -> bool {
-    let mut components = path.split('/').peekable();
-    while let Some(component) = components.next() {
-        let final_component = components.peek().is_none();
-        if final_component {
-            if component.strip_suffix(".antt").unwrap_or(component) == "ForTests" {
-                return true;
-            }
-        } else if component == "ForTests" {
-            return true;
-        }
-    }
-    false
-}
 
 /// Something that can be proved: a folder with src/, specs/, lemmas/ and proofs/.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -474,8 +457,9 @@ pub struct Tools {
 pub struct Printing {
     /// Which functions.
     pub wanted: Wanted,
-    /// The inputs of each function that has some, by its path.
-    pub cases: BTreeMap<String, Digest>,
+    /// The inputs of each function that has some, by its path. Without this only the package is printed, by the same step, and the
+    /// interpreter runs nothing.
+    pub cases: Option<BTreeMap<String, Digest>>,
 }
 
 /// The steps, each after those that it needs, and what they show.
@@ -1345,7 +1329,7 @@ impl Plan {
             has_checkout: false,
             kept: None,
         });
-        self.export(own.stem.clone(), hosted, executable);
+        self.export(format!("{}-unproved", own.stem), hosted, executable);
         // The lowering and hosted C runtime are tested artifacts, so keep their build separate
         // from the conditional MIR proof.
         self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
@@ -1780,10 +1764,12 @@ impl Plan {
         // It sees nothing else of the program, so an edit that a function doesn't reach leaves its answers as they were.
         let interpret = self.tool("interpret", tools);
         let mut ran = Vec::new();
-        for (function, name, slice) in slices {
+        let cases = printing.cases.as_ref();
+        let runs = (slices.into_iter()).filter_map(|it| Some((cases?, it)));
+        for (cases, (function, name, slice)) in runs {
             let output = own.file(&name);
             // One that makes its own calls has none.
-            let own_cases = printing.cases.get(function);
+            let own_cases = cases.get(function);
             let mut draft = Draft {
                 kind: Kind::Answers,
                 crate_name: format!("{}.{}", own.stem, answers::short(function)),
@@ -2070,6 +2056,12 @@ impl Plan {
             let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
             let entry = format!("{}::main", runner.name);
             let package = self.hosted_package((mir, &package), &runner, &below, tools);
+            // What says that the build is of the MIR that this verdict is about.
+            proof.push(mir);
+            proof.extend(package.iter().find_map(|(path, from)| match from {
+                From::Step(id) if path.ends_with(HOSTED_PROVEN) => Some(*id),
+                _ => None,
+            }));
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),

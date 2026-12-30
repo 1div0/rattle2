@@ -74,7 +74,7 @@ fn agrees(name: &str, exports: Option<Vec<String>>) {
     let exports = exports.unwrap_or(own.exports.clone());
     let read = |file: &str| fs::read_to_string(folder.join("mir").join(file)).unwrap_or_default();
     let mut cases = own.recorded().expect("its cases");
-    // The interpreter's own way to `comb`, whose exports `calls.txt` has.
+    // The interpreter's own way to a crate, whose exports `calls.txt` has.
     cases.retain(|it| exports.contains(it));
     let cases = ends(&cases);
     let is_ours = |it: &&str| cases.contains(&it.split(' ').next().unwrap_or_default());
@@ -108,8 +108,8 @@ fn agrees(name: &str, exports: Option<Vec<String>>) {
             build(source, level, out.path());
             let given = json!({
                 "run": "replay", "folder": out.path(), "crate": folder, "cases": cases, "hasCalls": has_calls,
-                // Its recording has a `Window`, which no export makes.
-                "makesOpaque": name == "comb",
+                // Its recording has a `Weights`, which no export makes.
+                "makesOpaque": name == "fir",
             });
             for (engine, seen) in engines.iter().zip(everywhere(engines, &given)) {
                 assert_eq!(&seen, wanted, "{name} in {engine:?} with {level:?}");
@@ -135,8 +135,8 @@ fn varint() {
 }
 
 #[test]
-fn comb() {
-    agrees("comb", None);
+fn fir() {
+    agrees("fir", None);
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn operators() -> Source {
         }
     }
     let package = rattle_fixtures::package("ops", &interface, &mir).expect("a package");
-    Source::new(package, exports, &[]).expect("a source")
+    Source::new(package, exports, vec![]).expect("a source")
 }
 
 /// LLVM never gets to count on what Rattle proved for 64 bits: a number that doesn't fit in fewer traps, and so does each other mistake.
@@ -371,6 +371,74 @@ fn a_half_goes_away_from_zero() {
     interface +=
         "public_fn t::maybe {\nparameter it \"MaybeNan<f64>\"\nresult \"MaybeNan<f64>\"\n}";
     passes("rounds", &interface, &mir);
+}
+
+/// JavaScript can write to each view, so a list has one only where no write breaks what Rattle proved.
+#[test]
+fn a_view_is_only_of_what_any_write_leaves_whole() {
+    let mut interface = "public_fn t::lent {
+        lifetime \"a\"
+        parameter it \"&'a Vec<u8>\"
+        result \"&'a [u8]\"
+    }
+    public_fn t::count {
+        parameter it \"&Vec<u8>\"
+        result \"usize\"
+    }"
+    .to_string();
+    let vec = "term t0 = u8 term t1 = alloc::alloc::Global term t2 = impl \"alloc::alloc::impl-Allocator-for-Global\"
+        term t3 = alloc::vec::Vec<t0, t1, t2>";
+    let mut mir = format!(
+        "fn t::lent(_0: non_null) -> t4 {{
+        {vec} term t4 = core::slice::RefSlice<t0> let _1: non_null let _2: usize let _3: t4
+        _1 = load *(_0: t3).0.0.0.0
+        _2 = load *(_0: t3).0.0.0.2
+        _3 = construct t4.0(_1, _2)
+        return _3
+    }}
+    fn t::count(_0: non_null) -> usize {{ {vec} let _1: usize _1 = load *(_0: t3).0.0.0.2 return _1 }}
+    type core::slice::RefSlice<t0> {{ variant(non_null, usize) }}
+    type core::slice::MutSlice<t0> {{ variant(non_null, usize) }}
+    type alloc::vec::Vec<t0, t1, t2> {{ term t3 = alloc::vec::Header<t0> variant(t3, t1) }}
+    type alloc::vec::Header<t0> {{ variant(non_null, usize, usize) }}
+    type alloc::alloc::Global {{ variant() }}"
+    );
+    let elements = [
+        ("u8", "u8", "u8"),
+        ("i64", "i64", "i64"),
+        ("usize", "usize", "usize"),
+        ("f32", "f32", "f32"),
+        ("f64", "f64", "f64"),
+        ("maybe_f32", "MaybeNan<f32>", "maybe_nan_f32"),
+        ("maybe_f64", "MaybeNan<f64>", "maybe_nan_f64"),
+    ];
+    for (name, written, element) in elements {
+        let vec = vec.replacen("u8", element, 1);
+        write!(
+            interface,
+            "\npublic_fn t::vec_{name} {{\nparameter it \"Vec<{written}>\"\nresult \"Vec<{written}>\"\n}}"
+        )
+        .expect("room");
+        write!(
+            mir,
+            "\nfn t::vec_{name}(_0: t3) -> t3 {{ {vec} return _0 }}"
+        )
+        .expect("room");
+        for (kind, prefix, path) in [("shared", "", "RefSlice"), ("unique", "mut ", "MutSlice")] {
+            let ty = format!("&'a {prefix}[{written}]");
+            write!(
+                interface,
+                "\npublic_fn t::{kind}_{name} {{\nlifetime \"a\"\nparameter it \"{ty}\"\nresult \"{ty}\"\n}}"
+            )
+            .expect("room");
+            write!(
+                mir,
+                "\nfn t::{kind}_{name}(_0: t1) -> t1 {{ term t0 = {element} term t1 = core::slice::{path}<t0> return _0 }}"
+            )
+            .expect("room");
+        }
+    }
+    passes("views", &interface, &mir);
 }
 
 /// A lent `&[usize]` or `&mut [isize]` has four bytes for each, in both directions.
@@ -557,6 +625,14 @@ fn a_borrow_ends_with_its_memory() {
         parameter it \"&'a [Set]\" \"t::Set\"
         result \"&'a [Set]\" \"t::Set\"
     }
+    public_fn t::nothing {
+        lifetime \"a\"
+        parameter it \"&'a [Nothing]\" \"t::Nothing\"
+        result \"&'a [Nothing]\" \"t::Nothing\"
+    }
+    public_type t::Nothing {
+        derive \"Copy\"
+    }
     public_type t::Set {
         derive \"Drop\"
         drop \"t::impl-Drop-for-Set::drop\"
@@ -564,6 +640,7 @@ fn a_borrow_ends_with_its_memory() {
     }";
     let mir = "fn t::same(_0: t1) -> t1 { term t0 = u8 term t1 = core::slice::RefSlice<t0> return _0 }
     fn t::all(_0: t1) -> t1 { term t0 = t::Set term t1 = core::slice::RefSlice<t0> return _0 }
+    fn t::nothing(_0: t1) -> t1 { term t0 = t::Nothing term t1 = core::slice::RefSlice<t0> return _0 }
     fn \"t::impl-Drop-for-Set::drop\"(_0: non_null) -> unit {
         term t0 = t::Set let _1: raw_pointer let _2: usize let _3: unit
         _1 = load *(_0: t0).0.0.0.0.0.0
@@ -572,6 +649,7 @@ fn a_borrow_ends_with_its_memory() {
         return _3
     }
     fn \"heap::alloc::impl-Allocator-for-Heap::deallocate\"(_0: non_null, _1: raw_pointer, _2: usize, _3: usize) -> unit { return 0:unit }
+    type t::Nothing { variant() }
     type t::Set {
         term t0 = u8 term t1 = alloc::alloc::Global term t2 = impl \"alloc::alloc::impl-Allocator-for-Global\"
         term t3 = alloc::vec::Vec<t0, t1, t2> variant(t3)
@@ -581,8 +659,8 @@ fn a_borrow_ends_with_its_memory() {
     type alloc::vec::Header<t0> { variant(non_null, usize, usize) }
     type alloc::alloc::Global { variant() }";
     let package = rattle_fixtures::package("t", interface, mir).expect("a package");
-    let exports = vec!["t::same".into(), "t::all".into()];
-    let source = Source::new(package, exports, &[]).expect("a source");
+    let exports = vec!["t::same".into(), "t::all".into(), "t::nothing".into()];
+    let source = Source::new(package, exports, vec![]).expect("a source");
     let out = tempfile::tempdir().expect("a folder");
     build(&source, Level::Speed, out.path());
     let given = json!({ "run": "borrows", "folder": out.path() });
@@ -596,7 +674,7 @@ fn a_borrow_ends_with_its_memory() {
 fn passes(run: &str, interface: &str, mir: &str) {
     let package = rattle_fixtures::package("t", interface, mir).expect("a package");
     let exports = package.interface.functions.keys().cloned().collect();
-    let source = Source::new(package, exports, &[]).expect("a source");
+    let source = Source::new(package, exports, vec![]).expect("a source");
     let out = tempfile::tempdir().expect("a folder");
     build(&source, Level::Speed, out.path());
     let given = json!({ "run": run, "folder": out.path() });
@@ -764,7 +842,7 @@ fn aliases() {
 #[test]
 fn the_contract() {
     let out = [(); 2].map(|()| tempfile::tempdir().expect("a folder"));
-    for (name, out) in ["varint", "comb"].into_iter().zip(&out) {
+    for (name, out) in ["varint", "fir"].into_iter().zip(&out) {
         let folder = source(name);
         let exports = Crate::read(&folder).expect("its MIR").exports;
         let source = Source::read(&folder, exports).expect("its sources");

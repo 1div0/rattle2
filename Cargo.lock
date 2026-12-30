@@ -162,14 +162,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
-name = "comb"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -322,6 +314,14 @@ name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
+
+[[package]]
+name = "fir"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
 
 [[package]]
 name = "flate"
@@ -719,13 +719,14 @@ dependencies = [
 name = "mir2llvm"
 version = "0.0.0"
 dependencies = [
+ "jni-sys",
  "mir2rs",
  "rattle-fixtures",
  "rattle-ir",
  "rattle-lower",
  "serde",
  "serde_json",
- "sha2",
+ "snek-manifest",
  "snek-ts",
  "tempfile",
  "toml",
@@ -748,6 +749,7 @@ dependencies = [
  "mir2llvm",
  "rattle-ir",
  "rattle-lower",
+ "snek-manifest",
  "toml",
 ]
 
@@ -775,6 +777,7 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "serde",
+ "snek-manifest",
  "tempfile",
  "toml",
 ]
@@ -981,20 +984,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
-name = "opus_range"
-version = "0.0.0"
-dependencies = [
- "mir2rs",
- "record",
-]
-
-[[package]]
 name = "parity"
 version = "0.0.0"
 dependencies = [
  "kio",
  "rand",
  "rand_pcg",
+ "rattle-ir",
  "snek",
  "snek_ledger",
  "snek_plan",
@@ -1180,6 +1176,7 @@ dependencies = [
  "rattle-ir",
  "serde",
  "sha2",
+ "snek-manifest",
  "tempfile",
  "toml",
 ]
@@ -1613,6 +1610,7 @@ dependencies = [
  "mir2llvm",
  "mir2llvm-tv",
  "mir2rs",
+ "rattle-fixtures",
  "rattle-ir",
  "rattle-lower",
  "regex-lite",
@@ -1624,7 +1622,9 @@ dependencies = [
  "sha2",
  "signal-hook",
  "snek-ffi",
+ "snek-manifest",
  "snek-release",
+ "snek-semver",
  "tar",
  "tempfile",
  "toml",
@@ -1643,8 +1643,18 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "snek-manifest",
  "snek-ts",
  "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "snek-manifest"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "sha2",
  "toml",
 ]
 
@@ -1678,6 +1688,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "snek-manifest",
  "snek-semver",
  "tar",
  "tempfile",
@@ -1691,6 +1702,8 @@ name = "snek-semver"
 version = "0.0.0"
 dependencies = [
  "rattle-ir",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1987,6 +2000,14 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "varint"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
+
+[[package]]
+name = "views"
 version = "0.0.0"
 dependencies = [
  "mir2rs",

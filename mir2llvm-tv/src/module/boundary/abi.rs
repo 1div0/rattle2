@@ -39,6 +39,19 @@ pub(super) struct Pass {
 }
 
 impl Pass {
+    /// Whether a byte of the value is in what this passes. No register has a struct's padding.
+    pub fn carries(&self, at: u64, target: Target) -> Step<bool> {
+        let Some(parts) = &self.parts else {
+            return Ok(true);
+        };
+        for part in parts {
+            if (part.at..part.at + llvm::stored_bytes(&part.ty, target)?).contains(&at) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn registers(&self) -> Vec<Part> {
         self.parts.clone().unwrap_or_else(|| {
             vec![Part {
@@ -68,7 +81,11 @@ pub(super) enum Mode {
     Borrow,
     LentBorrow,
     LentPointer(bool),
-    Reference(Id),
+    Reference(Id, bool),
+    /// The address of an opaque type of C's, of which nothing but null is known. Only an `Option` may be null.
+    Opaque(bool),
+    /// The address of C's room for a borrow, which the call writes unless it is null. Only an `Option` may be null.
+    Room(bool),
 }
 
 pub(super) struct Arg {
@@ -149,27 +166,34 @@ impl Module<'_> {
         path: &str,
         generics: &[Id],
         signature: &interface::Signature,
+        // The leading parameters that aren't C's.
+        skipped: usize,
+        // Whether both sides are LLVM of ours, where a `bool` stays one bit.
+        is_own: bool,
     ) -> Step<Contract> {
         let (params, result) = self.types_of(path, generics)?;
-        let mut written = signature
+        let written = signature
             .receiver
             .iter()
             .chain(signature.parameters.iter().map(|p| &p.ty));
         if written.clone().count() != params.len() {
             return failed("C interface parameter count differs from MIR");
         }
+        let mut written = written.skip(skipped);
         let mut free = [6usize, 8];
-        let result = self.c_arg(result, &signature.result, true, &mut free)?;
+        let result = self.c_arg(result, &signature.result, true, is_own, &mut free)?;
         if result.outer.parts.is_none() {
             free[0] -= 1;
         }
         let params = params
             .into_iter()
+            .skip(skipped)
             .map(|id| {
                 self.c_arg(
                     id,
                     written.next().ok_or("missing C parameter")?,
                     false,
+                    is_own,
                     &mut free,
                 )
             })
@@ -177,7 +201,7 @@ impl Module<'_> {
         Ok(Contract { params, result })
     }
 
-    fn transparent(&mut self, mut id: Id) -> Step<Id> {
+    pub(super) fn transparent(&mut self, mut id: Id) -> Step<Id> {
         let (_, interface) = self.binding.ok_or("no Binding")?;
         while let Type::Named(path, args) = self.types.get(id).clone() {
             if !interface
@@ -198,11 +222,59 @@ impl Module<'_> {
         Ok(id)
     }
 
+    fn reference_target(&mut self, ty: &Written) -> Step<Id> {
+        use rattle_ir::syntax::Int;
+        let target = match ty {
+            Written::Named {
+                path, arguments, ..
+            } if matches!(
+                path.as_str(),
+                "core::mem::maybe_uninit::MaybeUninit" | "core::slot::Slot"
+            ) && arguments.len() == 1 =>
+            {
+                Type::MaybeUninit(self.reference_target(&arguments[0])?)
+            }
+            Written::Named {
+                path, arguments, ..
+            } if path == interface::OPTION && arguments.len() == 1 => {
+                Type::Named(path.clone(), vec![self.reference_target(&arguments[0])?])
+            }
+            Written::Named {
+                path, arguments, ..
+            } if arguments.is_empty() && self.types.program.definitions.contains_key(path) => {
+                Type::Named(path.clone(), vec![])
+            }
+            Written::MaybeUninit(inner) => Type::MaybeUninit(self.reference_target(inner)?),
+            Written::Pointer { .. } => Type::RawPointer,
+            Written::Scalar(name) if name == "bool" => Type::Bool,
+            Written::Scalar(name) if name == "usize" => Type::Usize,
+            Written::Scalar(name) if name == "isize" => Type::Isize,
+            Written::Scalar(name) => Type::Int(
+                [
+                    Int::U8,
+                    Int::U16,
+                    Int::U32,
+                    Int::U64,
+                    Int::I8,
+                    Int::I16,
+                    Int::I32,
+                    Int::I64,
+                ]
+                .into_iter()
+                .find(|it| it.rust() == name)
+                .ok_or("unsupported C scalar reference")?,
+            ),
+            _ => return Err(format!("unsupported C reference target {ty:?}").into()),
+        };
+        Ok(self.types.intern(target))
+    }
+
     fn c_arg(
         &mut self,
         id: Id,
         written: &Written,
         result: bool,
+        is_own: bool,
         free: &mut [usize; 2],
     ) -> Step<Arg> {
         let (binding, _) = self.binding.ok_or("no Binding")?;
@@ -211,6 +283,7 @@ impl Module<'_> {
         let mut mode = Mode::Value;
         let base = self.transparent(id)?;
         let target = self.llvm.target;
+        let is_room = !result && self.is_room_for_borrow(written);
         let (maybe, written) = match written {
             Written::Named {
                 path, arguments, ..
@@ -218,24 +291,29 @@ impl Module<'_> {
             _ => (false, written),
         };
         if !result
+            && !is_room
             && let Written::Reference { target, access, .. } = written
-            && let Written::Named {
-                path, arguments, ..
-            } = target.as_ref()
-            && arguments.is_empty()
         {
-            if binding.borrows.contains(path) && !maybe {
-                mode = Mode::LentBorrow;
-            } else if binding.pointers.contains(path) && *access == interface::Access::Shared {
-                mode = Mode::LentPointer(maybe);
-            } else if !maybe && self.types.program.definitions.contains_key(path) {
-                mode = Mode::Reference(self.types.intern(Type::Named(path.clone(), vec![])));
-            }
+            mode = match &**target {
+                Written::Named { path, .. } if binding.borrows.contains(path) && !maybe => {
+                    Mode::LentBorrow
+                }
+                Written::Named { path, .. }
+                    if binding.pointers.contains(path) && *access == interface::Access::Shared =>
+                {
+                    Mode::LentPointer(maybe)
+                }
+                Written::Named { path, .. } if binding.opaque.contains(path) => Mode::Opaque(maybe),
+                ty => Mode::Reference(self.reference_target(ty)?, maybe),
+            };
         }
         if matches!(self.types.get(id),Type::Named(path,_) if binding.borrows.contains(path))
             || matches!(self.types.get(base),Type::Named(path,_) if binding.borrows.contains(path))
         {
             mode = Mode::Borrow;
+        }
+        if is_room {
+            mode = Mode::Room(maybe);
         }
         if let Type::Named(path, args) = self.types.get(id).clone()
             && matches!(path.as_str(), interface::SLICE | interface::MUT_SLICE)
@@ -251,7 +329,7 @@ impl Module<'_> {
         }
         let size = outer.size;
         let mut fields = Vec::new();
-        let parts = if size == 0 {
+        let mut parts = if size == 0 {
             Some(vec![])
         } else if matches!(mode, Mode::Slice(_)) {
             Some(vec![Part::new(0, Ty::Pointer), Part::new(8, Ty::Int(64))])
@@ -287,11 +365,21 @@ impl Module<'_> {
         } else {
             return Err(format!("no C convention for {}", self.types.name(id)).into());
         };
+        // Raw C bools occupy a byte. The fastcc MIR side keeps its one-bit
+        // register, so the boundary contract must describe the widened outer
+        // part independently of the inner pass.
+        if !is_own
+            && self.types.get(base) == &Type::Bool
+            && let Some([part]) = parts.as_deref_mut()
+            && part.ty == Ty::Int(1)
+        {
+            part.ty = Ty::Int(8);
+        }
         outer.parts = parts;
         if outer.parts.is_none() {
             if result {
                 outer.attributes = vec![A::SRet(size), A::Align(outer.align)];
-            } else if target == Target::X64 {
+            } else if target.is_sysv() {
                 outer.attributes = vec![A::ByVal(size), A::Align(8)];
                 outer.align = 8;
             }
@@ -307,6 +395,34 @@ impl Module<'_> {
             outer,
             inner,
         })
+    }
+
+    /// Whether the source has `&mut` of a `Slot` or a `MaybeUninit` of a borrow here, or an `Option` of that.
+    fn is_room_for_borrow(&self, written: &Written) -> bool {
+        let argument = |it: &Written, paths: &[&str]| match it {
+            Written::Named {
+                path, arguments, ..
+            } if paths.contains(&path.as_str()) => arguments.first().cloned(),
+            _ => None,
+        };
+        let inner = argument(written, &[interface::OPTION]);
+        let Written::Reference {
+            target,
+            access: interface::Access::Unique,
+            ..
+        } = inner.as_ref().unwrap_or(written)
+        else {
+            return false;
+        };
+        let place = match target.as_ref() {
+            Written::MaybeUninit(it) => Some(it.as_ref().clone()),
+            it => argument(
+                it,
+                &["core::mem::maybe_uninit::MaybeUninit", "core::slot::Slot"],
+            ),
+        };
+        let binding = self.binding.map(|it| it.0);
+        matches!((place, binding), (Some(Written::Named { path, .. }), Some(binding)) if binding.borrows.contains(&path))
     }
 
     fn c_fields(&mut self, id: Id, at: u64, fields: &mut Vec<(u64, Ty)>) -> Step<()> {
@@ -386,10 +502,10 @@ fn aggregate(
                 .iter()
                 .all(|(off, t)| *off != at || *t == Ty::Pointer)
     };
-    if target == Target::Win64 {
+    if target == Target::WindowsX64 {
         return Ok(matches!(size, 1 | 2 | 4 | 8).then(|| vec![integer(0, size)]));
     }
-    if target == Target::Arm64 {
+    if target.is_arm() {
         if let Some((_, ty @ (Ty::Float | Ty::Double))) = fields.first() {
             let width = llvm::stored_bytes(ty, target)?;
             let n = size / width;
@@ -399,7 +515,7 @@ fn aggregate(
                 && (0..n).all(|i| fields.contains(&(i * width, ty.clone())))
             {
                 let mut p = Part::new(0, Ty::Array(n, Box::new(ty.clone())));
-                if !result {
+                if !result && matches!(target, Target::LinuxArm64 | Target::AndroidArm64) {
                     p.attributes.push(A::AlignStack(8));
                 }
                 return Ok(Some(vec![p]));
@@ -425,7 +541,7 @@ fn aggregate(
             _ => None,
         });
     }
-    if target != Target::X64 {
+    if !target.is_sysv() {
         return Err("a C Binding on wasm32".into());
     }
     if size > 16 {

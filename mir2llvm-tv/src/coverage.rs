@@ -1,13 +1,17 @@
 //! Shared coverage gate for repository fixtures and `snek tv`.
 
-use crate::subject::Subject;
+use crate::subject::{Build, Subject};
 use crate::verdict::{self, Kind, Verdict};
 use mir2llvm::Target;
 use rattle_ir::pkg::Package;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
+
+pub mod complete;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -27,25 +31,38 @@ enum Mode {
 }
 
 /// What the list says of a crate, or of a file of MIR, for one target.
+#[derive(Clone)]
 pub struct Entry {
+    build: Build,
     pub path: String,
     target: Target,
     /// Only for a file.
     exports: Vec<String>,
     /// Exports that `mir2llvm` refuses.
     untranslated: Vec<String>,
-    /// MIR's paths by what they are, if that isn't validated.
+    /// Unreached LLVM symbols and refused MIR paths.
     others: BTreeSet<(Kind, String)>,
     mode: Mode,
 }
 
 impl Entry {
     fn name(&self) -> String {
-        format!("{} for {}", self.path, self.target.name())
+        format!("{} for {}", self.path, self.configuration())
+    }
+
+    fn configuration(&self) -> String {
+        let target = self.target.name();
+        match self.build {
+            Build::Plain => target.into(),
+            Build::X86V3 => format!("{target} --cpu x86-64-v3"),
+            Build::Simd128 => format!("{target} --features +simd128"),
+            Build::Units(n) => format!("{target} --units {n}"),
+        }
     }
 
     fn new(path: &str, target: Target) -> Entry {
         Entry {
+            build: Build::Plain,
             path: path.into(),
             target,
             exports: Vec::new(),
@@ -98,16 +115,42 @@ impl Entry {
     }
 }
 
-/// The manifest's top level is for linux-x64. Other targets have independent lists.
+/// Repository builds share native exceptions. Explicit `snek tv` ARM64 selections
+/// keep their independent list. wasm32 always has its own exceptions.
 fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
-    let text = std::fs::read_to_string(file).map_err(|it| format!("{file:?}: {it}"))?;
-    let all: toml::Table = text.parse().map_err(|it| format!("{file:?}: {it}"))?;
+    std::fs::read_to_string(file)
+        .map_err(|it| it.to_string())
+        .and_then(|text| parse(&text, targets))
+        .map_err(|it| format!("{file:?}: {it}"))
+}
+
+fn parse(text: &str, targets: &[Target]) -> Result<Vec<Entry>> {
+    let mut all: toml::Table = text.parse().map_err(|it| format!("{it}"))?;
     let mut entries = Vec::new();
-    let repository_defaults = targets == TARGETS.as_slice();
+    let gate = targets == TARGETS.as_slice();
+    let sweep = targets.is_empty();
+    let repository = gate || sweep;
+    for key in complete::KEYS {
+        if all.remove(key).is_some() && !repository {
+            return Err(format!("only snek's own gate reads {key}"));
+        }
+    }
     for (path, own) in all {
         let toml::Value::Table(mut own) = own else {
             return Err(format!("{path} is no table"));
         };
+        // Refuse what this run would not check, instead of passing without it.
+        let ignored: &[&str] = if repository {
+            &["linux-arm64"]
+        } else {
+            &["native", "simd", "units"]
+        };
+        if let Some(key) = ignored.iter().find(|key| own.contains_key(**key)) {
+            return Err(match repository {
+                true => format!("{path}: only `snek tv` reads {key}"),
+                false => format!("{path}: only snek's own gate reads {key}"),
+            });
+        }
         let mut wasm = match own.remove("wasm32") {
             None => toml::Table::new(),
             Some(toml::Value::Table(it)) => it,
@@ -128,25 +171,81 @@ fn entries(file: &Path, targets: &[Target]) -> Result<Vec<Entry>> {
         {
             return Err(format!("{path}: linux-arm64 has the same exports"));
         }
-        let native = Entry::read(&path, Target::LinuxX64, &own)?;
-        let is_c = native.mode == Mode::C;
-        let selected = |target: Target| targets.is_empty() || targets.contains(&target);
-        if selected(Target::LinuxX64) {
-            entries.push(native);
+        let mut extra = vec![];
+        if let Some(value) = own.remove("native") {
+            for name in value.as_array().ok_or("native must list targets")? {
+                let target = Target::named(name.as_str().ok_or("expected a target name")?)?;
+                if matches!(target, Target::Wasm32 | Target::LinuxX64) || extra.contains(&target) {
+                    return Err(format!("{path}: invalid extra native target {target:?}"));
+                }
+                extra.push(target);
+            }
         }
-        if is_c {
-            for target in [Target::LinuxArm64, Target::WindowsX64] {
-                if selected(target) {
-                    entries.push(Entry::read(&path, target, &own)?);
+        let simd = match own.remove("simd") {
+            Some(toml::Value::Boolean(true)) => true,
+            None => false,
+            _ => return Err(format!("{path}: simd must be true")),
+        };
+        let units = own
+            .remove("units")
+            .map(|v| {
+                v.as_integer()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .and_then(NonZeroUsize::new)
+                    .ok_or_else(|| format!("{path}: expected a positive unit count"))
+            })
+            .transpose()?;
+        let native = Entry::read(&path, Target::LinuxX64, &own)?;
+        if native.mode == Mode::Web {
+            return Err(format!("{path}: web belongs in the wasm32 table"));
+        }
+        let is_c = native.mode == Mode::C;
+        if is_c && (simd || units.is_some()) {
+            return Err(format!(
+                "{path}: SIMD and unit checks require plain exports"
+            ));
+        }
+        for target in Target::ALL.into_iter().chain([Target::Wasm32]) {
+            let selected = if gate {
+                target == Target::LinuxX64
+                    || target == Target::Wasm32
+                    || extra.contains(&target)
+                    || is_c && matches!(target, Target::LinuxArm64 | Target::WindowsX64)
+            } else {
+                sweep || targets.contains(&target)
+            };
+            if !selected || is_c && target == Target::Wasm32 {
+                continue;
+            }
+            let entry = match target {
+                Target::Wasm32 => Entry::read(&path, target, &wasm)?,
+                Target::LinuxArm64 if !is_c && !repository => Entry::read(&path, target, &arm)?,
+                _ => Entry {
+                    target,
+                    ..native.clone()
+                },
+            };
+            if repository {
+                if simd && matches!(target, Target::LinuxX64 | Target::Wasm32) {
+                    entries.push(Entry {
+                        build: if target == Target::Wasm32 {
+                            Build::Simd128
+                        } else {
+                            Build::X86V3
+                        },
+                        ..entry.clone()
+                    });
+                }
+                if let Some(count) = units
+                    && matches!(target, Target::LinuxX64 | Target::LinuxArm64)
+                {
+                    entries.push(Entry {
+                        build: Build::Units(count),
+                        ..entry.clone()
+                    });
                 }
             }
-        } else {
-            if selected(Target::LinuxArm64) && !repository_defaults {
-                entries.push(Entry::read(&path, Target::LinuxArm64, &arm)?);
-            }
-            if selected(Target::Wasm32) {
-                entries.push(Entry::read(&path, Target::Wasm32, &wasm)?);
-            }
+            entries.push(entry);
         }
     }
     Ok(entries)
@@ -167,7 +266,16 @@ fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool, listed: bool) -
         if it.kind == Kind::Validated || !listed && it.kind == Kind::Unreached {
             continue;
         }
-        let key = (it.kind, it.path.clone());
+        // Unreached functions are keyed by their complete LLVM symbol. The
+        // source comment can be shared by several generic instantiations.
+        let key = (
+            it.kind,
+            if it.kind == Kind::Unreached {
+                it.name.clone()
+            } else {
+                it.path.clone()
+            },
+        );
         if !entry.others.contains(&key) {
             is_fine = false;
             println!("  {:?}: {} {}", it.kind, it.name, it.path);
@@ -208,7 +316,7 @@ fn rows(entry: &Entry, verdict: &Verdict, has_files: bool) -> String {
         format!(
             "{kind}\t{}\t{}\t{name}\t{path}\t{why}\t{place}\t{file}\n",
             entry.path,
-            entry.target.name()
+            entry.configuration()
         )
     };
     if verdict.findings.is_empty() {
@@ -245,6 +353,9 @@ pub struct Run<'a> {
     /// Explicit job count only. Without one the solver race uses its own defaults.
     pub solver_jobs: Option<NonZeroUsize>,
 }
+
+#[cfg(test)]
+mod test;
 
 impl Run<'_> {
     pub fn select(&self, wanted: &BTreeSet<String>) -> Result<Vec<Entry>> {
@@ -307,21 +418,37 @@ impl Run<'_> {
                 }
                 Subject::of_file(&path, entry.target, entry.exports.clone())?
             };
-            subject.walk()
+            subject.walk(entry.build)
         };
-        let mut reports = Vec::new();
-        for chunk in entries.chunks(self.walk_jobs.max(1)) {
-            std::thread::scope(|scope| {
-                let threads: Vec<_> = chunk.iter().map(|it| scope.spawn(|| walk(it))).collect();
-                for (entry, thread) in chunk.iter().zip(threads) {
-                    let result = thread
-                        .join()
-                        .unwrap_or_else(|_| Err("a check panicked".into()));
-                    reports.push(result.map_err(|why| format!("{}: {why}", entry.name()))?);
-                }
-                Ok::<_, String>(())
-            })?;
-        }
+        // Each thread takes the next one, so that a large crate only keeps its own thread.
+        let next = AtomicUsize::new(0);
+        let has_failed = AtomicBool::new(false);
+        let walks = || {
+            let mut own = Vec::new();
+            while !has_failed.load(Ordering::Relaxed) {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(entry) = entries.get(index) else {
+                    break;
+                };
+                let result = catch_unwind(AssertUnwindSafe(|| walk(entry)))
+                    .unwrap_or_else(|_| Err("the check panicked".into()))
+                    .map_err(|why| format!("{}: {why}", entry.name()));
+                has_failed.fetch_or(result.is_err(), Ordering::Relaxed);
+                own.push((index, result));
+            }
+            own
+        };
+        let mut walked = std::thread::scope(|scope| {
+            let jobs = self.walk_jobs.clamp(1, entries.len());
+            let threads: Vec<_> = (0..jobs).map(|_| scope.spawn(walks)).collect();
+            let mut all = Vec::new();
+            for it in threads {
+                all.extend(it.join().map_err(|_| "a check panicked".to_owned())?);
+            }
+            Ok::<_, String>(all)
+        })?;
+        walked.sort_by_key(|it| it.0);
+        let reports: Vec<_> = walked.into_iter().map(|it| it.1).collect::<Result<_>>()?;
         let walked = start.elapsed();
         let (verdicts, work) = verdict::settle(&reports, self.seconds, self.solver_jobs)?;
         let solved = start.elapsed() - walked;

@@ -9,7 +9,7 @@ Close verified critical and high-severity release-gating bypasses across [`snek-
 3. **Close `snek-release` Rattle blind spots:** detect `snek`/`mir2rs` translator codegen changes (materializing before `detect.rs` and diffing `src/generated/**` with generated digest/banner header comments stripped so comment-only edits in `mir2rs` never trigger spurious publishes!), run `snek_semver` whenever `[rs].exports` or `[ffi].refused` changed even when `baseline_hash == hash`, resolve moved crates via `.cargo_vcs_info.json`'s `path_in_vcs`, fail closed on missing `mir/sources.sha256` or unreadable baseline `snek.toml`, pass `[ffi].refused`/`refused-by-python` and surface `diff.unchecked`, and teach `--changed REV` (`scope.rs`) to traverse `snek.toml` `deps` + `[external]`.
 4. **Close `snek-semver` and `snek ffi pack` coverage gaps:** walk `sig.owner` and `From`/`TryFrom` edges in `ExportFilter::selected()`, detect Python kwarg parameter renames and structured `From`/`TryFrom` bound tightening, run `check_release` in `snek ffi pack` unconditionally (including `--lang web`), and expand `api.json` (`snek-ffi/src/lock.rs`) beyond `Caller::C` to lock Python, Kotlin, Node, and Web surfaces (plus leaf-call effect flags).
 
-Non-goals: diffing AnTT `requires`/`ensures` contract bodies in `snek-semver` (explicit non-goal in [`quest/m20/README.md`](/quest/m20/README.md)), or bumping `.rpkg.zst` `SCHEMA_VERSION` (v2 `derives`/`is_derived_drop`/`#[repr(C)]` private fields wire into `snek-semver` in [`rpkg-v2-interface-and-mir2rs-soundness.md`](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md)).
+Non-goals: diffing AnTT `requires`/`ensures` contract bodies in `snek-semver` (explicit non-goal in [`quest/m20/README.md`](/quest/m20/README.md)), or bumping `.rpkg.zst` `SCHEMA_VERSION` (v2 `derives`/`is_derived_drop`/`#[repr(C)]` private fields wire into `snek-semver` in [the v2 package](/docs/proving.md#the-package-of-a-crate)).
 
 ## Plan
 
@@ -46,15 +46,6 @@ Implementation steps:
 4. **Verification (proven vs tested):**
    - **Proven:** Rattle's 64-bit MIR proofs are unchanged; semver/release checks are **tested only**.
    - **Tested only:** Add unit and integration tests in [`snek-release/tests/`](/snek-release/tests), [`snek-semver/src/lib.rs`](/snek-semver/src/lib.rs), and [`snek/src/ffi/pack/test.rs`](/snek/src/ffi/pack/test.rs) covering: (a) `snek release bump --max fix` failing on a `cargo-semver-checks`, removed-feature, or `!:` breaking commit, (b) `publish --archive` rejecting a `.crate` built from a different commit or tampered `src/generated/`, (c) real codegen change in `src/generated/` triggering `detect.rs` + `cargo-semver-checks` while a `snek-translator-sha256`-only header change reports `Kind::None`, (d) `[rs].exports` removal with unchanged `rpkg.sha256` and moved Rattle crate caught by `rattle.rs`, (e) `--changed REV` selecting Cargo crates when a pure-Rattle dependency changes, (f) `snek-semver` catching `TryFrom::Error` and `sig.owner` breaks + Python kwarg renames, and (g) `snek ffi pack --lang web` refusing breaking web API changes on a patch bump. Run `just ci`.
-
-## Required
-
-- [Enforce fail-closed MIR freshness, sibling hashes, and materialized-source integrity](/quest/m12/fail-closed-mir-freshness-and-materialization.md) - provides the unified `ensure_fresh` checker and `src/generated/manifest.sha256` consumed by `rattle.rs` and `publish --archive`
-
-## Related
-
-- [Add snek ffi publish over platform CLIs](/quest/m20/snek-ffi-publish.md) - consumes expanded multi-target `api.json` locks
-- [Bump rpkg schema v2 to fix From/TryFrom UB, callback silent aborts, and interface blind spots](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md) - adds `derives`/`is_derived_drop`/`#[repr(C)]` private fields to `snek-semver`
 
 ## Hosts
 
