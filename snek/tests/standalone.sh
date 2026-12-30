@@ -351,7 +351,7 @@ grep -q '  SNEK_INTERPRET_DIGEST$' rattle/doubled/mir/sources.sha256 || fail "th
 "$work/interpret" toolchain >"$work/log" 2>&1 || fail "setup with another interpreter"
 "$work/interpret" prove --write --json doubled 2>/dev/null >"$work/log" || fail "a proof with another interpreter"
 jq -e '(.wrote | sort) == ["rattle/doubled/mir/rpkg.sha256", "rattle/doubled/mir/sources.sha256"]' "$work/log" >/dev/null || fail "the sources are the same with another interpreter"
-sed -i.old '/^calls = /d' rattle/doubled/snek.toml
+sed -i.old 's/^calls = .*/no-interp-reason = "This checks a crate that the interpreter never runs."/' rattle/doubled/snek.toml
 rm rattle/doubled/snek.toml.old
 run prove --write doubled
 if grep -q 'SNEK_INTERPRET_DIGEST\|  rattle/interpret/' rattle/doubled/mir/sources.sha256; then fail "the sources have an interpreter that runs nothing"; fi
