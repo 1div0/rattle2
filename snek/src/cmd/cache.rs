@@ -5,7 +5,7 @@ use clap::Subcommand;
 pub enum Cache {
     /// Delete what is older than --cache-days or over --cache-gb, but nothing that a run uses right now.
     ///
-    /// A deleted step runs again when something needs it. Runs that add to the cache do the same at their end.
+    /// A deleted step runs again when needed. This bypasses the hourly automatic cleanup interval.
     Prune {
         /// Only say what it would delete.
         #[arg(long)]
@@ -50,7 +50,16 @@ pub(crate) fn run(command: Cache, limits: Limits) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cache::Verify { json: is_json } => {
-            let done = Store::open(&cache()?, SystemTime::now())?.verify()?;
+            let mut done = Store::open(&cache()?, SystemTime::now())?.verify()?;
+            // Of the libraries only the one that this checkout pins, as nothing says what another has to be.
+            if let Ok(repo) = Repo::find() {
+                let pins = Repo::pins(repo.manifest()?.root(), &caches()?)?;
+                if pins.stdlib.exists()
+                    && let Err(error) = toolchain::verify_files(&pins, &pins.stdlib, None)
+                {
+                    done.damaged.push(format!("{error:#}"));
+                }
+            }
             if is_json {
                 println!("{}", json(&done)?);
             } else {

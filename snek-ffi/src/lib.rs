@@ -8,7 +8,7 @@
 //!   over that, [`go`] Go and [`swift`] Swift.
 //! - [`glue`] has the crates of Rattle that any of them calls.
 //! - [`python`] writes an extension that calls the crate from Rattle, with none of those C functions between.
-//! - [`native`] does so for Node, Bun, Deno and React Native, with the API that [`typescript`] declares for WebAssembly too.
+//! - [`native`] does so for Node, Bun and Deno, with the API that [`typescript`] declares for WebAssembly too.
 
 #![cfg_attr(
     not(test),
@@ -31,6 +31,9 @@ pub mod python;
 pub mod rattle;
 pub mod swift;
 
-pub use package::{Caller, Files, Library, crossing, files, from_source, read, read_with, refused};
+pub use package::{
+    Caller, Files, Library, crossing, files, from_source, read, read_with, refused,
+    refused_for_library,
+};
 pub use rattle_lower::library::MANIFEST;
 pub use snek_ts as typescript;

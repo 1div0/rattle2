@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|---|
 | Set of renditions | Claim | Feed | Watcher | Lineage | Window | Metadata |
 
-There, a rendition's last owner may let go of it under the feed's lock, and its drop takes that lock again. `main` still has [that bug](https://github.com/moq-dev/moq/blob/main/quest/0.22.0/oss-scan/hls-fanout-locks.md).
+There, a rendition's last owner may let go of it under the feed's lock, and its drop takes that lock again (at the pinned `da8c7e5` commit).
 
 **Rattle refuses it.** An `Arc<T>`'s drop ends only if `T`'s does, and each guard lowers the level of what may be locked. So a drop that takes a lock has to say so, and then each place that might drop the last `Arc` has a goal.
 
@@ -25,7 +25,7 @@ There, a rendition's last owner may let go of it under the feed's lock, and its 
 | [Four threads](../../generated/hls/tests/threads.rs) work on the translation | **Tested**, also in ThreadSanitizer, AddressSanitizer and Miri. ThreadSanitizer sees a translator with weaker atomics |
 | The model locks as moq-hls does | Only by reading. It leaves out wakers, tasks, time, `Media`, and the locks of init builds and fetches |
 
-**Two things differ from moq-hls.** The feed owns the part of a rendition that it reaches, which has no way back to the feed, and prunes it at the next `register`. moq-hls calls `Weak::upgrade` under that lock, which retries in a loop that isn't proven to end. The lineage is a flat list, as contracts can't see through the `Arc` and `Mutex` of windows that link to each other. moq [plans that too](https://github.com/moq-dev/moq/blob/main/quest/0.22.0/oss-scan/hls-lineage.md).
+**Two things differ from moq-hls.** The feed owns the part of a rendition that it reaches, which has no way back to the feed, and prunes it at the next `register`. moq-hls calls `Weak::upgrade` under that lock, which retries in a loop that isn't proven to end. The lineage is a flat list, as contracts can't see through the `Arc` and `Mutex` of windows that link to each other.
 
 ## Levels, or one owner?
 

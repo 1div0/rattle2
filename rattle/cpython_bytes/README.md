@@ -7,7 +7,7 @@
 | It gives each reference back once, asks for the GIL and handles each failure | Checked by the types of Rattle's compiler, and **tested** in a real CPython, [in detail](#cpythons-rules-as-types) |
 <!-- /proven -->
 
-**An import never takes or gives a bare address where the other side has a rule about it.** [`cpython_raw`](../cpython_raw/src/lib.rt) has 41 functions of CPython's stable ABI so, for [each extension](../../docs/snek-ffi.md#python). `mir2llvm` calls CPython's own, with no C of ours in between. This section is about [`cpython_bytes`](src/lib.rt), a small one by hand, which needs seven of them.
+**An import never takes or gives a bare address where the other side has a rule about it.** [`cpython_raw`](../cpython_raw/src/lib.rt) declares 40 functions of CPython's stable ABI (plus 25 `mir2llvm_py_*` helpers) for [each extension](../../docs/snek-ffi.md#python). `mir2llvm` calls CPython's own, with no C of ours in between. [`cpython_bytes`](src/lib.rt) is a small hand-written example that needs seven of them.
 
 ```rust
 /// `PyObject *PyBytes_FromStringAndSize(const char *, Py_ssize_t)`: a new object with a copy of these bytes. Null is the `Err`.

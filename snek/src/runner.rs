@@ -10,6 +10,7 @@
 use crate::bundle;
 use crate::chains::Crates;
 use crate::drive::{self, Printed};
+use crate::heavy::{Guard as HeavyGuard, HeavySlots};
 use crate::repo::{Pins, Repo};
 use crate::sandbox::Sandbox;
 use crate::store::{Store, Trust};
@@ -31,7 +32,6 @@ use std::time::Instant;
 use tempfile::{NamedTempFile, TempPath};
 
 mod setup;
-mod status;
 #[cfg(test)]
 mod test;
 
@@ -212,26 +212,9 @@ pub struct Asks {
     crates: Vec<(String, Vec<String>)>,
     known: HashMap<(String, Vec<String>), usize>,
     asks: Vec<Ask>,
-    /// All source files, even those a mistaken plan might leave out. Only for a status that runs nothing.
-    status: Option<Digest>,
 }
 
 impl Asks {
-    pub fn status(&mut self, known: &BTreeMap<PathBuf, Crate>, logic: &snek::plan::Logic) {
-        let mut files = Message::default();
-        files.texts(&logic.crates);
-        files.texts(&logic.linux);
-        for (path, one) in known {
-            files.path(path);
-            files.number(one.files.len());
-            for (name, digest) in &one.files {
-                files.text(name);
-                files.digest(*digest);
-            }
-        }
-        self.status = Some(Digest::of(&files.0));
-    }
-
     /// Notes what the claims are about that a plan just got for these crates in this mode, with the `[foreign]` of the last one.
     pub fn note(
         &mut self,
@@ -315,7 +298,6 @@ impl Drop for Started {
 /// The runner's program, as it was when this run started.
 pub struct Program {
     pub digest: Digest,
-    pub reuse_status: bool,
     path: PathBuf,
     root: PathBuf,
     host: Message,
@@ -331,10 +313,13 @@ impl Program {
         sandbox: &Sandbox,
         pins: &Pins,
         only_look: bool,
+        selection: &crate::Selection,
+        publish: bool,
     ) -> Result<Option<Self>> {
         // `snek prove snek_runner` replaces its own program.
         let path = store.scratch().join("runner");
-        let Some((digest, hints)) = setup::find(store, pins, sandbox, &path)? else {
+        let Some((digest, hints)) = setup::find(store, pins, sandbox, &path, selection, publish)?
+        else {
             return Ok(None);
         };
         let mut host = Message::default();
@@ -367,12 +352,12 @@ impl Program {
         for it in [image_tools, source] {
             host.text(it.as_encoded_bytes());
         }
+        host.digest(crate::toolchain::pinned(pins)?);
         host.flag(only_look);
         host.number(hints.len() / 32);
         host.0.extend_from_slice(&hints);
         let it = Program {
             digest,
-            reuse_status: only_look && !hints.is_empty(),
             path,
             root: repo.root.clone(),
             host,
@@ -608,7 +593,6 @@ struct Told {
     found: HashMap<usize, (Digest, Found)>,
     ended: HashMap<usize, (Digest, Ended, u8)>,
     texts: HashMap<usize, String>,
-    open: Vec<bool>,
     history: Message,
 }
 
@@ -628,7 +612,6 @@ impl Told {
             let last = if needed { record(aim)? } else { None };
             self.history.maybe(last.as_ref(), write_record);
         }
-        self.open = open;
         Ok(())
     }
 }
@@ -643,15 +626,6 @@ impl Runner<'_> {
         mut record: impl FnMut(&Aim) -> Result<Option<Record>>,
     ) -> Result<(Printed, Verdicts)> {
         let request = self.request(session, toolchain, asks)?;
-        let look = asks
-            .status
-            .filter(|_| self.action == Action::Status && session.policy() == Policy::OnlyLook)
-            .map(|files| status::Look::new(self, &request, toolchain, files));
-        if let Some(look) = &look
-            && let Some(verdicts) = look.get(self, session, toolchain, &mut record)
-        {
-            return Ok((Printed::default(), verdicts));
-        }
         let mut child = self.program.take()?;
         // An error drops the child, which may wait for an answer. What it failed for itself, it has printed by then.
         let (mut told, verdicts) =
@@ -664,11 +638,6 @@ impl Runner<'_> {
             "the runner ended with {status}"
         );
         let printed = replay(session, &mut told)?;
-        if let Some(look) = look
-            && status.success()
-        {
-            let _ = look.save(session, &told, &verdicts);
-        }
         Ok((printed, verdicts))
     }
 
@@ -695,6 +664,9 @@ impl Runner<'_> {
         let failure = Mutex::new(None);
         // What an earlier trial left, until the step that reads it is over.
         let befores = Mutex::new(HashMap::new());
+        let heavy = HeavySlots::new(self.store.cache_root(), drive::JOBS)
+            .map_err(|it| anyhow!("can't set up heavy-step slots: {it:#}"))?;
+        let heavy_guards = Mutex::new(HashMap::<usize, HeavyGuard>::new());
         // Only a failure to write to the runner is an error here, which ends as soon as nothing answers it.
         let note = |done: Result<()>| {
             if let Err(it) = done {
@@ -703,9 +675,26 @@ impl Runner<'_> {
             }
         };
         let done = thread::scope(|scope| {
+            struct Cleanup<'a> {
+                heavy: &'a HeavySlots,
+                guards: &'a Mutex<HashMap<usize, HeavyGuard>>,
+            }
+            impl Drop for Cleanup<'_> {
+                fn drop(&mut self) {
+                    self.heavy.cancel();
+                    self.guards
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clear();
+                }
+            }
+            let _cleanup = Cleanup {
+                heavy: &heavy,
+                guards: &heavy_guards,
+            };
             // The threads that look end when this does.
             let asker = asker;
-            let count = thread::available_parallelism().map_or(1, |it| it.get());
+            let count = crate::store::lookers();
             for _ in 0..count.min(steps.len()) {
                 scope.spawn(|| {
                     let next = || {
@@ -735,12 +724,25 @@ impl Runner<'_> {
                         let (id, digests) = (it.number()?, it.list(Answer::digest)?);
                         let step = steps.get(id).context("no such step")?.1;
                         starts.insert(id, Instant::now());
-                        let (to, befores) = (&to, &befores);
+                        let (to, befores, heavy_guards, heavy) =
+                            (&to, &befores, &heavy_guards, &heavy);
                         scope.spawn(move || {
                             let done = self.bring(step, &digests, toolchain);
                             let mut out = Message::tagged(WANT);
                             out.number(id);
                             let (error, before) = match done {
+                                Ok(it) if drive::weight(step) >= drive::HEAVY => {
+                                    match heavy.acquire() {
+                                        Ok(guard) => {
+                                            heavy_guards
+                                                .lock()
+                                                .unwrap_or_else(PoisonError::into_inner)
+                                                .insert(id, guard);
+                                            (String::new(), it)
+                                        }
+                                        Err(error) => (format!("{error:#}"), None),
+                                    }
+                                }
                                 Ok(it) => (String::new(), it),
                                 Err(it) => (format!("{it:#}"), None),
                             };
@@ -762,6 +764,10 @@ impl Runner<'_> {
                         let files = it.list(|it| Ok((it.digest()?, it.text()?)))?;
                         let kept = it.text()?;
                         let step = steps.get(id).context("no such step")?.1;
+                        heavy_guards
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&id);
                         let to = &to;
                         scope.spawn(move || {
                             let done =
@@ -798,6 +804,10 @@ impl Runner<'_> {
                         eprintln!("{word} {took:6.1} s  {}", step.name());
                         told.ended.insert(id, (key, ended, status));
                         told.texts.insert(id, text);
+                        heavy_guards
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(&id);
                         let mut befores = befores.lock().unwrap_or_else(PoisonError::into_inner);
                         befores.remove(&id);
                     }
@@ -897,7 +907,7 @@ impl Runner<'_> {
             Policy::OnlyLook => 2,
         });
         out.digest(toolchain.compiler);
-        out.number(drive::BUDGET);
+        out.number(session.budget());
         out.path(&self.crates.repo.root);
         if self.action == Action::Status {
             out.text("");
@@ -919,10 +929,10 @@ impl Runner<'_> {
         let number = |id: &StepId| numbers.get(id).copied().context("a step that isn't there");
         let mut names = HashMap::new();
         out.number(numbers.len());
-        for (_, step) in plan.steps() {
+        for (id, step) in plan.steps() {
             let next = names.len();
             let about = *names.entry(&step.crate_name).or_insert(next);
-            write_step(&mut out, step, about, &number)?;
+            write_step(&mut out, step, about, &number, session.is_reusable(id))?;
         }
         out.number(asks.crates.len());
         for (folder, below) in &asks.crates {
@@ -1001,6 +1011,7 @@ fn write_step(
     step: &Step,
     about: usize,
     number: &impl Fn(&StepId) -> Result<usize>,
+    reusable: bool,
 ) -> Result<()> {
     out.text(step.name());
     out.number(about);
@@ -1027,7 +1038,7 @@ fn write_step(
     out.flag(step.kind == Kind::Trial);
     out.number(step.kind as usize);
     out.number(drive::weight(step));
-    out.flag(step.kind.is_reusable());
+    out.flag(reusable);
     out.flag(step.kind == Kind::Answers);
     let links = (step.kind == Kind::Image).then_some(&step.crate_name);
     out.maybe(links, |out, it| out.text(it));
@@ -1069,7 +1080,7 @@ fn write_aim(
         Claim::Tested { report } => (4, Some(report)),
         Claim::Trial { .. } => (5, None),
         Claim::Unproved => (6, None),
-        Claim::Answered { .. } => (7, None),
+        Claim::Answered { printed, .. } => (7, Some(printed)),
         _ => bail!("a new claim"),
     };
     out.0.push(tag);

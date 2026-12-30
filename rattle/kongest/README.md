@@ -6,7 +6,7 @@
 | [`kongest`](#kongest), our port of moq's congestion control, never panics, overflows or reads out of bounds | **Proven** by Rattle, about its 64-bit MIR, [in detail](#kongest) |
 <!-- /proven -->
 
-This library stays here as an internal dependency of `kuic_*` and [`webrtc_rate`](../webrtc_rate) until Wave 2. On x86-64 Linux, `just prove --check` checks the proofs of those crates and their dependencies. `just stand-ins` records the answers of the two stand-ins and tests them against the original Rust crates.
+This library stays here as an internal dependency of `kuic_*` and [`webrtc_rate`](../webrtc_rate). On x86-64 and ARM64 Linux, `just prove --check` checks the proofs of those crates and their dependencies. `just stand-ins` records the answers of the two stand-ins and tests them against the original Rust crates.
 
 | Claim | How we know |
 |---|---|

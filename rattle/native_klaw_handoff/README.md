@@ -26,4 +26,4 @@ For the bounded handoff cases, native Rattle and Rust `klaw` report these identi
 
 The [shared transcript](../../generated/moq_relay/tests/handoff.txt) checks the exact rule, shortest trace and cycle for each planted bug. The correct machine passes under weak and strong fairness. With `ServesSome`, both searches find the same stem `[Connect, Send, Receive, Serve, See]` and an empty cycle (stuttering) under either mode. The search covers only the listed bounds.
 
-On `desktop` (x86-64 Linux), `swole bench` measured 4.640 ms per run of the native executable built with `just prove --o3 native_klaw_handoff` and 4.999 ms per run of the release Rust test binary with `--exact native_verdicts`. Both runs include process startup and the full transcript workload, with stdout discarded and compilation excluded.
+On an x86-64 Linux host, `swole bench` measured 4.640 ms per run of the native executable built with `just prove --o3 native_klaw_handoff` and 4.999 ms per run of the release Rust test binary with `--exact native_verdicts`. Both runs include process startup and the full transcript workload, with stdout discarded and compilation excluded.

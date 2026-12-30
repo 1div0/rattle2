@@ -2,7 +2,7 @@
 //!
 //! A deleted entry is a miss, after which its step runs again. So this can cost time, and never changes what is proven.
 
-use super::{Entry, Lease, PINS, UNPACKED, UNPACKING, gate, leases, sweep};
+use super::{Entry, Lease, PINS, UNPACKED, UNPACKING, gate, leases, sweep, there};
 use crate::mir::Kind;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -10,8 +10,10 @@ use snek::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
+
+mod extras;
 
 /// The end of the names that an older snek gave the MIR, which this one has no use for.
 const OLD_MIR: &str = ".mir";
@@ -20,7 +22,7 @@ const OLD_MIR: &str = ".mir";
 mod test;
 
 /// How much the cache may keep.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize)]
 pub struct Limits {
     /// How long an entry stays that no run uses.
     pub age: Duration,
@@ -29,7 +31,7 @@ pub struct Limits {
 }
 
 /// What a collection did.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Collected {
     /// How many entries it deleted.
     pub entries: usize,
@@ -70,242 +72,237 @@ struct Gone {
     copies: Vec<Digest>,
 }
 
-/// Deletes what is over the limits at this time and pinned by no live run. With `is_dry` it only says what that would be.
-///
-/// It fails without deleting anything if it can't tell what a live run pins.
-pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Collected> {
-    let runs = root.join("runs");
-    if !runs.exists() {
-        // No run opened it yet, but `snek release` may have.
-        let released = releases(root, limits, now, is_dry)?;
-        return Ok(Collected {
-            entries: 0,
-            objects: 0,
-            copies: released.files,
-            freed: released.freed,
-            left: released.left,
-        });
+/// One successful automatic pass per hour. A tighter budget applies immediately. The lock is
+/// independent of opening, so a write never queues behind another run's scan.
+pub fn throttled<T>(
+    root: &Path,
+    limits: Limits,
+    now: SystemTime,
+    run: impl FnOnce() -> Result<T>,
+) -> Result<()> {
+    let stamp = root.join(".collect-stamp");
+    let lock = super::open_lock(root.join(".collect-lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(fs::TryLockError::Error(error)) => return Err(error.into()),
     }
-    // No run pins anything until this is over, so the pins stay as they are.
-    let gate = gate(root)?;
-    gate.lock()?;
-    let (live, dead) = leases(&runs)?;
-    let pins = pins(&live)?;
-    if !is_dry {
-        sweep(&runs, dead);
+    if let Some(file) = there(fs::File::open(&stamp))?
+        && now
+            .duration_since(file.metadata()?.modified()?)
+            .is_ok_and(|age| age < Duration::from_secs(3600))
+        && let Ok(last) = serde_json::from_reader::<_, Limits>(file)
+        && limits.size >= last.size
+        && limits.age >= last.age
+    {
+        return Ok(());
     }
+    run()?;
+    crate::repo::place(&stamp, |file| {
+        serde_json::to_writer(&mut *file, &limits)?;
+        Ok(file.as_file().set_modified(now)?)
+    })
+}
 
-    let mut held = Held::default();
-    for (key, meta) in files(&root.join("steps"), "")? {
-        let bytes = fs::read(root.join("steps").join(key.to_string()))?;
-        // A damaged one names nothing, as no run will take it.
-        let objects = Entry::parse(key, &bytes).map(|it| it.objects().into_iter().collect());
-        held.entries.push(Used {
-            key,
+/// An observation made before taking the gate. Compare the identity too, since a run
+/// may replace a file with one stamped with its own (earlier) start time.
+#[derive(PartialEq, Eq)]
+struct Version {
+    at: SystemTime,
+    size: u64,
+    stamp: Option<crate::seen::Stamp>,
+}
+
+impl Version {
+    fn of(meta: &fs::Metadata) -> io::Result<Self> {
+        Ok(Self {
             at: meta.modified()?,
             size: meta.len(),
-            objects: objects.unwrap_or_default(),
-        });
+            stamp: crate::seen::Stamp::of(meta),
+        })
     }
-    for (digest, meta) in files(&root.join("objects"), ".zst")? {
-        held.objects.insert(digest, meta.len());
+
+    fn read(path: &Path) -> io::Result<Option<Self>> {
+        there(path.symlink_metadata())?
+            .as_ref()
+            .map(Self::of)
+            .transpose()
     }
-    let unpacked = root.join(UNPACKED);
-    // An older snek makes none.
-    if unpacked.exists() {
-        for (digest, meta) in files(&unpacked, "")? {
-            held.copies.insert(digest, (meta.modified()?, meta.len()));
-        }
+
+    fn unchanged(&self, path: &Path) -> io::Result<bool> {
+        Ok(Self::read(path)?.as_ref() == Some(self))
     }
-    let (gone, mut collected) = choose(held, &pins, limits, now);
-    let invalidates_checked = !gone.entries.is_empty() || !gone.objects.is_empty();
-    // Like sandbox roots, installed tools expire by age. A zero step budget must still allow
-    // the next proof to start. Count expired files in both real and dry runs.
-    let mut discard = |meta: &fs::Metadata| {
-        collected.copies = collected.copies.saturating_add(1);
-        collected.freed = collected.freed.saturating_add(meta.len());
-    };
-    let status = root.join("status");
-    if status.is_dir() {
-        for (key, meta) in files(&status, "")? {
-            if is_old(meta.modified()?, limits, now) {
-                discard(&meta);
-                if !is_dry {
-                    fs::remove_file(status.join(key.to_string()))?;
-                }
-            }
-        }
-    }
-    // A test checkout may borrow another cache's runners through a symlink.
-    let runners = root.join("runners");
-    if runners.is_dir() && !runners.is_symlink() {
-        // A failed bootstrap can leave just a lock. Even a waiting installer has pinned its key.
-        for (key, meta) in files(&runners, ".lock")? {
-            if pins.contains(&key) {
+}
+
+struct Scan {
+    held: Held,
+    steps: Option<Version>,
+    entries: BTreeMap<Digest, Version>,
+    objects: BTreeMap<Digest, Version>,
+    copies: BTreeMap<Digest, Version>,
+    markers: Vec<(PathBuf, Version, Option<crate::checked::Dependencies>)>,
+    extras: extras::Extras,
+}
+
+impl Scan {
+    /// No opening lock while walking the cache, hashing receipts, or parsing JSON.
+    fn read(root: &Path, limits: Limits, now: SystemTime) -> Result<Self> {
+        let mut held = Held::default();
+        let folder = root.join("steps");
+        let steps = Version::read(&folder)?;
+        let mut entries = BTreeMap::new();
+        for (key, meta) in files(&folder, "")? {
+            let Some(bytes) = there(fs::read(folder.join(key.to_string())))? else {
                 continue;
-            }
-            let dir = runners.join(key.to_string());
-            let used = match dir.metadata() {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => meta.modified()?,
-                found => found?.modified()?,
             };
-            if is_old(used, limits, now) {
-                discard(&meta);
-                if !is_dry {
-                    fs::remove_file(dir.with_extension("lock"))?;
+            let version = Version::of(&meta)?;
+            // A damaged one names nothing, as no run will take it.
+            let objects = Entry::parse(key, &bytes).map(|it| it.objects().into_iter().collect());
+            held.entries.push(Used {
+                key,
+                at: version.at,
+                size: version.size,
+                objects: objects.unwrap_or_default(),
+            });
+            entries.insert(key, version);
+        }
+        let mut objects = BTreeMap::new();
+        for (key, meta) in files(&root.join("objects"), ".zst")? {
+            held.objects.insert(key, meta.len());
+            objects.insert(key, Version::of(&meta)?);
+        }
+        let mut copies = BTreeMap::new();
+        for (key, meta) in files(&root.join(UNPACKED), "")? {
+            held.copies.insert(key, (meta.modified()?, meta.len()));
+            copies.insert(key, Version::of(&meta)?);
+        }
+        let mut markers = Vec::new();
+        let folder = root.join(crate::checked::FOLDER);
+        for (key, meta) in files(&folder, "")? {
+            let path = folder.join(key.to_string());
+            let Some(bytes) = there(fs::read(&path))? else {
+                continue;
+            };
+            let used = crate::checked::Marker::parse(key, &bytes).map(|it| it.dependencies);
+            markers.push((path, Version::of(&meta)?, used));
+        }
+        Ok(Self {
+            held,
+            steps,
+            entries,
+            objects,
+            copies,
+            markers,
+            extras: extras::Extras::read(root, limits, now)?,
+        })
+    }
+
+    fn finish(
+        self,
+        root: &Path,
+        limits: Limits,
+        now: SystemTime,
+        is_dry: bool,
+    ) -> Result<Collected> {
+        let runs = root.join("runs");
+        let gate = gate(root)?;
+        gate.lock()?;
+        let (live, dead) = if runs.is_dir() {
+            leases(&runs)?
+        } else {
+            Default::default()
+        };
+        let pins = pins(&live)?;
+        if !is_dry {
+            sweep(&runs, dead);
+        }
+        let (mut gone, mut done) = choose(self.held, &pins, limits, now);
+        // A writer can publish a new receipt and exit during the scan, leaving no live
+        // pin. If the directory changed, its new references are unknown. Leave objects
+        // for the next pass, even those that looked orphaned.
+        let steps = root.join("steps");
+        let changed = self.steps != Version::read(&steps)?;
+        let mut recheck = |keys: &mut Vec<Digest>,
+                           versions: &BTreeMap<Digest, Version>,
+                           folder: &Path,
+                           suffix: &str,
+                           spare: bool|
+         -> Result<()> {
+            let mut keep = Vec::new();
+            for key in keys.drain(..) {
+                let version = versions.get(&key).context("missing snapshot")?;
+                if spare || !version.unchanged(&folder.join(format!("{key}{suffix}")))? {
+                    done.left = done.left.saturating_add(version.size);
+                    done.freed = done.freed.saturating_sub(version.size);
+                } else {
+                    keep.push(key);
                 }
             }
-        }
-        for (key, meta) in files(&runners, "")? {
-            if !meta.is_dir() || pins.contains(&key) || !is_old(meta.modified()?, limits, now) {
-                continue;
-            }
-            let dir = runners.join(key.to_string());
-            for file in fs::read_dir(&dir)? {
-                discard(&file?.metadata()?);
-            }
-            if !is_dry {
-                fs::remove_dir_all(dir)?;
-            }
-        }
-    }
-    // Hosted LLVM keeps one executable per content key outside the step/object store. Remove
-    // complete old entries, while leaving a live build's temporary directory alone.
-    let hosted = root.join("hosted");
-    if hosted.is_dir() && !hosted.is_symlink() {
-        for entry in fs::read_dir(&hosted)? {
-            let entry = entry?;
-            let meta = entry.metadata()?;
-            if !meta.is_dir() || !is_old(meta.modified()?, limits, now) {
-                continue;
-            }
-            discard(&meta);
-            if !is_dry {
-                fs::remove_dir_all(entry.path())?;
-            }
-        }
-    }
-    let released = releases(root, limits, now, is_dry)?;
-    collected.copies = collected.copies.saturating_add(released.files);
-    collected.freed = collected.freed.saturating_add(released.freed);
-    collected.left = collected.left.saturating_add(released.left);
-    if is_dry {
-        return Ok(collected);
-    }
-    if invalidates_checked {
-        let checked = root.join(crate::checked::FOLDER);
-        if checked.is_dir() {
-            // Invalidate before deleting a receipt or object. If collection is
-            // interrupted, the next check cannot trust a stale marker.
-            for entry in fs::read_dir(&checked)? {
-                let entry = entry?;
-                if entry.file_type()?.is_file() {
-                    fs::remove_file(entry.path())?;
+            *keys = keep;
+            Ok(())
+        };
+        recheck(&mut gone.entries, &self.entries, &steps, "", false)?;
+        let spared = gone.entries.len() != done.entries;
+        recheck(
+            &mut gone.objects,
+            &self.objects,
+            &root.join("objects"),
+            ".zst",
+            changed || spared,
+        )?;
+        recheck(
+            &mut gone.copies,
+            &self.copies,
+            &root.join(UNPACKED),
+            "",
+            false,
+        )?;
+        done.entries = gone.entries.len();
+        done.objects = gone.objects.len();
+        done.copies = gone.copies.len();
+        if !is_dry {
+            let entries = BTreeSet::from_iter(gone.entries);
+            let objects = BTreeSet::from_iter(gone.objects);
+            for (path, version, used) in self.markers {
+                if (is_old(version.at, limits, now)
+                    || used.is_none_or(|it| {
+                        !it.steps.is_disjoint(&entries) || !it.objects.is_disjoint(&objects)
+                    }))
+                    && version.unchanged(&path)?
+                {
+                    there(fs::remove_file(path))?;
                 }
             }
-        }
-    }
-    // The entries go first, so that if this is killed, none is left that names a deleted object.
-    for key in gone.entries {
-        fs::remove_file(root.join("steps").join(key.to_string()))?;
-    }
-    for digest in gone.copies {
-        fs::remove_file(unpacked.join(digest.to_string()))?;
-    }
-    for digest in gone.objects {
-        fs::remove_file(root.join("objects").join(format!("{digest}.zst")))?;
-    }
-    // Also reclaim locks left by failed unpacks, even if no object remains.
-    let unpacking = root.join(UNPACKING);
-    if unpacking.is_dir() {
-        for (digest, _) in files(&unpacking, "")? {
-            if !pins.contains(&digest) {
-                fs::remove_file(unpacking.join(digest.to_string()))?;
+            // Remove receipts first, so interruption can leave only unreferenced objects.
+            for key in entries {
+                there(fs::remove_file(steps.join(key.to_string())))?;
+            }
+            for key in gone.copies {
+                there(fs::remove_file(root.join(UNPACKED).join(key.to_string())))?;
+            }
+            for key in objects {
+                there(fs::remove_file(
+                    root.join("objects").join(format!("{key}.zst")),
+                ))?;
             }
         }
+        self.extras
+            .remove(&pins, &mut done, is_dry, gate, limits, now)?;
+        Ok(done)
     }
-    for (flake, meta) in files(&root.join("roots"), "")? {
-        if is_old(meta.modified()?, limits, now) {
-            fs::remove_file(root.join("roots").join(flake.to_string()))?;
-        }
+}
+
+/// Deletes what is over the limits and pinned by no live run. Fails before deleting
+/// anything if it cannot tell what a run pins. Explicit prune always scans.
+pub fn collect(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Collected> {
+    if !root.try_exists()? {
+        return Ok(Collected::default());
     }
-    let checked = root.join(crate::checked::FOLDER);
-    // An older snek makes none.
-    if checked.exists() {
-        for (tree, meta) in files(&checked, "")? {
-            if is_old(meta.modified()?, limits, now) {
-                fs::remove_file(checked.join(tree.to_string()))?;
-            }
-        }
-    }
-    // Whoever needs such a file again makes or fetches it.
-    let mirs = root.join("mir");
-    let kinds = Kind::ALL.map(Kind::suffix).into_iter().chain([OLD_MIR]);
-    for suffix in kinds.filter(|_| mirs.exists()) {
-        for (digest, meta) in files(&mirs, suffix)? {
-            if is_old(meta.modified()?, limits, now) {
-                fs::remove_file(mirs.join(format!("{digest}{suffix}")))?;
-            }
-        }
-    }
-    Ok(collected)
+    Scan::read(root, limits, now)?.finish(root, limits, now, is_dry)
 }
 
 /// What `snek release` keeps: the documented APIs of published crates, and their archives.
 const RELEASES: [&str; 2] = ["release/rustdoc", "release/crates"];
-
-/// What a collection of those did.
-struct Released {
-    files: usize,
-    freed: u64,
-    left: u64,
-}
-
-/// Deletes the old ones of those, and what was written longest ago while they are over the size by themselves. No proof uses
-/// one, and a plan that misses one fetches or documents it again.
-fn releases(root: &Path, limits: Limits, now: SystemTime, is_dry: bool) -> Result<Released> {
-    let mut held = Vec::new();
-    for folder in RELEASES.map(|it| root.join(it)) {
-        if !folder.is_dir() || folder.is_symlink() {
-            continue;
-        }
-        for file in fs::read_dir(&folder)? {
-            let file = file?;
-            // A plan that ends in the meantime renames what it was writing.
-            let meta = match file.metadata() {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                found => found?,
-            };
-            // Nothing that a plan wrote.
-            if !meta.is_file() {
-                continue;
-            }
-            held.push((meta.modified()?, file.path(), meta.len()));
-        }
-    }
-    held.sort();
-    let sizes = held.iter().map(|(_, _, size)| *size);
-    let mut done = Released {
-        files: 0,
-        freed: 0,
-        left: sizes.fold(0, u64::saturating_add),
-    };
-    for (at, path, size) in held {
-        if !is_old(at, limits, now) && done.left <= limits.size {
-            continue;
-        }
-        if !is_dry {
-            match fs::remove_file(path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                removed => removed?,
-            }
-        }
-        done.files = done.files.saturating_add(1);
-        done.freed = done.freed.saturating_add(size);
-        done.left = done.left.saturating_sub(size);
-    }
-    Ok(done)
-}
 
 /// All that live runs pin.
 fn pins(live: &[Lease]) -> Result<BTreeSet<Digest>> {
@@ -333,12 +330,17 @@ fn pins(live: &[Lease]) -> Result<BTreeSet<Digest>> {
 /// The files of a folder that are named by a hash. Others aren't ours to delete.
 pub(super) fn files(folder: &Path, suffix: &str) -> Result<Vec<(Digest, fs::Metadata)>> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(folder)? {
-        let entry = entry?;
+    let Some(entries) = there(fs::read_dir(folder))? else {
+        return Ok(found);
+    };
+    for entry in entries {
+        let Some(entry) = there(entry)? else { continue };
         let name = entry.file_name();
         let digest = name.to_str().and_then(|it| it.strip_suffix(suffix));
-        if let Some(digest) = digest.and_then(|it| it.parse().ok()) {
-            found.push((digest, entry.metadata()?));
+        if let Some(digest) = digest.and_then(|it| it.parse().ok())
+            && let Some(meta) = there(entry.metadata())?
+        {
+            found.push((digest, meta));
         }
     }
     Ok(found)

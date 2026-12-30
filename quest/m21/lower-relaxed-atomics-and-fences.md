@@ -15,8 +15,9 @@ Decided 2026-12-28 (maintainer, `/quest-import` for [`kixel-ai/rattle2#596`](htt
 Exact MIR spelling for `relaxed` and whether `Intrinsic::Fence` carries an `Order` argument (versus lowering non-`SeqCst` fences to existing `fence seq_cst`) are provisional until `kixel-ai/rattle`'s `quest/m2/relaxed-atomics-and-direct-rmw.md` ([`kixel-ai/rattle#56`](https://github.com/kixel-ai/rattle/pull/56)) lands on `kixel-ai/rattle` `main`.
 
 - **Compiler pin bump & bundle rebuild (bundled in this PR to avoid circular decoding failure):**
-  - Existing in-tree crates (`rattle/boundary/src/numbers.rt:171`, `ffi_runtime`, `lock_free`, `native_relay`, `hosted/example`) already call `Ordering::Relaxed`, so `[rattle] commit` in [`snek.toml`](/snek.toml) cannot be bumped ahead of `rattle-ir` accepting `.relaxed`.
+  - Existing in-tree crates (`rattle/boundary/src/numbers.rt:171`, `ffi_runtime`, `lock_free`, `native_relay`, `hosted/example`) already call `Ordering::Relaxed`, so `[rattle] commit` in [`snek.toml`](/snek.toml) cannot be bumped past [`kixel-ai/rattle#56`](https://github.com/kixel-ai/rattle/pull/56) ahead of `rattle-ir` accepting `.relaxed`.
   - Rebuild and upload `stdlib-<sha>.tar.zst` bundles for every platform pinned in [`snek.toml`](/snek.toml) (`x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` if pinned) at the `kixel-ai/rattle#56` commit, update `[rattle]` in [`snek.toml`](/snek.toml), and refresh MIR across the repo via `just mir --upload` (plus ARM64 helper rebuild under `nix develop .#llvm` with updated `helpers.sha256` per [`docs/proving.md`](/docs/proving.md#the-arm64-bundle)) once the translator changes below are in place.
+  - Because `#56` may land on `kixel-ai/rattle` `main` before `#35` or `#39` (in which case this quest must land first to unblock the pin bump), the two sibling `#596` quests live in `## Related` rather than `## Required`. If this quest lands while [`/quest/m21/lower-codec-simd-and-masked-ops.md`](/quest/m21/lower-codec-simd-and-masked-ops.md) or [`/quest/m21/lower-crypto-simd-and-zeroize.md`](/quest/m21/lower-crypto-simd-and-zeroize.md) is still open, transfer `## Closes` for `#596` onto a remaining sibling quest (and omit `Closes #596` from this PR) rather than closing `#596` early.
 - **MIR export, IR decoding, and shared middle-end (`rattle/mirtext`, `rattle-ir`, `rattle-lower`):**
   - Check `intrinsic_parts()` in [`rattle/mirtext/src/print.rt`](/rattle/mirtext/src/print.rt#L634-L652): atomic ops already format their ordering via `snake(order)` (so `Ordering::Relaxed` prints `.relaxed`), while `Fence` falls through to `other => (snake(other), Vec::new())`. If `kixel-ai/rattle#56` adds an ordering payload to `Intrinsic::Fence`, add an explicit `Intrinsic::Fence(order)` arm printing `fence.<order>` before running `just mir --upload`.
   - Add `Order::Relaxed` in [`rattle-ir/src/syntax.rs`](/rattle-ir/src/syntax.rs#L236-L273) and `"relaxed" => Order::Relaxed` in [`rattle-ir/src/words.rs`](/rattle-ir/src/words.rs#L157-L178). If `kixel-ai/rattle#56` adds ordered fences, change `Intrinsic::Fence` to carry `Order` (or `FenceOrder`) and parse `["fence", order]` in [`rattle-ir/src/words.rs`](/rattle-ir/src/words.rs#L159), keeping `.mir` text parsing/printing consistent.
@@ -51,14 +52,14 @@ Exact MIR spelling for `relaxed` and whether `Intrinsic::Fence` carries an `Orde
 
 - kixel-ai/rattle: `quest/m2/relaxed-atomics-and-direct-rmw.md` ([`kixel-ai/rattle#56`](https://github.com/kixel-ai/rattle/pull/56)) lands on `kixel-ai/rattle` `main`. Check `gh pr view 56 --repo kixel-ai/rattle --json state,mergeCommit` (the `snek.toml` pin bump and `stdlib` bundle rebuild are part of this quest's Plan so `rattle-ir` accepts `.relaxed` atomics in existing in-tree crates at the same commit).
 
-## Required
-
-- [Lower codec SIMD MIR ops and masked vector loads/stores in mir2llvm and mir2rs](/quest/m21/lower-codec-simd-and-masked-ops.md) - ensures `#596` closes only after all three sibling MIR-lowering quests have landed
-- [Lower crypto SIMD (AES, SHA-512) and zeroize_bytes in mir2llvm and mir2rs](/quest/m21/lower-crypto-simd-and-zeroize.md) - ensures `#596` closes only after all three sibling MIR-lowering quests have landed
-
 ## Closes
 
 - [mir2llvm & mir2rs: lower new Rattle MIR ops (codec SIMD, AES/SHA-512, zeroize_bytes, Relaxed/RMW atomics)](https://github.com/kixel-ai/rattle2/issues/596)
+
+## Related
+
+- [Lower codec SIMD MIR ops and masked vector loads/stores in mir2llvm and mir2rs](/quest/m21/lower-codec-simd-and-masked-ops.md) - sibling `#596` MIR-lowering quest (transfer `## Closes #596` if this quest lands first)
+- [Lower crypto SIMD (AES, SHA-512) and zeroize_bytes in mir2llvm and mir2rs](/quest/m21/lower-crypto-simd-and-zeroize.md) - sibling `#596` MIR-lowering quest (transfer `## Closes #596` if this quest lands first)
 
 ## Hosts
 

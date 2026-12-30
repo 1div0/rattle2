@@ -44,7 +44,7 @@ while let Some(event) = it.next_event() { act(event) }
 | **A closed connection that owes no close sends nothing.** It answers the 1st, 2nd, 4th, 8th packet and so on ([`Answers`](../kuic_life/src/answers.rt)) | **Proven** |
 | Two of them finish a handshake, move, change keys and IDs, deliver every byte of their streams, and close, over a network that loses, repeats, reorders and damages datagrams, while a stranger sends too | **Tested** by [`just kuic-packets`](../kuic_packets.sh) with toy keys and a toy TLS, on 6,000 random pairs in an unproved build, and on fewer in Rattle's interpreter. [Scenes](../kuic_packets_script/src/lives.rt) that we read one by one show the Retry, the Version Negotiation, the timeouts, the close and the reset |
 | It gets on: a frame does what it says, an ACK or a handshake message goes out in time, and a lost packet is sent again | No contract says so. The same script **tests** it |
-| It works with a real TLS, does what `kuic` does, and gets every byte across whatever is lost | **Tested** on the Rust that we translate it to, [below](../kuic_connection/README.md#a-connection-for-rust) |
+| It works with a real TLS, does what `kuic` does, and gets every byte across whatever is lost | **Tested** on the Rust translation in [`kuic_connection`](../kuic_connection/README.md#a-connection-for-rust) |
 
 **Where the RFCs leave little room, it does this:**
 
@@ -82,4 +82,4 @@ If both ends allow it with `max_paths`, a client opens more paths ([RFC 10069](h
 - **[`Core`](../kuic_core/src/core.rt) has one path in use,** and the others in a list. So all that is said of a path above is said once, of the one in use, and holds of the others as they were left. A connection with one path has an empty list, and nothing of [`kuic_multipath`](../kuic_multipath) runs.
 - **A path that the peer opens** is only there once a key opened its first packet. That is tried on a copy, so a forged one leaves no state and takes no random number.
 - **A path's number is spent once** ([`Ledger`](../kuic_core/src/ledger.rt)), so the nonces of a path that is gone never come again. **Proven.**
-- **Which path has the data, and that another takes over,** is **tested** alone, [as below](../kuic_connection/README.md#a-connection-for-rust), and no contract says it.
+- **Which path has the data, and that another takes over,** is **tested** alone in [`kuic_connection`](../kuic_connection/README.md#a-connection-for-rust), and no contract says it.

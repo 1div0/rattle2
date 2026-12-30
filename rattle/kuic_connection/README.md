@@ -3,7 +3,7 @@
 <!-- proven -->
 | Claim | How we know |
 |---|---|
-| [`kuic_connection`](#a-connection-for-rust), a QUIC connection for Rust to call, never panics, overflows or indexes out of bounds, whatever Rust calls and a peer sends, and each call ends | **Proven** by Rattle, about its MIR, [in detail](#a-connection-for-rust) |
+| [`kuic_connection`](#a-connection-for-rust), a QUIC connection for Rust to call, never panics, overflows or indexes out of bounds, whatever Rust calls and a peer sends, and each call ends | **Proven** by Rattle, about its MIR, [in detail](#a-connection-for-rust). Its Rust is only tested, and `conditional` on [its stand-ins](stand-ins.axioms) |
 | It does the same as moq's own `kuic`, byte for byte | **Tested**, [in detail](#a-connection-for-rust) |
 <!-- /proven -->
 
@@ -21,7 +21,7 @@ while let Some(sent) = it.transmit(now, 10, &mut out) {
 if it.next_timeout().is_some_and(|at| at <= now) { it.handle_timeout(now) }
 ```
 
-- **Any TLS and cipher:** `session`, `random` and `tokens` are entries of [a table in Rust](../../stand-ins/src/provider.rs), whose traits have what RFC 9001 asks of TLS. Rattle knows them as numbers, through the [stand-in](../../docs/mir2rs.md#stand-ins) [`kuic_provider`](../kuic_provider). What an entry does is trusted. If its code panics, the process ends, and so it does if an entry is asked after its end for what [a contract](../kuic_provider/src/lib.rt) says never changes. The connection ends each entry once it needs it no more.
+- **Any TLS and cipher:** `session`, `random` and `tokens` are entries of [a table in Rust](../../stand-ins/src/provider.rs), whose traits have what RFC 9001 asks of TLS. Rattle knows them as numbers, through the [stand-in](../../docs/mir2rs.md#stand-ins) [`kuic_provider`](../kuic_provider). What an entry does is trusted, as [these contracts](stand-ins.axioms) say, so the Rust is `conditional` while the MIR is proven. If its code panics, the process ends, and so it does if an entry is asked after its end for what [a contract](../kuic_provider/src/lib.rt) says never changes. The connection ends each entry once it needs it no more.
 - **[`kuic_crypto`](../kuic_crypto)** has those as the types that the crates above are generic over, beside [toys](../kuic_crypto/src/toy.rt) that hide nothing. Only `Connection::insecure` takes the toys.
 - **The controller** is one of BBR3, KBR and CUBIC, from [`kongest`](../kongest/README.md#kongest), or a fixed window for tests.
 - **`max_paths`** allows several paths, if the peer does too. Then each datagram comes with the path that its ID was given for, and leaves by the socket that `open_path` named. A TLS session has to say that its keys take the path into the nonce (`Session::multipath`), or it is refused, as packets of two paths have the same numbers. With None there is only path 0.
@@ -33,7 +33,7 @@ if it.next_timeout().is_some_and(|at| at <= now) { it.handle_timeout(now) }
 | The Rust answers as Rattle's interpreter and as `kuic` itself | **Tested** on [recorded scripts](mir/cases.txt) in debug, release and AddressSanitizer ([only built](../../docs/testing.md#which-tests-run-on-32-bits) for wasm32 and armv7), and on some of them in Miri |
 | **It is in lockstep with `kuic`:** the same datagrams, timers, events, wakes, errors and counters, byte for byte | **Tested** by `just parity kuic_connection` on random scripts of two endpoints. Half of them go over the scripts' own network, and half over [`kuic`'s simulator](../../parity/kuic_connection/kuic/links.rs), with a queue, CE marks, losses, copies, jitter and MTUs. In half of them the ends allow several paths, which open, move, become a backup, fail and are abandoned, each on a link of its own. About 8 in 100 stop early, [as below](#how-the-two-are-compared) |
 | **The handshake ends and every byte arrives,** in both directions, and both close | **Tested** by [`klaw`](../../generated/kuic_connection/tests/endpoints/model.rs) on each of 405,058 schedules in which the network loses, repeats or delays up to 3 of the first 20 datagrams, and on each of 214,280 in which one of two paths dies as well, with up to 2 of the first 32 datagrams harmed beside. It finds the planted mistake that what a timeout sends is lost, in both |
-| It works with TLS 1.3 by `rustls`: a handshake, 300 kB each way over three key phases, a close, and a certificate that nobody trusts. No key is left in the table | **Tested** [once](../../generated/kuic_connection/tests/endpoints/tls.rs), on 64-bit hosts |
+| It works with TLS 1.3 by `rustls`: handshakes, 2.2 MB each way over three key phases, 0-RTT resumption, multipath (`open_path`/`abandon_path`), a close, and a certificate that nobody trusts. No key is left in the table | **Tested** [in `tls.rs`](../../generated/kuic_connection/tests/endpoints/tls.rs), on 64-bit hosts |
 
 **The model found [a deadlock of `kuic`](https://github.com/moq-dev/moq/issues/13902),** which the port had too, and which no lockstep can see. If a ServerHello was lost and Handshake packets, which the client can't read without it, fill the window, it was never sent again. In ours a probe of the handshake has room for it.
 

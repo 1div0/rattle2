@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bench.py (run | compile) [--runs N] [CRATE...]
+"""bench.py (run | compile) [--runs N] [--cgus N[,N...]] [--allocator NAME=OBJECT] [CRATE...]
 
 Compares `mir2llvm` with `mir2rs` through `rustc`, and on x86-64 Linux with Rattle's own compiler at -O3, on one program
 for each crate, `bench_CRATE`. `just llvm-bench` runs it, with `emit` and `hosted` built for release.
@@ -8,21 +8,22 @@ Where Rattle's compiler runs, which is Linux, that program is also one whole of 
 does. It crosses to C only for its runtime, as Rattle's own. The other builds of ours call each function through C. No proof covers
 the program around the crate, and all builds have to print the same.
 
-`run` counts what a round of the program takes, less what it takes with no rounds: instructions and cycles, which a busy
-host changes little, and the time of the processor, with the range of all runs. `run.json` also has what no rounds take. `compile` does the same for each step from
-MIR to an object, from nothing and after an edit. Each file of results says what it is of: the commits, the tools and what they were
-given, the host, and the hash of each input."""
+`run` counts what a round of the program takes, less what it takes with no rounds: instructions, cycles, wall time and peak
+RSS, with the range of all runs. `run.json` also has what no rounds take. `compile` does the same for each step from MIR to an
+object, from nothing and after an edit. Hosted builds can be expanded with `MIR2LLVM_BENCH_CGUS=1,4,64` and allocator object
+paths in `MIR2LLVM_BENCH_MIMALLOC` and `MIR2LLVM_BENCH_HEAP`. Each file of results says what it is of: the commits, the tools and
+what they were given, the host, and the hash of each input."""
 
 import hashlib
 import json
 import os
 import platform
 import re
-import resource
 import shutil
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -73,7 +74,16 @@ def logged():
     """Puts a program before each tool on the path that writes down its arguments."""
     shutil.rmtree(TOOLS, ignore_errors=True)
     TOOLS.mkdir(parents=True)
-    for name in ("clang", "llc", "llvm-link", "opt", "rustc"):
+    for name in (
+        "clang",
+        "llc",
+        "llvm-link",
+        "opt",
+        "llvm-lto2",
+        "ld.lld",
+        "ld64.lld",
+        "rustc",
+    ):
         tool = TOOLS / name
         real = shutil.which(name) or sys.exit(f"there is no {name}")
         tool.write_text(f"""#!/bin/sh
@@ -91,7 +101,19 @@ exec {real} "$@"
 
 def hashes(paths):
     """The SHA-256 of each file there is."""
-    return {str(it.relative_to(ROOT)): hashlib.sha256(it.read_bytes()).hexdigest() for it in paths if it}
+    found = {}
+    for path in paths:
+        if not path:
+            continue
+        path = Path(path).resolve()
+        try:
+            name = str(path.relative_to(ROOT))
+        except ValueError:
+            # Allocator objects normally live in /nix/store, outside the
+            # checkout. Keep their content hash while avoiding a path error.
+            name = f"external/{path.name}/{hashlib.sha256(str(path).encode()).hexdigest()}"
+        found[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return found
 
 
 def subject():
@@ -130,36 +152,52 @@ def measure(*command, stdin=None, inside=()):
     inside of."""
     core, unit = pinned()
     if MAC:
-        watch = ["/usr/bin/time", "-l"]
+        watch = [shutil.which("time") or "/usr/bin/time", "-l"]
     else:
         events = [f"{unit}/{it}/u" if unit else f"{it}:u" for it in ("instructions", "cycles")]
         perf = Path(shutil.which("perf")).resolve()
-        watch = [perf, "stat", "-j", "--log-fd", "2", "-e", ",".join([*events, "task-clock"]), "--"]
+        watch = [
+            perf, "stat", "-j", "--log-fd", "2", "-e", ",".join([*events, "task-clock"]), "--",
+            shutil.which("time") or "/usr/bin/time", "-f", "MIR2LLVM_RSS=%M",
+        ]
     command = [str(it) for it in [*core, *inside, *watch, *command]]
-    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    started = time.monotonic_ns()
     with open(stdin or os.devnull, "rb") as source:
         done = subprocess.run(command, stdin=source, capture_output=True, text=True, cwd=ROOT)
+    elapsed = time.monotonic_ns() - started
     if done.returncode:
         sys.exit(f"{command}: {done.returncode}\n{done.stderr[-4000:]}")
     if MAC:
         found = {name: int(it) for it, name in re.findall(r"(\d+)  (instructions retired|cycles elapsed)", done.stderr)}
-        # What `time` prints of this is in hundredths of a second.
-        after = resource.getrusage(resource.RUSAGE_CHILDREN)
-        clock = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
-        return [found["instructions retired"], found["cycles elapsed"], clock * 1e9], done.stdout
+        # BSD time reports bytes as `N  maximum resident set size`; GNU time
+        # reports KiB with the label after the number. Keep the benchmark's
+        # RSS unit as bytes on both paths.
+        match = re.search(r"maximum resident set size \(kbytes\):\s*(\d+)", done.stderr)
+        if match is not None:
+            rss = int(match[1]) * 1024
+        else:
+            match = re.search(r"^\s*(\d+)\s+maximum resident set size\s*$", done.stderr, re.MULTILINE)
+            if match is None:
+                raise RuntimeError("time did not report maximum resident set size")
+            rss = int(match[1])
+        return [found["instructions retired"], found["cycles elapsed"], elapsed, rss], done.stdout
     lines = [json.loads(it) for it in done.stderr.splitlines() if it.startswith("{")]
-    instructions, cycles, clock = [float(it["counter-value"]) for it in lines]
-    return [instructions, cycles, clock * 1e6], done.stdout
+    instructions, cycles, _clock = [float(it["counter-value"]) for it in lines]
+    rss = int(re.search(r"MIR2LLVM_RSS=(\d+)", done.stderr)[1]) * 1024
+    return [instructions, cycles, elapsed, rss], done.stdout
 
 
 def many(count, *command, before=None, **options):
-    """The fewest of each number, and the most nanoseconds."""
+    """The fewest counters and wall time, the peak RSS, and the largest wall time."""
     found = []
     for _ in range(count):
         if before:
             before()
         found.append(measure(*command, **options)[0])
-    return [min(it) for it in zip(*found)] + [max(it[2] for it in found)]
+    return [min(it[index] for it in found) for index in range(3)] + [
+        max(it[3] for it in found),
+        max(it[2] for it in found),
+    ]
 
 
 def object_of(folder, name, options, level="3"):
@@ -318,18 +356,47 @@ def variants(crate, folder, options, cpu, whole):
         shutil.copy(folder / "bench.rs", into)
         return calls(into, *(f"-Clink-arg={it}" for it in (result, folder / "runtime.o", "-lm"))), result
 
-    def hosted():
-        into = place("mir2llvm, whole")
-        words = ["--facts", "all", "--level", "3", *(["--cpu", cpu] if cpu else [])]
-        output(HOSTED, *words, "--program", whole, f"bench_{crate}::main", "1", into / "bench")
-        # The runtime and what starts the program are in it too.
-        return into / "bench", into / "bench"
+    def hosted_variants():
+        cgus = [int(it) for it in os.environ.get("MIR2LLVM_BENCH_CGUS", "1,4,64").split(",")]
+        allocators = ["system"]
+        allocators.extend(
+            name
+            for name in ("mimalloc", "heap")
+            if os.environ.get(f"MIR2LLVM_BENCH_{name.upper()}")
+        )
+        found = {}
+        for units in cgus:
+            ltos = ["none"] if units == 1 else ["none", "thin"]
+            for lto in ltos:
+                for allocator in allocators:
+                    name = f"`mir2llvm`, whole, {units} CGUs, {lto}, {allocator}{suffix}"
+
+                    def build(units=units, lto=lto, allocator=allocator):
+                        into = place(f"mir2llvm, whole {units} {lto} {allocator}{suffix}")
+                        words = ["--facts", "all", "--level", "3", "--lto", lto, *( ["--cpu", cpu] if cpu else [])]
+                        if allocator != "system":
+                            words += ["--allocator", f"{allocator}:{os.environ[f'MIR2LLVM_BENCH_{allocator.upper()}']}"]
+                        output(HOSTED, *words, "--program", whole, f"bench_{crate}::main", str(units), into / "bench")
+                        # The runtime and what starts the program are in it too.
+                        return into / "bench", into / "bench"
+
+                    found[name] = build
+        return found
 
     # What each kind of fact does alone doesn't depend on the processor.
     names = ["none", "all"] if cpu else list(FACTS)
     both = {f"`mir2rs`{suffix}": rust, f"`mir2rs` as C{suffix}": exports}
     both |= {f"`mir2llvm`, {it}{suffix}": lambda it=it: ours(it) for it in names}
-    return both | ({f"`mir2llvm`, whole{suffix}": hosted} if whole else {})
+    return both | (hosted_variants() if whole else {})
+
+
+def allocator_inputs():
+    """Allocator objects whose bytes affect hosted benchmark outputs."""
+    return [
+        Path(path)
+        for name in ("MIMALLOC", "HEAP")
+        if (path := os.environ.get(f"MIR2LLVM_BENCH_{name}"))
+    ]
 
 
 def run(crates, runs):
@@ -372,7 +439,7 @@ def run(crates, runs):
             # It gives each input to each function, whichever has it as a case.
             lines = (ROOT / f"rattle/{crate}/mir/cases.txt").read_text().splitlines()
             cases.write_text("".join(f"{it}\n" for it in dict.fromkeys(line.split(" ")[1] for line in lines)))
-        inputs = [cases, whole, ROOT / f"rattle/{crate}/mir/rpkg.sha256", source, ROOT / "mir2llvm/src/hosted.c"]
+        inputs = [cases, whole, ROOT / f"rattle/{crate}/mir/rpkg.sha256", source, ROOT / "mir2llvm/src/hosted.c", *allocator_inputs()]
         inputs += sorted((ROOT / f"mir2llvm/bench/bench_{crate}/src").glob("*.rt"))
         rounds = CRATES[crate]
         answers = {}
@@ -394,8 +461,19 @@ def run(crates, runs):
             least = [min(it) - less for it, less in zip(zip(*found[name]), empty)]
             most = max(it[2] for it in found[name]) - empty[2]
             count = int(rounds[0])
-            row = dict(crate=crate, name=name, text=result and text_of(result), instructions=least[0] / count)
-            row |= dict(cycles=least[1] / count, least=least[2] / count, most=most / count)
+            row = dict(
+                crate=crate,
+                name=name,
+                text=result and text_of(result),
+                binary=Path(path).stat().st_size if Path(path).is_file() else None,
+                instructions=least[0] / count,
+            )
+            row |= dict(
+                cycles=least[1] / count,
+                least=least[2] / count,
+                most=most / count,
+                rss=max(it[3] for it in found[name]),
+            )
             row |= dict(rounds=rounds, startup=empty, commands=commands[name], inputs=hashes(inputs))
             rows.append(row)
             print(show(row), flush=True)
@@ -411,7 +489,9 @@ def show(row):
     if "steps" in row:
         return f"| `{row['crate']}` | {row['name']} | {row['steps']} |"
     size = f"{row['text']:,}" if row["text"] else ""
-    numbers = f"{size} | {row['instructions']:,.0f} | {row['cycles']:,.0f} | {row['least']:,.0f}–{row['most']:,.0f}"
+    binary = f"{row['binary']:,}" if row.get("binary") else ""
+    rss = f" | {row['rss'] / (1_000_000 if MAC else 1024):,.0f}" if "rss" in row else ""
+    numbers = f"{size} | {binary} | {row['instructions']:,.0f} | {row['cycles']:,.0f} | {row['least']:,.0f}–{row['most']:,.0f}{rss}"
     return f"| `{row['crate']}` | {row['name']} | {numbers} |"
 
 
@@ -472,7 +552,23 @@ def compile_all(crates, runs):
                 rows.append(cost(crate, f"{name}, {when}" if "debug" in name else name, steps, given, mirs))
         if whole:
             build = [HOSTED, "--facts", "all", "--level", "3", "--program", whole, f"bench_{crate}::main", "1", folder / "timed-whole"]
-            rows.append(cost(crate, "mir2llvm -O3, whole and linked", {"all": many(runs, *build)}, [build], [whole]))
+            rows.append(cost(crate, "mir2llvm -O3, whole and linked", {"all": many(runs, *build)}, [build], [whole, *allocator_inputs()]))
+            cgus = [int(it) for it in os.environ.get("MIR2LLVM_BENCH_CGUS", "1,4,64").split(",")]
+            allocators = ["system"] + [
+                name
+                for name in ("mimalloc", "heap")
+                if os.environ.get(f"MIR2LLVM_BENCH_{name.upper()}")
+            ]
+            for units in cgus:
+                for lto in (["none"] if units == 1 else ["none", "thin"]):
+                    for allocator in allocators:
+                        build = [HOSTED, "--facts", "all", "--level", "3", "--lto", lto]
+                        if allocator == "system":
+                            build += ["--allocator", "system"]
+                        else:
+                            build += ["--allocator", f"{allocator}:{os.environ[f'MIR2LLVM_BENCH_{allocator.upper()}']}"]
+                        build += ["--program", whole, f"bench_{crate}::main", str(units), folder / f"timed-whole-{units}-{lto}-{allocator}"]
+                        rows.append(cost(crate, f"mir2llvm -O3, whole {units} CGUs {lto} {allocator}", {"all": many(runs, *build)}, [build], [whole, *allocator_inputs()]))
         if X64 and not MAC:
             inside, build = with_rattle(crate, folder / "rattle")
             rows.append(cost(crate, "Rattle -O3, from source", {"all": many(runs, *build, inside=inside)}, [build], []))
@@ -480,11 +576,12 @@ def compile_all(crates, runs):
 
 
 def cost(crate, name, steps, commands, inputs):
-    """Billions of instructions and milliseconds of the processor, for each step and together."""
+    """Billions of instructions, wall milliseconds and peak RSS, for each step and together."""
     total = [sum(it) for it in zip(*steps.values())]
     parts = ", ".join(f"{step} {numbers[2] / 1e6:,.0f}" for step, numbers in steps.items())
-    text = f"{total[0] / 1e9:,.2f} | {total[2] / 1e6:,.0f}–{total[3] / 1e6:,.0f} | {parts}"
-    row = dict(crate=crate, name=name, steps=text, numbers=steps)
+    rss = max(numbers[3] for numbers in steps.values())
+    text = f"{total[0] / 1e9:,.2f} | {total[2] / 1e6:,.0f}–{total[4] / 1e6:,.0f} ms | {rss / (1_000_000 if MAC else 1024):,.0f} RSS | {parts}"
+    row = dict(crate=crate, name=name, steps=text, numbers=steps, rss=rss)
     row |= dict(commands=[[str(it) for it in command] for command in commands], inputs=hashes(inputs))
     print(show(row), flush=True)
     return row
@@ -496,6 +593,17 @@ def main():
     if "--runs" in words:
         at = words.index("--runs")
         runs = int(words[at + 1])
+        del words[at : at + 2]
+    if "--cgus" in words:
+        at = words.index("--cgus")
+        os.environ["MIR2LLVM_BENCH_CGUS"] = words[at + 1]
+        del words[at : at + 2]
+    while "--allocator" in words:
+        at = words.index("--allocator")
+        name, path = words[at + 1].split("=", 1)
+        if name not in ("mimalloc", "heap") or not path:
+            sys.exit("--allocator is NAME=OBJECT for mimalloc or heap")
+        os.environ[f"MIR2LLVM_BENCH_{name.upper()}"] = path
         del words[at : at + 2]
     if not words or words[0] not in ("run", "compile") or any(it not in CRATES for it in words[1:]):
         sys.exit(__doc__)
@@ -509,7 +617,7 @@ def main():
         for it in ("mirtext", "corpus"):
             output("rattle/sandbox.sh", "--offline", "--proofs", "python3", "-I", "/ours/steps.py", it)
     head = {
-        "run": "| Crate | Compiler | Bytes of code | Instructions | Cycles | ns |\n|---|---|---:|---:|---:|---:|",
+        "run": "| Crate | Compiler | Bytes of code | Binary bytes | Instructions | Cycles | ns | Peak RSS |\n|---|---|---:|---:|---:|---:|---:|---:|",
         "compile": "| Crate | Compiler | 10⁹ instructions | CPU ms | Each step |\n|---|---|---:|---:|---|",
     }
     print(head[words[0]])

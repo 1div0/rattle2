@@ -117,6 +117,11 @@ impl Options {
         }
         match self.target.is_wasm() {
             true => self.check_wasm(),
+            // For a small function, LLVM calls `__ashlti3` and its like, which only wasm32's helpers have.
+            false if self.is_small => Err(format!(
+                "{} takes no `is_small`, which only wasm32 does, as LLVM then calls helpers for shifts of 128 bits",
+                self.target.name()
+            )),
             false => Ok(()),
         }
     }
@@ -309,6 +314,11 @@ impl Target {
 
     pub fn is_windows(self) -> bool {
         self.triple().contains("-windows-")
+    }
+
+    /// Whether the target has a native object format for ThinLTO.
+    pub fn supports_thinlto(self) -> bool {
+        !self.is_wasm()
     }
 
     /// The attributes by which a system can go up the stack from any instruction of a function, as `clang` has them. Apple's own

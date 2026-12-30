@@ -24,7 +24,7 @@ match buffer.poll(now) { /* Ready(frame), Wait(until) or Failed(why) */ }
 | **None is forgotten.** While `poll` has nothing due, the time that it names is no later than the next frame's deadline. Frames that wait for a clock get one after at most twice the delay, or the time that a caller asked to wait for a track | **Proven** for the publisher that plays, while no track is held back on purpose. That a replacement's previews name the right time is **tested** |
 | **Memory has a bound.** A track that isn't `full` holds less than `max_bytes`, and a push adds at most the frame's own cost | **Proven** for each publisher's own buffer. A caller that pushes to a full track goes past it, as in moq-mux |
 | How the clock follows the source, when a source fails, that all of a timeline goes out before the next one, and all that is counted | **Tested** only. No contract speaks of it |
-| It does the same as moq-mux | **Tested**: `just parity moq_jitter` compares the logs of random scripts, 300,000 so far, some of them 20 minutes of frames. `just mux-tests` runs moq-mux's own 126 tests with the port beside the real buffer, and both agree on 9.9 million calls |
+| It does the same as moq-mux | **Tested**: `just parity moq_jitter` compares the logs of random scripts (1,000,000 per run, some 20 minutes of frames). `just mux-tests` runs moq-mux's own 126 tests with the port beside the real buffer, and both agree on 9.9 million calls |
 
 moq-mux doesn't promise that a frame is on time, that its deadline is at most the delay after it came, or that frames decode in order if they weren't pushed so. Neither do we.
 
@@ -36,4 +36,4 @@ A few things differ from moq-mux:
 - The clock keeps at most 4,096 samples of each track. moq-mux has no such cap, and none of our scripts gets there.
 - Not ported: `resized`, `starved` and `poll_starved`, which [moq#13364](https://github.com/moq-dev/moq/pull/13364) added.
 
-**The Rust of both is tested** on what `just record` recorded [of one](../moq_mux_fmp4/mir/cases.txt) and [of the other](mir/cases.txt): it, Rattle's interpreter and moq-mux give the same answers in debug, release and AddressSanitizer, and `moq_mux_fmp4` also on wasm32 and armv7, for which `moq_jitter` is [only built](../../docs/testing.md#which-tests-run-on-32-bits). Miri takes [some of them](../../docs/testing.md#which-cases-miri-runs), and the interpreter leaves out those named `jitter_long`, which are minutes long.
+**The Rust is tested** on [its recorded cases](mir/cases.txt): it, Rattle's interpreter and moq-mux give the same answers in debug, release and AddressSanitizer ([only built](../../docs/testing.md#which-tests-run-on-32-bits) for wasm32 and armv7). Miri takes [some of them](../../docs/testing.md#which-cases-miri-runs), and the interpreter leaves out those named `jitter_long`, which are minutes long.

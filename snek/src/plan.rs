@@ -6,7 +6,7 @@
 use crate::Digest;
 use crate::answers::{self, Wanted};
 use crate::bench::Programs;
-use crate::manifest::{self, LIBRARY};
+use crate::manifest;
 use alloc::borrow::ToOwned;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -14,6 +14,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+use rattle_ir::stdlib::LIBRARY;
 
 #[cfg(test)]
 mod test;
@@ -455,8 +456,9 @@ pub struct Tools {
 pub struct Printing {
     /// Which functions.
     pub wanted: Wanted,
-    /// The inputs of each function that has some, by its path.
-    pub cases: BTreeMap<String, Digest>,
+    /// The inputs of each function that has some, by its path. Without this only the package is printed, by the same step, and the
+    /// interpreter runs nothing.
+    pub cases: Option<BTreeMap<String, Digest>>,
 }
 
 /// The steps, each after those that it needs, and what they show.
@@ -471,6 +473,15 @@ pub struct Plan {
     libraries: BTreeMap<String, Vec<Library>>,
     /// Whether executable-running paths use the hosted LLVM backend on this host.
     hosted: bool,
+    /// Explicit standalone hosted code-generation choices. Internal helper
+    /// builds intentionally use the system allocator and independent objects.
+    hosted_allocator: String,
+    hosted_allocator_digest: String,
+    hosted_cgus: usize,
+    /// Extra diagnostics for native x86-64 O3 commands.
+    o3_notes: bool,
+    /// Refuse the native O3 fallback path.
+    o3_no_fallback: bool,
 }
 
 /// A library that was planned, with all that its steps were made of.
@@ -684,6 +695,82 @@ impl Plan {
     pub fn for_hosted(mut self, hosted: bool) -> Self {
         self.hosted = hosted;
         self
+    }
+
+    /// Sets the standalone hosted allocator and code-generation choices. The
+    /// allocator digest is part of every executable step's cache key.
+    pub fn hosted_codegen(
+        mut self,
+        allocator: impl Into<String>,
+        allocator_digest: impl Into<String>,
+        cgus: usize,
+    ) -> Self {
+        self.hosted_allocator = allocator.into();
+        self.hosted_allocator_digest = allocator_digest.into();
+        self.hosted_cgus = cgus.max(1);
+        self
+    }
+
+    /// Adds the native O3 diagnostic options to verdict and unproved build steps.
+    pub fn o3_options(mut self, notes: bool, no_fallback: bool) -> Self {
+        self.o3_notes = notes;
+        self.o3_no_fallback = no_fallback;
+        self
+    }
+
+    fn o3_flags(&self) -> Vec<String> {
+        let mut flags = words(["-O3", "--whole-program"]);
+        flags.extend(self.o3_diagnostics());
+        flags
+    }
+
+    fn o3_diagnostics(&self) -> Vec<String> {
+        let mut flags = Vec::new();
+        if self.o3_notes {
+            flags.push("--notes".to_owned());
+        }
+        if self.o3_no_fallback {
+            flags.push("--no-fallback".to_owned());
+        }
+        flags
+    }
+
+    fn hosted_build_command(
+        &self,
+        entry: &str,
+        level: Option<Level>,
+        proven: bool,
+        standalone: bool,
+    ) -> Vec<String> {
+        let mut command = words([HOSTED_BUILD, entry, HOSTED_BACKEND_DIGEST]);
+        if level == Some(Level::O3) {
+            command.extend(words(["-O3", "--whole-program"]));
+        }
+        if !proven {
+            command.push("--unproved".to_owned());
+        }
+        let (lto, allocator, digest, cgus) = if standalone {
+            let optimized = level.is_none_or(|it| matches!(it, Level::O3 | Level::Default));
+            let lto = if optimized && self.hosted_cgus > 1 {
+                "thin"
+            } else {
+                "none"
+            };
+            (
+                lto,
+                self.hosted_allocator.as_str(),
+                self.hosted_allocator_digest.as_str(),
+                self.hosted_cgus,
+            )
+        } else {
+            ("none", "system", "", 1)
+        };
+        command.extend(words(["--lto", lto, "--allocator", allocator, "--cgus"]));
+        command.push(cgus.to_string());
+        if !digest.is_empty() {
+            command.extend(words(["--allocator-digest", digest]));
+        }
+        command
     }
 
     /// All steps, each after those that it needs.
@@ -1148,6 +1235,7 @@ impl Plan {
         let executable = format!("proofs/{}", own.stem);
         let list = format!("{executable}.axioms");
         let mut options = words(["-O3", "--image", IMAGE, "--foreign-stack", stack]);
+        options.extend(self.o3_diagnostics());
         options.extend(each("--axiom", axioms.iter().cloned()));
         let joined = self.verdict(own, below, logic, &executable, options, Some(image));
         self.export(own.stem.clone(), joined, executable);
@@ -1233,13 +1321,13 @@ impl Plan {
         let hosted = self.push(Step {
             kind: Kind::Build,
             crate_name: own.stem.clone(),
-            command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+            command: self.hosted_build_command(&entry, None, false, true),
             inputs: [(package.clone(), From::Step(step))].into(),
             outputs: vec![executable.clone()],
             has_checkout: false,
             kept: None,
         });
-        self.export(own.stem.clone(), hosted, executable);
+        self.export(format!("{}-unproved", own.stem), hosted, executable);
         // The lowering and hosted C runtime are tested artifacts, so keep their build separate
         // from the conditional MIR proof.
         self.aim(&last.folder, Claim::Unproved, vec![step, hosted]);
@@ -1396,14 +1484,7 @@ impl Plan {
         let step = self.push(draft.done(vec![printed.clone()]));
         if self.hosted {
             let executable = format!("proofs/{output_stem}");
-            let command = words([
-                HOSTED_BUILD,
-                path,
-                HOSTED_BACKEND_DIGEST,
-                "-O3",
-                "--whole-program",
-                "--unproved",
-            ]);
+            let command = self.hosted_build_command(path, Some(Level::O3), false, true);
             let hosted = self.push(Step {
                 kind: Kind::Build,
                 crate_name: last.name().to_owned(),
@@ -1588,19 +1669,7 @@ impl Plan {
         let compiled = (level.is_some() || (printing.is_some() && !self.hosted)).then(|| {
             if self.hosted && level.is_some() {
                 let entry = format!("{}::main", own.name);
-                let optimization = matches!(level, Some(Level::O3)).then_some("-O3");
-                let whole_program = matches!(level, Some(Level::O3)).then_some("--whole-program");
-                let command = [
-                    Some(HOSTED_BUILD),
-                    Some(entry.as_str()),
-                    Some(HOSTED_BACKEND_DIGEST),
-                    optimization,
-                    whole_program,
-                ]
-                .into_iter()
-                .flatten()
-                .map(ToOwned::to_owned)
-                .collect();
+                let command = self.hosted_build_command(&entry, level, true, true);
                 let package = self.hosted_package((mir, &path), &own, below, tools);
                 let step = Step {
                     kind: Kind::Build,
@@ -1616,7 +1685,7 @@ impl Plan {
                 return hosted;
             }
             let options = match level {
-                Some(Level::O3) => words(["-O3", "--whole-program"]),
+                Some(Level::O3) => self.o3_flags(),
                 _ => Vec::new(),
             };
             let compiled = self.verdict(&own, below, logic, &executable, options, None);
@@ -1693,10 +1762,12 @@ impl Plan {
         // It sees nothing else of the program, so an edit that a function doesn't reach leaves its answers as they were.
         let interpret = self.tool("interpret", tools);
         let mut ran = Vec::new();
-        for (function, name, slice) in slices {
+        let cases = printing.cases.as_ref();
+        let runs = (slices.into_iter()).filter_map(|it| Some((cases?, it)));
+        for (cases, (function, name, slice)) in runs {
             let output = own.file(&name);
             // One that makes its own calls has none.
-            let own_cases = printing.cases.get(function);
+            let own_cases = cases.get(function);
             let mut draft = Draft {
                 kind: Kind::Answers,
                 crate_name: format!("{}.{}", own.stem, answers::short(function)),
@@ -1753,7 +1824,7 @@ impl Plan {
             let step = Step {
                 kind: Kind::Build,
                 crate_name: name.to_owned(),
-                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                command: self.hosted_build_command(&entry, None, false, false),
                 inputs: [(format!("proofs/{name}.hosted.json"), From::File(*package))].into(),
                 outputs: vec![output],
                 has_checkout: false,
@@ -1786,7 +1857,7 @@ impl Plan {
                 let step = Step {
                     kind: Kind::Build,
                     crate_name: name.to_owned(),
-                    command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                    command: self.hosted_build_command(&entry, None, false, false),
                     inputs: [(package_path, From::Step(package_step))].into(),
                     outputs: vec![output],
                     has_checkout: false,
@@ -1983,10 +2054,16 @@ impl Plan {
             let mir = self.verdict(&runner, &below, logic, &package, words(["--mir"]), None);
             let entry = format!("{}::main", runner.name);
             let package = self.hosted_package((mir, &package), &runner, &below, tools);
+            // What says that the build is of the MIR that this verdict is about.
+            proof.push(mir);
+            proof.extend(package.iter().find_map(|(path, from)| match from {
+                From::Step(id) if path.ends_with(HOSTED_PROVEN) => Some(*id),
+                _ => None,
+            }));
             let hosted = Step {
                 kind: Kind::Build,
                 crate_name: runner.stem.clone(),
-                command: words([HOSTED_BUILD, &entry, HOSTED_BACKEND_DIGEST, "--unproved"]),
+                command: self.hosted_build_command(&entry, None, false, false),
                 inputs: package,
                 outputs: vec![executable.clone()],
                 has_checkout: false,
@@ -2116,7 +2193,9 @@ impl Plan {
         let stem = format!("{}-unproved", last.name());
         let output = format!("proofs/{stem}");
         let library = LIBRARY.map(|it| it.0).join(",");
-        let mut command = words([RATTLE, "build", "--output", &output, "--unproved", "-O3"]);
+        let mut command = words([RATTLE, "build", "--output", &output, "--unproved"]);
+        command.push("-O3".to_owned());
+        command.extend(self.o3_diagnostics());
         command.extend(words([
             "--crate-name",
             last.name(),

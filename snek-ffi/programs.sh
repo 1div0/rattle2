@@ -56,7 +56,7 @@ library() {
 llvm() {
 	local to=$out/$2.$1
 	mkdir -p "$to" "$out/$2"
-	nix develop .#llvm --command "$snek" c "$1" --level 1 --out "$to" "${@:3}" >"$to/log" 2>&1 || {
+	nix/with-llvm.sh "$snek" c "$1" --level 1 --out "$to" "${@:3}" >"$to/log" 2>&1 || {
 		cat "$to/log" >&2
 		return 1
 	}

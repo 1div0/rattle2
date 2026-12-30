@@ -6,7 +6,7 @@
 | In [`paths`](#path-boundaries), forward iteration and auth agree on escaped separators and the aligned suffix. Reverse iteration has a safety guarantee only | **Proven** by Rattle, about its MIR |
 <!-- /proven -->
 
-The source is from [moq](https://github.com/moq-dev/moq/tree/a7571453301a395b9f9d45cf73c890f397159cdc/rs),
+The source is from [moq](https://github.com/moq-dev/moq/tree/e54eebe875009541acfb8c8ca45a0dfe40c4c987/rs),
 `kixel-net/src/path/parts.rs` and `moq-auth/src/path/strip.rs`.
 The native Rattle crate omits the Rust test module, adds contracts and names
 the expression for auth's trailing backslashes `odd`. It expands
@@ -15,8 +15,7 @@ the expression for auth's trailing backslashes `odd`. It expands
 
 ## What Rattle checks
 
-Run `nix develop --command just paths` on x86-64 Linux. The build uses the
-pinned sandbox. `just drift` checks the original Rust files against moq main.
+Run `nix develop --command just paths` on x86-64 or ARM64 Linux. `just drift` checks the original Rust files against moq main.
 
 - [The contracts](specs/Lib.antt) and [their proofs](proofs/Lib.antt) cover
   the native MIR. The path functions cannot panic. Both escape checks count

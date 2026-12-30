@@ -50,6 +50,9 @@ fn a_ghost_does_not_hide_public_fields() {
         derives: Vec::new(),
         docs: Vec::new(),
         drop: None,
+        is_derived_drop: false,
+        c_order: Vec::new(),
+        variances: Vec::new(),
         exposed: Vec::new(),
         fields: vec![Field {
             docs: Vec::new(),

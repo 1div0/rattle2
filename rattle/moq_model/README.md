@@ -7,7 +7,7 @@
 | `moq_model` answers as `moq-net` does | **Tested**, [in detail](#groups-and-frames) |
 <!-- /proven -->
 
-What `moq-net` decides about groups and frames, apart from its cache, at the same commit as the wire codecs. [`moq_data`](../moq_data) has its tables, [`moq_record`](../moq_record) which groups a reader got, skipped or lost, and [`moq_pace`](../moq_pace) how fast a frame is read and when a group expires. All of it has one owner and no lock, clock or I/O. [`moq_model`](.) is what Rust can call. [`rattle-model`](../../model) wraps that in safe Rust, with [our DEFLATE codec](../flate/README.md#deflate), and with random hash keys for maps that a peer fills. The rest is only called by test scripts so far.
+What `moq-net` decides about groups and frames, apart from its cache, at [`1331ffe`](https://github.com/moq-dev/moq/tree/1331ffec0200ceedb86f5d3b18cac7afc527f69e) (the same commit as [`moq_wire`](../moq_wire/README.md#wire-codecs)). [`moq_data`](../moq_data) has its tables, [`moq_record`](../moq_record) which groups a reader got, skipped or lost, and [`moq_pace`](../moq_pace) how fast a frame is read and when a group expires. All of it has one owner and no lock, clock or I/O. [`moq_model`](.) is what Rust can call. [`rattle-model`](../../model) wraps that in safe Rust, with [our DEFLATE codec](../flate/README.md#deflate), and with random hash keys for maps that a peer fills. The rest is only called by test scripts so far.
 
 | Claim | How we know |
 |---|---|
