@@ -101,7 +101,12 @@ export function bindNative(native, { contract, functions, types, bindings }) {
 			return;
 		}
 		const { parts, members } = open(of, raw);
-		members.forEach((member, i) => free(member.of, parts[i]));
+		// One that refuses keeps none of the others alive: the caller has no handle left to end them with.
+		const refused = [];
+		members.forEach((member, i) => {
+			try { free(member.of, parts[i]); } catch (error) { refused.push(error); }
+		});
+		if (refused.length) throw refused[0];
 	}
 
 	// `keep` has what lent the borrows in it, which has to stay for as long as they do.

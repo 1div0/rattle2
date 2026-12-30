@@ -24,6 +24,7 @@ pub unsafe fn boundary_Slip_free(c_self: Option<boundary_Slip>)
 
 pub unsafe fn boundary_Slip_as_ref(c_self: Option<&boundary_Slip>, c_out: Option<&mut Slot<boundary_Slip_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -40,6 +41,7 @@ pub unsafe fn boundary_Slip_as_ref(c_self: Option<&boundary_Slip>, c_out: Option
 
 pub unsafe fn boundary_Slip_debug(c_self: &mut boundary_Slip_ref, c_out: Option<&mut Slot<Option<boundary_String>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -68,6 +70,7 @@ pub unsafe fn boundary_Slip_debug(c_self: &mut boundary_Slip_ref, c_out: Option<
 
 pub unsafe fn boundary_Slip_which(c_self: &mut boundary_Slip_ref, c_out: Option<&mut Slot<boundary_Slip_Kind>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -96,6 +99,7 @@ pub unsafe fn boundary_Slip_which(c_self: &mut boundary_Slip_ref, c_out: Option<
 
 pub unsafe fn boundary_Slip_new_blank() -> Option<boundary_Slip>
     requires { ⊤ }
+    panics_only_if { ⊥ }
 {
     let (rest, items) = split_boundary_Slip(parcel::Slip::Blank);
     Some(boundary_Slip { handle: call::handle(retained::Kept::new(retained::viewed(items, rest))) })
@@ -103,6 +107,7 @@ pub unsafe fn boundary_Slip_new_blank() -> Option<boundary_Slip>
 
 pub unsafe fn boundary_Slip_new_written(c_to: Option<&boundary_Bytes>, c_stamp: boundary_Stamp, c_out: Option<&mut Slot<Option<boundary_Slip>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (c_to ≡ None) }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -135,6 +140,7 @@ pub unsafe fn boundary_Slip_new_written(c_to: Option<&boundary_Bytes>, c_stamp: 
 
 pub unsafe fn boundary_Slip_get_written_to(c_self: &mut boundary_Slip_ref, c_out: Option<&mut Slot<boundary_Bytes_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -171,6 +177,7 @@ pub unsafe fn boundary_Slip_get_written_to(c_self: &mut boundary_Slip_ref, c_out
 
 pub unsafe fn boundary_Slip_get_written_stamp(c_self: &mut boundary_Slip_ref, c_out: Option<&mut Slot<boundary_option_Stamp>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -199,6 +206,7 @@ pub unsafe fn boundary_Slip_get_written_stamp(c_self: &mut boundary_Slip_ref, c_
 
 pub unsafe fn boundary_Slip_clone(c_self: &mut boundary_Slip_ref, c_out: Option<&mut Slot<Option<boundary_Slip>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { (¬ (IsThere c_self.old.lent)) }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

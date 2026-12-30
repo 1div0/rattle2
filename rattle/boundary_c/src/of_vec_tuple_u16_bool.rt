@@ -23,6 +23,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_free(c_self: Option<boundary_Vec_tuple
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_as_ref(c_self: Option<&boundary_Vec_tuple_u16_bool>, c_out: Option<&mut Slot<boundary_Vec_tuple_u16_bool_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -41,6 +42,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_as_ref(c_self: Option<&boundary_Vec_tu
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_new(c_room: usize) -> Option<boundary_Vec_tuple_u16_bool>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = std::vec::Vec::with_capacity(c_room);
     Some(boundary_Vec_tuple_u16_bool { handle: call::handle(given) })
@@ -48,6 +50,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_new(c_room: usize) -> Option<boundary_
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_push(c_self: Option<&boundary_Vec_tuple_u16_bool>, c_item: boundary_tuple_u16_bool) -> i32
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let () = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
@@ -66,6 +69,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_push(c_self: Option<&boundary_Vec_tupl
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_pop(c_self: Option<&boundary_Vec_tuple_u16_bool>, c_out: Option<&mut Slot<boundary_option_tuple_u16_bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -86,6 +90,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_pop(c_self: Option<&boundary_Vec_tuple
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_get(c_self: boundary_Vec_tuple_u16_bool_ref, c_index: usize, c_out: Option<&mut Slot<boundary_tuple_u16_bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -106,6 +111,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_get(c_self: boundary_Vec_tuple_u16_boo
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_clone(c_self: boundary_Vec_tuple_u16_bool_ref, c_out: Option<&mut Slot<Option<boundary_Vec_tuple_u16_bool>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -126,6 +132,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_clone(c_self: boundary_Vec_tuple_u16_b
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_eq(c_self: boundary_Vec_tuple_u16_bool_ref, c_other: boundary_Vec_tuple_u16_bool_ref, c_out: Option<&mut Slot<bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -155,6 +162,7 @@ pub unsafe fn boundary_Vec_tuple_u16_bool_eq(c_self: boundary_Vec_tuple_u16_bool
 
 pub unsafe fn boundary_Vec_tuple_u16_bool_hash(c_self: boundary_Vec_tuple_u16_bool_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

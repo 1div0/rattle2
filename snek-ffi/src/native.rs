@@ -32,7 +32,7 @@ fn public_name(name: &str) -> String {
 pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
     let abi = Abi::for_names(&library.api, &library.name)?;
     let native = Native::new(&library.api, &library.sources)?;
-    crate::rattle::node::files(&abi, &native, &library.sources, names, library.may_panic)
+    crate::rattle::node::files(&abi, &native, &library.sources, names)
 }
 
 /// The JavaScript package around that addon, which finds it beside itself as `NAME.node`.

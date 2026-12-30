@@ -15,6 +15,7 @@ use std::slot::Slot;
 
 pub unsafe fn boundary_Code_gap(c_self: boundary::values::Code) -> u8
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let own = c_self;
     let given = boundary::values::Code::gap(&own);
@@ -24,6 +25,7 @@ pub unsafe fn boundary_Code_gap(c_self: boundary::values::Code) -> u8
 pub unsafe fn boundary_Code_try_from_array_u8_2(c_value: boundary_array_u8_2, c_out: &mut Slot<boundary::values::Code>, c_err: &mut Slot<boundary_NoCode>) -> bool
     requires { c_err.old ≡ None }
     requires { c_out.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let given = <boundary::values::Code as TryFrom<[u8; 2]>>::try_from(lift_boundary_array_u8_2(c_value));
     match given {
@@ -40,6 +42,7 @@ pub unsafe fn boundary_Code_try_from_array_u8_2(c_value: boundary_array_u8_2, c_
 
 pub unsafe fn boundary_Code_into_tuple_u8_u8(c_self: boundary::values::Code) -> boundary_tuple_u8_u8
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = <(u8, u8, ) as From<boundary::values::Code>>::from(c_self);
     lower_boundary_tuple_u8_u8(given)
@@ -49,6 +52,7 @@ pub unsafe fn boundary_Code_try_from_bytes(c_value: boundary_Bytes_ref, c_out: O
     requires { (it : _) → c_matched ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_err ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let Some(c_err) = c_err else { return call::NULL_OUT };

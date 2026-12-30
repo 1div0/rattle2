@@ -23,6 +23,7 @@ pub unsafe fn boundary_Vec_Sample_free(c_self: Option<boundary_Vec_Sample>)
 
 pub unsafe fn boundary_Vec_Sample_as_ref(c_self: Option<&boundary_Vec_Sample>, c_out: Option<&mut Slot<boundary_Vec_Sample_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -41,6 +42,7 @@ pub unsafe fn boundary_Vec_Sample_as_ref(c_self: Option<&boundary_Vec_Sample>, c
 
 pub unsafe fn boundary_Vec_Sample_new(c_room: usize) -> Option<boundary_Vec_Sample>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = std::vec::Vec::with_capacity(c_room);
     Some(boundary_Vec_Sample { handle: call::handle(given) })
@@ -48,6 +50,7 @@ pub unsafe fn boundary_Vec_Sample_new(c_room: usize) -> Option<boundary_Vec_Samp
 
 pub unsafe fn boundary_Vec_Sample_push(c_self: Option<&boundary_Vec_Sample>, c_item: boundary_Sample) -> i32
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let () = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
@@ -66,6 +69,7 @@ pub unsafe fn boundary_Vec_Sample_push(c_self: Option<&boundary_Vec_Sample>, c_i
 
 pub unsafe fn boundary_Vec_Sample_pop(c_self: Option<&boundary_Vec_Sample>, c_out: Option<&mut Slot<boundary_option_Sample>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -86,6 +90,7 @@ pub unsafe fn boundary_Vec_Sample_pop(c_self: Option<&boundary_Vec_Sample>, c_ou
 
 pub unsafe fn boundary_Vec_Sample_get(c_self: boundary_Vec_Sample_ref, c_index: usize, c_out: Option<&mut Slot<boundary_Sample>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -106,6 +111,7 @@ pub unsafe fn boundary_Vec_Sample_get(c_self: boundary_Vec_Sample_ref, c_index: 
 
 pub unsafe fn boundary_Vec_Sample_clone(c_self: boundary_Vec_Sample_ref, c_out: Option<&mut Slot<Option<boundary_Vec_Sample>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

@@ -23,6 +23,7 @@ pub unsafe fn boundary_Vec_Shelf_free(c_self: Option<boundary_Vec_Shelf>)
 
 pub unsafe fn boundary_Vec_Shelf_as_ref(c_self: Option<&boundary_Vec_Shelf>, c_out: Option<&mut Slot<boundary_Vec_Shelf_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -41,6 +42,7 @@ pub unsafe fn boundary_Vec_Shelf_as_ref(c_self: Option<&boundary_Vec_Shelf>, c_o
 
 pub unsafe fn boundary_Vec_Shelf_new(c_room: usize) -> Option<boundary_Vec_Shelf>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = std::vec::Vec::with_capacity(c_room);
     Some(boundary_Vec_Shelf { handle: call::handle(given) })
@@ -48,6 +50,7 @@ pub unsafe fn boundary_Vec_Shelf_new(c_room: usize) -> Option<boundary_Vec_Shelf
 
 pub unsafe fn boundary_Vec_Shelf_push(c_self: Option<&boundary_Vec_Shelf>, c_item: Option<&boundary_Shelf>) -> i32
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let () = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
@@ -74,6 +77,7 @@ pub unsafe fn boundary_Vec_Shelf_push(c_self: Option<&boundary_Vec_Shelf>, c_ite
 
 pub unsafe fn boundary_Vec_Shelf_pop(c_self: Option<&boundary_Vec_Shelf>, c_out: Option<&mut Slot<Option<boundary_Shelf>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -94,6 +98,7 @@ pub unsafe fn boundary_Vec_Shelf_pop(c_self: Option<&boundary_Vec_Shelf>, c_out:
 
 pub unsafe fn boundary_Vec_Shelf_get(c_self: boundary_Vec_Shelf_ref, c_index: usize, c_out: Option<&mut Slot<boundary_Shelf_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

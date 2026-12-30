@@ -273,7 +273,7 @@ impl Writer<'_> {
         };
         let mutable = if closure.is_mut { "mut " } else { "" };
         // A closure has the crate's mark unless it says so itself.
-        let clause = match self.never_panics && body.contains("missing()") {
+        let clause = match body.contains("missing()") {
             true => "panics_only_if { ⊤ } ",
             false => "",
         };
@@ -389,7 +389,8 @@ impl Writer<'_> {
             false => format!("    panics_only_if {{ {} }}\n", panics.join(" ⊎ ")),
         };
         let module = self.module(owner);
-        self.export(&module, &sig, &clauses, &(checks + &body))
+        let may_panic = self.abi.api.may_panic.contains(&function.path);
+        self.export(&module, &sig, &clauses, &(checks + &body), may_panic)
     }
 
     /// The absent arm of a checked optional value.

@@ -39,15 +39,14 @@ pub fn raw_of(library: &str) -> String {
 }
 
 /// The crates with the C functions of a library whose header has the hash `contract`: the files, each from the folder of all crates.
-/// `may_panic` says that some function of the library's may, which leaves no `#![never_panics]` on the crate.
+/// All of it is `#![never_panics]`, but for the exports of `Api::may_panic`, which say so themselves.
 pub fn files(
     abi: &Abi,
     sources: &Sources,
     names: &Names,
     contract: u64,
-    may_panic: bool,
 ) -> Result<Files> {
-    let mut writer = Writer::new(abi, sources, names, may_panic);
+    let mut writer = Writer::new(abi, sources, names);
     writer.library(contract);
     (0..abi.api.objects.len()).for_each(|i| writer.holds(i));
     operations(writer, false)
@@ -59,9 +58,8 @@ pub fn jni(
     sources: &Sources,
     names: &Names,
     contract: u64,
-    may_panic: bool,
 ) -> Result<Files> {
-    let mut writer = Writer::new(abi, sources, names, may_panic);
+    let mut writer = Writer::new(abi, sources, names);
     writer.jni_access();
     writer.line(
         "jni",
@@ -140,11 +138,18 @@ const TACTIC: &str = "\
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 ";
 
+/// What stands between a function's result and its body, by whether what it calls may panic. No clause leaves the crate's
+/// `#![never_panics]`.
+fn panics(may: bool) -> &'static str {
+    match may {
+        true => "\n    panics_only_if { ⊤ }\n",
+        false => " ",
+    }
+}
+
 struct Writer<'a> {
     /// Whether it writes what Python calls, and not C.
     for_python: bool,
-    /// Whether no function of the crates panics. If one may, no contract here says when a function of ours does.
-    never_panics: bool,
     abi: &'a Abi<'a>,
     sources: &'a Sources,
     names: &'a Names,
@@ -233,10 +238,9 @@ impl Pass {
 }
 
 impl<'a> Writer<'a> {
-    fn new(abi: &'a Abi<'a>, sources: &'a Sources, names: &'a Names, may_panic: bool) -> Self {
+    fn new(abi: &'a Abi<'a>, sources: &'a Sources, names: &'a Names) -> Self {
         Self {
             for_python: false,
-            never_panics: !may_panic,
             abi,
             sources,
             names,
@@ -294,11 +298,6 @@ impl Writer<'_> {
             self.types
         );
         let crates = self.abi.api.crates.join(", ");
-        let mark = if self.never_panics {
-            "#![never_panics]\n"
-        } else {
-            ""
-        };
         let named = self.crates.borrow();
         let mut deps: BTreeSet<&str> = named.iter().map(String::as_str).collect();
         deps.extend(["ffi_runtime", "history"]);
@@ -334,7 +333,7 @@ impl Writer<'_> {
             let _ = write!(calls, "unsafe extern \"Rattle\" {{\n{declared}}}\n");
             let lib = format!(
                 "{HEAD}//! The types that C has for {crates}, and the callbacks that it passes.\n#![targets(\"x86_64-linux\")]\n\
-                 {mark}\npub mod calls;\npub mod types;\n"
+                 #![never_panics]\n\npub mod calls;\npub mod types;\n"
             );
             files.extend([
                 (
@@ -412,11 +411,11 @@ impl Writer<'_> {
         }
         let mut main = format!(
             "{HEAD}//! The C functions of {crates}, which Rattle proves with them. `just c` makes the library.\n#![targets(\"x86_64-linux\")]\n\
-             {mark}\n"
+             #![never_panics]\n\n"
         );
         if jni {
             main = format!(
-                "{HEAD}//! JNI operations of {crates}. `mir2llvm` writes the JVM entry points.\n#![targets(\"x86_64-linux\")]\n{mark}\n"
+                "{HEAD}//! JNI operations of {crates}. `mir2llvm` writes the JVM entry points.\n#![targets(\"x86_64-linux\")]\n#![never_panics]\n\n"
             );
         }
         for it in modules.keys() {
@@ -449,13 +448,19 @@ impl Writer<'_> {
 
     /// A function that C has by this name.
     #[allow(clippy::expect_used)] // checked signatures always carry their output slot.
-    fn export(&mut self, module: &str, sig: &Sig, clauses: &str, body: &str) -> Result<()> {
+    fn export(
+        &mut self,
+        module: &str,
+        sig: &Sig,
+        clauses: &str,
+        body: &str,
+        may_panic: bool,
+    ) -> Result<()> {
         let mut params = Vec::new();
-        // One crate that may panic takes the claim from the whole crate of glue, whose shared borrow helpers then have none either.
-        // `Api::may_panic` says which exports are of such a crate.
-        let mut clauses = match self.never_panics {
-            true => clauses.to_string(),
-            false => String::new(),
+        // Only what calls into a crate that may panic is without the claim that all other glue has.
+        let mut clauses = match may_panic {
+            true => panics(true).trim_start_matches('\n').to_string(),
+            false => clauses.to_string(),
         };
         let mut before = String::new();
         for (name, ty) in &sig.params {
@@ -507,7 +512,7 @@ impl Writer<'_> {
             Ty::Void => String::new(),
             it => format!(" -> {}", self.result(it)?),
         };
-        if self.never_panics && !clauses.contains("panics_only_if") {
+        if !clauses.contains("panics_only_if") {
             clauses += "    panics_only_if { ⊥ }\n";
         }
         let name = &sig.name;
@@ -798,7 +803,7 @@ pub unsafe fn {lib}_hold_len(held: &Hold) -> usize
                 ),
                 Own::View | Own::ViewMut => continue,
             };
-            self.export(&module, &sig, clauses, &body)?;
+            self.export(&module, &sig, clauses, &body, false)?;
         }
         Ok(())
     }

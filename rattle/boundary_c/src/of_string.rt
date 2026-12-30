@@ -30,6 +30,7 @@ pub unsafe fn boundary_String_free(c_self: Option<boundary_String>)
 
 pub unsafe fn boundary_String_as_ref(c_self: Option<&boundary_String>, c_out: Option<&mut Slot<boundary_String_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -60,6 +61,7 @@ pub unsafe fn boundary_String_view(c_text: &'static [u8], c_out: &mut Slot<bound
 
 pub unsafe fn boundary_String_clone(c_self: boundary_String_ref, c_out: Option<&mut Slot<Option<boundary_String>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -80,6 +82,7 @@ pub unsafe fn boundary_String_clone(c_self: boundary_String_ref, c_out: Option<&
 
 pub unsafe fn boundary_String_eq(c_self: boundary_String_ref, c_other: boundary_String_ref, c_out: Option<&mut Slot<bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -109,6 +112,7 @@ pub unsafe fn boundary_String_eq(c_self: boundary_String_ref, c_other: boundary_
 
 pub unsafe fn boundary_String_hash(c_self: boundary_String_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

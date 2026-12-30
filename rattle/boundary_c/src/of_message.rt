@@ -23,6 +23,7 @@ pub unsafe fn boundary_Message_free(c_self: Option<boundary_Message>)
 
 pub unsafe fn boundary_Message_as_ref(c_self: Option<&boundary_Message>, c_out: Option<&mut Slot<boundary_Message_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -41,6 +42,7 @@ pub unsafe fn boundary_Message_into_parts(c_self: Option<&boundary_Message>, c_o
     requires { (it : _) → c_out2 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out1 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out0 ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out0) = c_out0 else { return call::NULL_OUT };
     let Some(c_out1) = c_out1 else { return call::NULL_OUT };
@@ -64,6 +66,7 @@ pub unsafe fn boundary_Message_into_parts(c_self: Option<&boundary_Message>, c_o
 
 pub unsafe fn boundary_Message_new(c_name: boundary_String_ref, c_key: boundary_array_u8_4, c_out: Option<&mut Slot<Option<boundary_Message>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -84,6 +87,7 @@ pub unsafe fn boundary_Message_new(c_name: boundary_String_ref, c_key: boundary_
 
 pub unsafe fn boundary_Message_number(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -104,6 +108,7 @@ pub unsafe fn boundary_Message_number(c_self: &mut boundary_Message_ref, c_out: 
 
 pub unsafe fn boundary_Message_push(c_self: Option<&boundary_Message>, c_byte: u8) -> i32
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let () = {
     let own = match c_self { None => missing(), Some(it) => match call::take(&it.handle) {
@@ -122,6 +127,7 @@ pub unsafe fn boundary_Message_push(c_self: Option<&boundary_Message>, c_byte: u
 
 pub unsafe fn boundary_Message_from_fields(c_name: Option<&boundary_String>, c_key: boundary_array_u8_4, c_body: Option<&boundary_Bytes>, c_samples: Option<&boundary_Vec_Sample>, c_kind: Option<&boundary_Kind>, c_route: boundary_option_tuple_u16_Column, c_out: Option<&mut Slot<Option<boundary_Message>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -168,6 +174,7 @@ pub unsafe fn boundary_Message_from_fields(c_name: Option<&boundary_String>, c_k
 
 pub unsafe fn boundary_Message_get_name(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<boundary_String_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -186,6 +193,7 @@ pub unsafe fn boundary_Message_get_name(c_self: &mut boundary_Message_ref, c_out
 
 pub unsafe fn boundary_Message_get_key(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<boundary_array_u8_4>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -206,6 +214,7 @@ pub unsafe fn boundary_Message_get_key(c_self: &mut boundary_Message_ref, c_out:
 
 pub unsafe fn boundary_Message_get_body(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<boundary_Bytes_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -224,6 +233,7 @@ pub unsafe fn boundary_Message_get_body(c_self: &mut boundary_Message_ref, c_out
 
 pub unsafe fn boundary_Message_get_samples(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<boundary_Vec_Sample_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -242,6 +252,7 @@ pub unsafe fn boundary_Message_get_samples(c_self: &mut boundary_Message_ref, c_
 
 pub unsafe fn boundary_Message_get_kind(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<boundary_Kind_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -260,6 +271,7 @@ pub unsafe fn boundary_Message_get_kind(c_self: &mut boundary_Message_ref, c_out
 
 pub unsafe fn boundary_Message_get_route(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<boundary_option_tuple_u16_Column>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -285,6 +297,7 @@ pub unsafe fn boundary_Message_into_fields(c_self: Option<&boundary_Message>, c_
     requires { (it : _) → c_out2 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out1 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out0 ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out0) = c_out0 else { return call::NULL_OUT };
     let Some(c_out1) = c_out1 else { return call::NULL_OUT };
@@ -314,6 +327,7 @@ pub unsafe fn boundary_Message_into_fields(c_self: Option<&boundary_Message>, c_
 
 pub unsafe fn boundary_Message_clone(c_self: &mut boundary_Message_ref, c_out: Option<&mut Slot<Option<boundary_Message>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

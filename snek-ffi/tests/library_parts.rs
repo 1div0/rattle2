@@ -177,7 +177,7 @@ exports = ["boundary::cases::mask"]
 "#,
     );
     let library = read(&folder, Caller::C).expect("a library");
-    assert!(library.may_panic);
+    assert!(!library.api.may_panic.is_empty());
 }
 
 #[test]
@@ -216,6 +216,21 @@ exports = ["kept::cases::impl-Page::push"]
     let (_, after) = after.split_once("*/").expect("the end of the comment");
     let declared = after.split_once(';').expect("a declaration").0;
     assert!(declared.contains("panic_kept_Page_push("), "{declared}");
+    // The proof of the glue has the same line: the other crate's exports keep theirs.
+    let files = snek_ffi::crossing(&library, &names()).expect("its glue");
+    let glue: String = (files.iter())
+        .filter(|(path, _)| path.ends_with(".rt"))
+        .map(|(_, text)| text.as_str())
+        .collect();
+    assert!(glue.contains("#![never_panics]"), "{glue}");
+    assert_eq!(glue.matches("panics_only_if { ⊤ }").count(), 1, "{glue}");
+    let clause = |export: &str| {
+        let (_, after) = glue.split_once(&format!("fn {export}(")).expect(export);
+        let (_, after) = after.split_once("panics_only_if { ").expect("a clause");
+        after.chars().next().expect("a proposition")
+    };
+    assert_eq!(clause("panic_kept_Page_push"), '⊤');
+    assert_eq!(clause("panic_slab_Cache_new"), '⊥');
 }
 
 #[test]

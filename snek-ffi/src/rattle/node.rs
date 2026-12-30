@@ -62,9 +62,8 @@ pub fn files(
     native: &Native,
     sources: &Sources,
     names: &Names,
-    may_panic: bool,
 ) -> Result<Files> {
-    let mut writer = Writer::new(abi, sources, names, may_panic);
+    let mut writer = Writer::new(abi, sources, names);
     writer.for_python = true;
     let mut glue = Glue {
         writer,
@@ -1120,8 +1119,9 @@ types-impl-{key}-s-push-invariant_of-self known =\n  let old = known.args.self.o
             .iter()
             .map(|it| format!(", {}: &'s Js", place(it.0).1))
             .collect();
+        let clause = super::panics(self.native.api.may_panic.contains(&function.path));
         let text = format!(
-            "/// `{called}`.\npub fn {own}<'s>(env: &mut Env<'s>{params}) -> Result<&'s Js, Raised> {{\n{lines}}}\n"
+            "/// `{called}`.\npub fn {own}<'s>(env: &mut Env<'s>{params}) -> Result<&'s Js, Raised>{clause}{{\n{lines}}}\n"
         );
         let module = self.writer.module(owner);
         self.add(&module, called, &own, &text)
@@ -1258,12 +1258,7 @@ pub fn ended<T: Drop>(handle: &Handle<T>) -> Result<(), Status> {{
             let _ = writeln!(manifest, "\"{path}\" = \"{symbol}\"");
         }
         let mut main = format!(
-            "{HEAD}\n//! The Node-API addon of {crates}, which Rattle proves with them. `snek c {name} --node` makes it.\n\n#![targets(\"x86_64-linux\")]\n{}\n",
-            if self.writer.never_panics {
-                "#![never_panics]\n"
-            } else {
-                ""
-            }
+            "{HEAD}\n//! The Node-API addon of {crates}, which Rattle proves with them. `snek c {name} --node` makes it.\n\n#![targets(\"x86_64-linux\")]\n#![never_panics]\n\n"
         );
         let modules = &mut self.writer.modules;
         for (it, text) in modules.iter_mut() {

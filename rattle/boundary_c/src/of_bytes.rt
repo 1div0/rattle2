@@ -37,6 +37,7 @@ pub unsafe fn boundary_Bytes_free(c_self: Option<boundary_Bytes>)
 
 pub unsafe fn boundary_Bytes_as_ref(c_self: Option<&boundary_Bytes>, c_out: Option<&mut Slot<boundary_Bytes_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -55,6 +56,7 @@ pub unsafe fn boundary_Bytes_as_ref(c_self: Option<&boundary_Bytes>, c_out: Opti
 
 pub unsafe fn boundary_Bytes_as_mut(c_self: Option<&boundary_Bytes>, c_out: Option<&mut Slot<boundary_Bytes_mut>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -73,6 +75,7 @@ pub unsafe fn boundary_Bytes_as_mut(c_self: Option<&boundary_Bytes>, c_out: Opti
 
 pub unsafe fn boundary_Bytes_zeroed(c_len: usize) -> Option<boundary_Bytes>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = call::zeroed(c_len, 0);
     Some(boundary_Bytes { handle: call::handle(given) })
@@ -80,6 +83,7 @@ pub unsafe fn boundary_Bytes_zeroed(c_len: usize) -> Option<boundary_Bytes>
 
 pub unsafe fn boundary_Bytes_clone(c_self: boundary_Bytes_ref, c_out: Option<&mut Slot<Option<boundary_Bytes>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -100,6 +104,7 @@ pub unsafe fn boundary_Bytes_clone(c_self: boundary_Bytes_ref, c_out: Option<&mu
 
 pub unsafe fn boundary_Bytes_eq(c_self: boundary_Bytes_ref, c_other: boundary_Bytes_ref, c_out: Option<&mut Slot<bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -129,6 +134,7 @@ pub unsafe fn boundary_Bytes_eq(c_self: boundary_Bytes_ref, c_other: boundary_By
 
 pub unsafe fn boundary_Bytes_hash(c_self: boundary_Bytes_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

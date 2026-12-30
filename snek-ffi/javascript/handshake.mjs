@@ -93,7 +93,7 @@ function composites(bindNative, native, table) {
 		const before = freed.length;
 		dispose();
 		ok(freed.length === before && new Set(freed).size === before, "a member was freed twice");
-		if (refused === undefined) ok(before === 2, "a member wasn't freed");
+		ok(before === (refused === undefined ? 2 : 1), "a member that could be freed wasn't");
 		refuses(() => api.split(token), TypeError, "moved handle");
 	}
 }

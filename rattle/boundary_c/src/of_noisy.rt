@@ -23,6 +23,7 @@ pub unsafe fn boundary_Noisy_free(c_self: Option<boundary_Noisy>)
 
 pub unsafe fn boundary_Noisy_as_ref(c_self: Option<&boundary_Noisy>, c_out: Option<&mut Slot<boundary_Noisy_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -39,6 +40,7 @@ pub unsafe fn boundary_Noisy_as_ref(c_self: Option<&boundary_Noisy>, c_out: Opti
 
 pub unsafe fn boundary_Noisy_amount(c_self: &mut boundary_Noisy_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -59,6 +61,7 @@ pub unsafe fn boundary_Noisy_amount(c_self: &mut boundary_Noisy_ref, c_out: Opti
 
 pub unsafe fn boundary_Noisy_new(c_amount: u64) -> Option<boundary_Noisy>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = boundary::values::Noisy::new(c_amount);
     Some(boundary_Noisy { handle: call::handle(given) })

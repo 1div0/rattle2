@@ -30,6 +30,7 @@ pub unsafe fn boundary_Vec_u32_free(c_self: Option<boundary_Vec_u32>)
 
 pub unsafe fn boundary_Vec_u32_as_ref(c_self: Option<&boundary_Vec_u32>, c_out: Option<&mut Slot<boundary_Vec_u32_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -48,6 +49,7 @@ pub unsafe fn boundary_Vec_u32_as_ref(c_self: Option<&boundary_Vec_u32>, c_out: 
 
 pub unsafe fn boundary_Vec_u32_zeroed(c_len: usize) -> Option<boundary_Vec_u32>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = call::zeroed(c_len, 0);
     Some(boundary_Vec_u32 { handle: call::handle(given) })
@@ -55,6 +57,7 @@ pub unsafe fn boundary_Vec_u32_zeroed(c_len: usize) -> Option<boundary_Vec_u32>
 
 pub unsafe fn boundary_Vec_u32_clone(c_self: boundary_Vec_u32_ref, c_out: Option<&mut Slot<Option<boundary_Vec_u32>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -75,6 +78,7 @@ pub unsafe fn boundary_Vec_u32_clone(c_self: boundary_Vec_u32_ref, c_out: Option
 
 pub unsafe fn boundary_Vec_u32_eq(c_self: boundary_Vec_u32_ref, c_other: boundary_Vec_u32_ref, c_out: Option<&mut Slot<bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -104,6 +108,7 @@ pub unsafe fn boundary_Vec_u32_eq(c_self: boundary_Vec_u32_ref, c_other: boundar
 
 pub unsafe fn boundary_Vec_u32_hash(c_self: boundary_Vec_u32_ref, c_out: Option<&mut Slot<u64>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {

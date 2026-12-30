@@ -23,6 +23,7 @@ pub unsafe fn boundary_Event_free(c_self: Option<boundary_Event>)
 
 pub unsafe fn boundary_Event_as_ref(c_self: Option<&boundary_Event>, c_out: Option<&mut Slot<boundary_Event_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -39,6 +40,7 @@ pub unsafe fn boundary_Event_as_ref(c_self: Option<&boundary_Event>, c_out: Opti
 
 pub unsafe fn boundary_Event_which(c_self: &mut boundary_Event_ref, c_out: Option<&mut Slot<boundary_Event_Kind>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -59,6 +61,7 @@ pub unsafe fn boundary_Event_which(c_self: &mut boundary_Event_ref, c_out: Optio
 
 pub unsafe fn boundary_Event_new_closed() -> Option<boundary_Event>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = boundary::crossing::Event::Closed;
     Some(boundary_Event { handle: call::handle(given) })
@@ -66,6 +69,7 @@ pub unsafe fn boundary_Event_new_closed() -> Option<boundary_Event>
 
 pub unsafe fn boundary_Event_new_data(c_value: Option<&boundary_Bytes>, c_out: Option<&mut Slot<Option<boundary_Event>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -85,6 +89,7 @@ pub unsafe fn boundary_Event_new_data(c_value: Option<&boundary_Bytes>, c_out: O
 
 pub unsafe fn boundary_Event_get_data(c_self: &mut boundary_Event_ref, c_out: Option<&mut Slot<boundary_Bytes_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -112,6 +117,7 @@ pub unsafe fn boundary_Event_get_data(c_self: &mut boundary_Event_ref, c_out: Op
 
 pub unsafe fn boundary_Event_into_data(c_self: Option<&boundary_Event>, c_out: Option<&mut Slot<Option<boundary_Bytes>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -136,6 +142,7 @@ pub unsafe fn boundary_Event_into_data(c_self: Option<&boundary_Event>, c_out: O
 
 pub unsafe fn boundary_Event_new_noted(c_journal: Option<&boundary_Journal>, c_signal: boundary_Signal, c_out: Option<&mut Slot<Option<boundary_Event>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -155,6 +162,7 @@ pub unsafe fn boundary_Event_new_noted(c_journal: Option<&boundary_Journal>, c_s
 
 pub unsafe fn boundary_Event_get_noted_journal(c_self: &mut boundary_Event_ref, c_out: Option<&mut Slot<boundary_Journal_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -182,6 +190,7 @@ pub unsafe fn boundary_Event_get_noted_journal(c_self: &mut boundary_Event_ref, 
 
 pub unsafe fn boundary_Event_get_noted_signal(c_self: &mut boundary_Event_ref, c_out: Option<&mut Slot<boundary_option_Signal>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -204,6 +213,7 @@ pub unsafe fn boundary_Event_into_noted(c_self: Option<&boundary_Event>, c_out0:
     requires { (it : _) → c_matched ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out1 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out0 ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out0) = c_out0 else { return call::NULL_OUT };
     let Some(c_out1) = c_out1 else { return call::NULL_OUT };

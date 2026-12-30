@@ -17,8 +17,6 @@ pub struct Library {
     pub name: String,
     pub api: Api,
     pub sources: Sources,
-    /// Whether some export may panic. The proof of the glue shows of any other library that none does.
-    pub may_panic: bool,
 }
 
 /// What calls a library.
@@ -167,7 +165,6 @@ pub fn from_source(
             name: source.name.clone(),
             api,
             sources,
-            may_panic,
         })
     };
     own().map_err(|error: String| format!("{}: {error}", folder.display()))
@@ -298,6 +295,5 @@ pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
         &library.sources,
         names,
         header::contract_hash(&abi),
-        library.may_panic,
     )
 }

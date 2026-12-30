@@ -23,6 +23,7 @@ pub unsafe fn boundary_Kind_free(c_self: Option<boundary_Kind>)
 
 pub unsafe fn boundary_Kind_as_ref(c_self: Option<&boundary_Kind>, c_out: Option<&mut Slot<boundary_Kind_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { c_self ≡ None }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -39,6 +40,7 @@ pub unsafe fn boundary_Kind_as_ref(c_self: Option<&boundary_Kind>, c_out: Option
 
 pub unsafe fn boundary_Kind_debug(c_self: &mut boundary_Kind_ref, c_out: Option<&mut Slot<Option<boundary_String>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -59,6 +61,7 @@ pub unsafe fn boundary_Kind_debug(c_self: &mut boundary_Kind_ref, c_out: Option<
 
 pub unsafe fn boundary_Kind_which(c_self: &mut boundary_Kind_ref, c_out: Option<&mut Slot<boundary_Kind_Kind>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -79,6 +82,7 @@ pub unsafe fn boundary_Kind_which(c_self: &mut boundary_Kind_ref, c_out: Option<
 
 pub unsafe fn boundary_Kind_new_plain() -> Option<boundary_Kind>
     requires { ⊤ }
+    panics_only_if { ⊤ }
 {
     let given = boundary::values::Kind::Plain;
     Some(boundary_Kind { handle: call::handle(given) })
@@ -86,6 +90,7 @@ pub unsafe fn boundary_Kind_new_plain() -> Option<boundary_Kind>
 
 pub unsafe fn boundary_Kind_new_tagged(c_value: Option<&boundary_String>, c_out: Option<&mut Slot<Option<boundary_Kind>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -105,6 +110,7 @@ pub unsafe fn boundary_Kind_new_tagged(c_value: Option<&boundary_String>, c_out:
 
 pub unsafe fn boundary_Kind_get_tagged(c_self: &mut boundary_Kind_ref, c_out: Option<&mut Slot<boundary_String_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -132,6 +138,7 @@ pub unsafe fn boundary_Kind_get_tagged(c_self: &mut boundary_Kind_ref, c_out: Op
 
 pub unsafe fn boundary_Kind_into_tagged(c_self: Option<&boundary_Kind>, c_out: Option<&mut Slot<Option<boundary_String>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -156,6 +163,7 @@ pub unsafe fn boundary_Kind_into_tagged(c_self: Option<&boundary_Kind>, c_out: O
 
 pub unsafe fn boundary_Kind_new_levels(c_levels: Option<&boundary_Vec_u32>, c_pair: boundary_tuple_u8_bool, c_out: Option<&mut Slot<Option<boundary_Kind>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -175,6 +183,7 @@ pub unsafe fn boundary_Kind_new_levels(c_levels: Option<&boundary_Vec_u32>, c_pa
 
 pub unsafe fn boundary_Kind_get_levels_levels(c_self: &mut boundary_Kind_ref, c_out: Option<&mut Slot<boundary_Vec_u32_ref>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -202,6 +211,7 @@ pub unsafe fn boundary_Kind_get_levels_levels(c_self: &mut boundary_Kind_ref, c_
 
 pub unsafe fn boundary_Kind_get_levels_pair(c_self: &mut boundary_Kind_ref, c_out: Option<&mut Slot<boundary_option_tuple_u8_bool>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
@@ -224,6 +234,7 @@ pub unsafe fn boundary_Kind_into_levels(c_self: Option<&boundary_Kind>, c_out0: 
     requires { (it : _) → c_matched ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out1 ≡ Some it → it.old ≡ None }
     requires { (it : _) → c_out0 ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out0) = c_out0 else { return call::NULL_OUT };
     let Some(c_out1) = c_out1 else { return call::NULL_OUT };
@@ -257,6 +268,7 @@ pub unsafe fn boundary_Kind_into_levels(c_self: Option<&boundary_Kind>, c_out0: 
 
 pub unsafe fn boundary_Kind_clone(c_self: &mut boundary_Kind_ref, c_out: Option<&mut Slot<Option<boundary_Kind>>>) -> i32
     requires { (it : _) → c_out ≡ Some it → it.old ≡ None }
+    panics_only_if { ⊤ }
 {
     let Some(c_out) = c_out else { return call::NULL_OUT };
     let result = {
