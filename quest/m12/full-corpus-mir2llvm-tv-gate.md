@@ -4,7 +4,7 @@
 
 Stop hand-picking a small subset of crates in [`mir2llvm-tv/coverage.toml`](/mir2llvm-tv/coverage.toml) (currently 16/59 `[rs]` crates and 2/25 `[c]` crates): expand SMT translation validation to **every** permanent `[rs]`, `[c]`, and `[js]` crate in `snek` across `linux-x64`, `linux-arm64`, `wasm32`, and multi-CGU `units.rs`, enforce a fail-closed CI check rejecting any uncovered permanent crate, and wire `--all-targets` validation into CI/queue checks so no target or permanent crate silently skips SMT validation.
 
-Non-goals: validating frozen shadow ports scheduled for evacuation (`moq_*` / `kuic_*` beyond those already covered in `coverage.toml`), certifying LLVM `opt`/`llc` passes (spiked separately in [`spike-llvm23-alive2-post-opt.md`](/quest/m12/spike-llvm23-alive2-post-opt.md)), or adding `QF_FP` float bit-blasting.
+Non-goals: validating frozen shadow ports scheduled for evacuation (`moq_*` / `kuic_*` beyond those already covered in `coverage.toml`), certifying LLVM `opt`/`llc` passes (Alive2 on `opt` is a [No-Go](/quest/m12/README.md#alive2-on-opt-no-go)), or adding `QF_FP` float bit-blasting.
 
 ## Plan
 
