@@ -333,6 +333,7 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         avx2_roots: Vec::new(),
     });
     let stand_ins = BTreeMap::new();
+    let names = BTreeMap::new();
     let mut types = Types::new(program);
     if !types.has_own_heap() {
         return Err("no translation for a program with an allocator of its own".into());
@@ -355,6 +356,7 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         interface,
         modules: &modules,
         stand_ins: &stand_ins,
+        names: &names,
     };
     let mut entries = safe::prepare_web(boundary, &mut types, &mut exports)?;
     entries.extend(plain.iter().map(|it| (it.clone(), vec![])));

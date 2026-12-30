@@ -365,7 +365,23 @@ boundary::price(weight);
 - **The crate that declares a type says what it is**: its fields, its docs, and whether it has an invariant or a destructor.
 - **It is one type in each generated crate that uses it.** Two generated crates each have their own, which Rust doesn't mix. [A library of several crates](snek-ffi.md#a-library-of-several-crates) is one generated crate, so there they share it.
 - **An alias stands for the type behind it**, as Rattle's compiler resolves it, also if it takes arguments: `Result<Route>` of [`aliases.rt`](../rattle/boundary/src/aliases.rt) is a `Result<Route, (u16, bool)>` in Rust. So does a callback that takes one. What we refuse of a type, we refuse behind an alias too, by its own name: `Raw` there is a `*const u8`.
-- **Refused, by name:** a type of a crate that a [stand-in](#stand-ins) replaces, one with generic arguments, one that its crate doesn't make public, and two types with one name in one generated crate.
+- **Refused, by name:** a type of a crate that a [stand-in](#stand-ins) replaces, one with generic arguments, one that its crate doesn't make public, and two types with one name in one module of a generated crate, unless [`[rs.types]`](#types-of-one-name) gives them others.
+
+### Types of one name
+
+`api.rs` is flat, so `node::Op` and `tap::Op` would both be `Op`. `mir2rs` refuses them until the crate's `snek.toml` says what to call them:
+
+```toml
+[rs.types]
+"lite08_cases::node::Op" = "NodeOp"
+"lite08_cases::tap::Op" = "TapOp"
+```
+
+- **Every place has the new name**: signatures, methods, fields, conversions and callbacks, and [the foreign bindings](snek-ffi.md) of `snek ffi`, but not JavaScript's, which keep Rattle's paths in Node and on the web. Rattle's source, its MIR and its proof keep theirs, and the doc comment of the type still says its path. That the names are right is only **tested**.
+- **A name starts with an uppercase ASCII letter**, and has only ASCII letters, digits and `_`. One that the generated Rust uses for something else is refused, such as `Option`, and so is one that another type or export of the module has. If either name comes from `[rs.types]`, no type can be called `TRef` beside a `T`, since that is what [a borrow of `T`](#borrowed-views) is called. Each foreign language refuses more by itself, such as `Handle` in Kotlin.
+- **A path has to be that of a public type**, of this crate or of one that it uses, and some export has to use it. A build of only a part of the exports skips the names that it has no type for, but still refuses a path that no public type has.
+- **In [a library of several crates](snek-ffi.md#a-library-of-several-crates)**, each crate's `[rs.types]` counts for all of them, so two that call one type differently are refused. Types in different modules can share a name.
+- **Changing a name breaks callers.** `cargo-semver-checks` in `snek release` finds that in the Rust, and `snek ffi publish` compares the names too. `snek-semver` by itself compares only Rattle's own paths.
 
 ### Names and docs
 
