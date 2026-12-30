@@ -123,6 +123,11 @@ fn hardware_calls_require_the_right_target_and_feature() {
             "sha2",
             "<4 x i32> @llvm.aarch64.crypto.sha256su0(<4 x i32> zeroinitializer, <4 x i32> zeroinitializer)",
         ),
+        (
+            Wasm32,
+            "simd128",
+            "<16 x i8> @llvm.wasm.swizzle(<16 x i8> zeroinitializer, <16 x i8> zeroinitializer)",
+        ),
     ] {
         let enabled = flags(&format!("-{feature},+{feature},-not{feature}"));
         check(native, &enabled, call).unwrap();
@@ -133,6 +138,25 @@ fn hardware_calls_require_the_right_target_and_feature() {
         }
         let disabled = flags(&format!("+{feature},-{feature}"));
         assert!(check(native, &disabled, call).is_err());
+    }
+    // Generic AArch64 has NEON, until a flag takes it or what it needs away.
+    for count in [8, 16] {
+        let table = format!(
+            "<{count} x i8> @llvm.aarch64.neon.tbl1.v{count}i8(<16 x i8> zeroinitializer, <{count} x i8> zeroinitializer)"
+        );
+        check(LinuxArm64, "", &table).unwrap();
+        check(LinuxArm64, &flags("-neon,+neon"), &table).unwrap();
+        for wrong in [
+            flags("-neon"),
+            flags("-fp-armv8"),
+            " \"target-cpu\"=\"unknown\"".into(),
+        ] {
+            let why = check(LinuxArm64, &wrong, &table).unwrap_err();
+            assert!(why.contains("+neon"), "{why}");
+        }
+        for target in [LinuxX64, Wasm32] {
+            assert!(check(target, &flags("+neon"), &table).is_err());
+        }
     }
     let cpu = " \"target-cpu\"=\"x86-64-v3\"";
     check(LinuxX64, cpu, shuffle).unwrap();
@@ -542,6 +566,34 @@ fn a_call_for_a_copy() {
         .find(|it| it.path == "t::f")
         .expect("it is there");
     assert_eq!(found.kind, Kind::Failed, "{found:?}");
+}
+
+/// A trampoline emitted only by an FFI backend has no MIR item for the TV walk to pair with.
+/// Keeping it externally callable therefore fails closed instead of silently extending the
+/// validated surface.
+#[test]
+fn an_untracked_public_trampoline_is_rejected() {
+    let mir = "fn t::f() -> u32 { return 0:u32 }";
+    let module = translate(mir);
+    let extra = r#"
+define i32 @slab_c_trampoline() #0 {
+entry:
+  ret i32 0
+}
+"#;
+    let all = verdicts(mir, &(module + extra));
+    let trampoline = all
+        .iter()
+        .find(|it| it.name == "slab_c_trampoline")
+        .expect("the extra public function is reported");
+    assert_eq!(trampoline.kind, Kind::Failed, "{trampoline:?}");
+    assert!(
+        trampoline
+            .findings
+            .iter()
+            .any(|it| it.why.contains("isn't an export")),
+        "{trampoline:?}"
+    );
 }
 
 #[test]
