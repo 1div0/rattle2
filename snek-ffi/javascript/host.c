@@ -2,7 +2,7 @@
 //
 // As much of Node-API as the addon of `tasks` needs, for what no engine can show: ThreadSanitizer and LeakSanitizer see each lock and
 // each allocation of the host here, each call of Node-API can fail, and an environment ends as Node ends it, which frees a thread-safe
-// function whether or not a thread of the pool still has it. The addon has to wait for that thread in its cleanup hook. With `unfenced`
+// function whether or not a thread of the pool still has it, or as Bun does, which also skips what no thread has begun. The addon has to wait for that thread in its cleanup hook. With `unfenced`
 // the host forgets that hook, and AddressSanitizer has to see why it is there.
 #include <dlfcn.h>
 #include <pthread.h>
@@ -105,6 +105,8 @@ struct env {
 	/** Which call from now on fails, of those that can: 0 is none. */
 	int fails;
 	bool is_ending;
+	/** It is ending, and work that no thread has begun completes as cancelled, once the hooks are done. */
+	atomic_bool cancels;
 	/** Work completes as if it had been cancelled before it ran. */
 	bool skips;
 };
@@ -371,6 +373,7 @@ static void *thread_of_pool(void *unused) {
 		pthread_mutex_unlock(&pool.lock);
 		if (!it) return unused;
 		env *e = it->env;
+		if (atomic_load_explicit(&e->cancels, memory_order_acquire)) it->is_skipped = true;
 		if (!it->is_skipped) it->execute(e, it->data);
 		pthread_mutex_lock(&e->lock);
 		it->next = e->done;
@@ -436,6 +439,7 @@ static env *begin(uint32_t seed, value *(*load)(env *, value *)) {
 /** The hooks first, the last one before the others. Then nobody asks whether a thread has a function. */
 static void end(env *e) {
 	e->is_ending = true;
+	if (!is_unfenced && below(e, 2)) atomic_store_explicit(&e->cancels, true, memory_order_release);
 	while (e->hooks) {
 		struct hook *it = e->hooks;
 		e->hooks = it->next;

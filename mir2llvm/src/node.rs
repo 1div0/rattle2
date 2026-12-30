@@ -476,9 +476,12 @@ define internal void @node.tag(ptr %to) alwaysinline {
 /// Queues the work of a call, and gives its answer to a function of JavaScript's once.
 ///
 /// The work runs on the host's pool for `napi_async_work`, and the answer goes through a thread-safe function. Node frees such a
-/// function as the environment ends, though a thread still has it. So a hook that is newer than the function, and which Node therefore
-/// calls first, waits until the pool is done with it. What is in its queue then comes back without an environment, and is dropped.
-/// That wait also keeps the library loaded for as long as the pool runs its code.
+/// function as the environment ends, though a thread still has it. So a hook that is newer than the function, and which the host
+/// therefore calls first, waits for a thread that has begun. What is in the function's queue then is dropped.
+///
+/// It must not wait for work that nobody has begun: Bun never runs that once its thread stops, and only says so on that thread, by
+/// `complete`. So the hook claims such work instead, and whoever gets to it later leaves the function alone. The state goes from 0 to 1
+/// as a thread begins, and to 2 as it is done, or from 0 to 3 by the hook. Both hosts settle all work before they unload the library.
 ///
 /// Whatever fails here, the work still runs, as only that ends what it owes.
 const TASKS: &str = "\
@@ -510,6 +513,17 @@ give:
   ret void
 }
 define internal void @node.task.execute(ptr %env, ptr %task) {
+  %state = getelementptr %node.task, ptr %task, i64 0, i32 3
+  %claim = cmpxchg ptr %state, i32 0, i32 1 acq_rel acquire, align 4
+  %is_ours = extractvalue { i32, i1 } %claim, 1
+  br i1 %is_ours, label %run, label %ended
+ended:
+  ; The environment has ended, and the function with it.
+  %late.at = getelementptr %node.task, ptr %task, i64 0, i32 2
+  %late = load ptr, ptr %late.at, align 8
+  call void @node.task.lose(ptr %late)
+  br label %done
+run:
   %function = load ptr, ptr %task, align 8
   %work.at = getelementptr %node.task, ptr %task, i64 0, i32 2
   %work = load ptr, ptr %work.at, align 8
@@ -526,8 +540,7 @@ release:
   %released = call i32 @napi_release_threadsafe_function(ptr %function, i32 0)
   br label %done
 done:
-  %state = getelementptr %node.task, ptr %task, i64 0, i32 3
-  store atomic i32 1, ptr %state release, align 4
+  store atomic i32 2, ptr %state release, align 4
   call void @mir2llvm_wake(ptr %state, i32 1)
   ret void
 }
@@ -538,13 +551,15 @@ define internal void @node.task.lose(ptr %work) {
 }
 define internal void @node.task.wait(ptr %task) {
   %state = getelementptr %node.task, ptr %task, i64 0, i32 3
-  br label %look
+  %claim = cmpxchg ptr %state, i32 0, i32 3 acq_rel acquire, align 4
+  %is_unbegun = extractvalue { i32, i1 } %claim, 1
+  br i1 %is_unbegun, label %end, label %look
 look:
   %it = load atomic i32, ptr %state acquire, align 4
-  %is_done = icmp ne i32 %it, 0
-  br i1 %is_done, label %end, label %sleep
+  %is_running = icmp eq i32 %it, 1
+  br i1 %is_running, label %sleep, label %end
 sleep:
-  call void @mir2llvm_wait(ptr %state, i32 0, i64 0, i1 zeroext false)
+  call void @mir2llvm_wait(ptr %state, i32 1, i64 0, i1 zeroext false)
   br label %look
 end:
   ret void
@@ -552,7 +567,7 @@ end:
 define internal void @node.task.complete(ptr %env, i32 %status, ptr %task) {
   %state = getelementptr %node.task, ptr %task, i64 0, i32 3
   %it = load atomic i32, ptr %state acquire, align 4
-  %is_done = icmp ne i32 %it, 0
+  %is_done = icmp eq i32 %it, 2
   br i1 %is_done, label %end, label %skipped
 skipped:
   call void @node.task.execute(ptr %env, ptr %task)
