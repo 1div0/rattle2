@@ -189,7 +189,10 @@ fn a_mistake_is_refused_and_named() {
         ),
         (
             &[
-                ("a", "aliases = { \"b::m\" = \"a::m\" }\n[rs]\nexports = []"),
+                (
+                    "a",
+                    "aliases = { \"b::m\" = \"a::m\" }\n[rs]\nexports = ['p::f']",
+                ),
                 ("b", ""),
             ],
             Error::BadAliases(
