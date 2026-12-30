@@ -12,8 +12,7 @@ use crate::code::{Kind, POINTER, U64};
 use crate::crossing::result_text;
 use crate::{Binding, Module, Target};
 use rattle_ir::interface::{Access, Interface, OPTION, RESULT, Type, is_elided};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 type Result<T> = std::result::Result<T, String>;
@@ -29,18 +28,15 @@ const ENTRIES: [&str; 2] = [
 
 /// What calls an addon, and has the functions of Node-API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Host<'t> {
+pub enum Host {
     /// A process that loads it.
     Process,
-    /// The program that it is linked into. So that it can have several, each name of Node-API's starts with this one and `_`.
-    Program(&'t str),
 }
 
-impl Host<'_> {
+impl Host {
     fn name(self, name: &str) -> String {
         match self {
             Host::Process => name.into(),
-            Host::Program(it) => format!("{it}_{name}"),
         }
     }
 
@@ -50,16 +46,7 @@ impl Host<'_> {
     }
 }
 
-/// An addon.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Addon {
-    /// What takes a `Box` of the value that an external had, once JavaScript has lost it.
-    pub end: Option<String>,
-    /// The MIR path of each function, by its name in JavaScript.
-    #[serde(default)]
-    pub functions: BTreeMap<String, String>,
-}
+pub use snek_manifest::Addon;
 
 /// More would need room that isn't on the stack.
 const MOST: usize = 64;
@@ -199,92 +186,90 @@ impl Writer<'_> {
     }
 }
 
-impl Addon {
-    /// Adds the functions to a translated module, and all that it imports as `mir2llvm_node_NAME`. It gives what the addon calls of its
-    /// host.
-    pub fn add(
-        &self,
-        module: &mut Module,
-        target: Target,
-        binding: &Binding,
-        interface: &Interface,
-        host: Host,
-    ) -> Result<BTreeSet<String>> {
-        binding.check(Some(interface))?;
-        if let Some((path, it)) = (binding.imports.iter()).find(|it| !it.1.starts_with(PREFIX)) {
-            return Err(format!("no addon has {it}, which {path} is"));
-        }
-        let mut taken = binding.exports.values().chain(binding.imports.values());
-        let entries = host.entries();
-        if let Some(it) = taken.find(|it| entries.contains(it)) {
-            return Err(format!("duplicate Node-API entry point {it}"));
-        }
-        let mut own = Writer {
-            binding,
-            interface,
-            out: String::new(),
-        };
-        let mut table = String::new();
-        for (n, (name, path)) in self.functions.iter().enumerate() {
-            let is_name = |it: u8| it.is_ascii_alphanumeric() || b"_:".contains(&it);
-            if name.is_empty() || !name.bytes().all(is_name) {
-                return Err(format!("invalid Node-API function name {name:?}"));
-            }
-            let (symbol, count) = own.function(path)?;
-            let text = CALL.replace("SYMBOL", symbol);
-            let loads: String = (0..count)
-                .map(|n| {
-                    format!(
-                        "  %at.{n} = getelementptr ptr, ptr %args, i64 {n}\n  %a.{n} = load ptr, ptr %at.{n}, align 8\n"
-                    )
-                })
-                .collect();
-            let passed: String = (0..count).map(|n| format!(", ptr %a.{n}")).collect();
-            let text = text
-                .replace("NUMBER", &n.to_string())
-                .replace("ROOM", &count.max(1).to_string())
-                .replace("COUNT", &count.to_string())
-                .replace("LOADS\n", &loads)
-                .replace("PASSED", &passed);
-            let _ = write!(
-                own.out,
-                "@node.name.{n} = private unnamed_addr constant [{} x i8] c\"{name}\\00\"\n{text}",
-                name.len() + 1
-            );
-            let _ = writeln!(
-                table,
-                "  %node.function {{ ptr @node.name.{n}, i64 {}, ptr @node.call.{n} }},",
-                name.len()
-            );
-        }
-        let count = self.functions.len();
-        let _ = writeln!(
-            own.out,
-            "%node.function = type {{ ptr, i64, ptr }}\n@node.functions = private constant [{} x %node.function] [\n{table}  %node.function zeroinitializer\n]",
-            count + 1
-        );
-        own.out += &REGISTER.replace("COUNT", &count.to_string());
-        let has_values = ["value", "store"]
-            .iter()
-            .any(|it| own.imports(&format!("{PREFIX}{it}")));
-        if has_values {
-            let end = (self.end.as_deref())
-                .ok_or("nothing drops what the values of JavaScript's have")?;
-            let end = own.end(end)?;
-            let text = VALUES.replace("END", end);
-            own.out += &text;
-        }
-        for (name, _) in OWN {
-            if own.imports(&format!("{PREFIX}{name}")) {
-                own.out += &helper(name, target)?;
-            }
-        }
-        let mut known = binding.imports.values();
-        if let Some(it) = known.find(|it| !own.out.contains(&format!("@{it}("))) {
-            return Err(format!("nothing is known as {it}"));
-        }
-        Ok(join(&mut module.text, own.out, target, host))
+/// Adds the functions to a translated module, and all that it imports as `mir2llvm_node_NAME`. It gives what the addon calls of its
+/// host.
+pub fn add(
+    addon: &Addon,
+    module: &mut Module,
+    target: Target,
+    binding: &Binding,
+    interface: &Interface,
+    host: Host,
+) -> Result<BTreeSet<String>> {
+    binding.check(Some(interface))?;
+    if let Some((path, it)) = (binding.imports.iter()).find(|it| !it.1.starts_with(PREFIX)) {
+        return Err(format!("no addon has {it}, which {path} is"));
     }
+    let mut taken = binding.exports.values().chain(binding.imports.values());
+    let entries = host.entries();
+    if let Some(it) = taken.find(|it| entries.contains(it)) {
+        return Err(format!("duplicate Node-API entry point {it}"));
+    }
+    let mut own = Writer {
+        binding,
+        interface,
+        out: String::new(),
+    };
+    let mut table = String::new();
+    for (n, (name, path)) in addon.functions.iter().enumerate() {
+        let is_name = |it: u8| it.is_ascii_alphanumeric() || b"_:".contains(&it);
+        if name.is_empty() || !name.bytes().all(is_name) {
+            return Err(format!("invalid Node-API function name {name:?}"));
+        }
+        let (symbol, count) = own.function(path)?;
+        let text = CALL.replace("SYMBOL", symbol);
+        let loads: String = (0..count)
+            .map(|n| {
+                format!(
+                    "  %at.{n} = getelementptr ptr, ptr %args, i64 {n}\n  %a.{n} = load ptr, ptr %at.{n}, align 8\n"
+                )
+            })
+            .collect();
+        let passed: String = (0..count).map(|n| format!(", ptr %a.{n}")).collect();
+        let text = text
+            .replace("NUMBER", &n.to_string())
+            .replace("ROOM", &(count + 1).to_string())
+            .replace("COUNT", &count.to_string())
+            .replace("LOADS\n", &loads)
+            .replace("PASSED", &passed);
+        let _ = write!(
+            own.out,
+            "@node.name.{n} = private unnamed_addr constant [{} x i8] c\"{name}\\00\"\n{text}",
+            name.len() + 1
+        );
+        let _ = writeln!(
+            table,
+            "  %node.function {{ ptr @node.name.{n}, i64 {}, ptr @node.call.{n} }},",
+            name.len()
+        );
+    }
+    let count = addon.functions.len();
+    let _ = writeln!(
+        own.out,
+        "%node.function = type {{ ptr, i64, ptr }}\n@node.functions = private constant [{} x %node.function] [\n{table}  %node.function zeroinitializer\n]",
+        count + 1
+    );
+    own.out += &REGISTER.replace("COUNT", &count.to_string());
+    let has_values = ["value", "store"]
+        .iter()
+        .any(|it| own.imports(&format!("{PREFIX}{it}")));
+    if has_values {
+        let end =
+            (addon.end.as_deref()).ok_or("nothing drops what the values of JavaScript's have")?;
+        let end = own.end(end)?;
+        let text = VALUES.replace("END", end);
+        own.out += &text;
+    }
+    for (name, _) in OWN {
+        if own.imports(&format!("{PREFIX}{name}")) {
+            own.out += &helper(name, target)?;
+        }
+    }
+    let mut known = binding.imports.values();
+    if let Some(it) = known.find(|it| !own.out.contains(&format!("@{it}("))) {
+        return Err(format!("nothing is known as {it}"));
+    }
+    Ok(join(&mut module.text, own.out, target, host))
 }
 
 /// The Node-API helpers have C signatures, so their definitions must follow the same target ABI as the calls generated from MIR.
@@ -336,21 +321,28 @@ fn bytes(target: Target) -> Result<String> {
     ))
 }
 
-/// Node-API fills in `undefined` for each argument that JavaScript didn't give. The environment has no scope of its own in the call.
+/// Allow one extra argument so even hosts that cap argc at the supplied capacity detect excess arguments.
 const CALL: &str = "\
 define internal ptr @node.call.NUMBER(ptr %env, ptr %info) {
   %args = alloca [ROOM x ptr], align 8
   %count = alloca i64, align 8
-  store i64 COUNT, ptr %count, align 8
+  store i64 ROOM, ptr %count, align 8
   %status = call i32 @napi_get_cb_info(ptr %env, ptr %info, ptr %count, ptr %args, ptr null, ptr null)
   %is_ok = icmp eq i32 %status, 0
-  br i1 %is_ok, label %go, label %no
+  br i1 %is_ok, label %check_count, label %no
+check_count:
+  %got = load i64, ptr %count, align 8
+  %is_count = icmp eq i64 %got, COUNT
+  br i1 %is_count, label %go, label %arity
 go:
 LOADS
   %r = call ptr @SYMBOL(ptr %envPASSED)
   ret ptr %r
 no:
   call void @node.failed(ptr %env)
+  ret ptr null
+arity:
+  call void @node.wrong_arity(ptr %env)
   ret ptr null
 }
 ";
@@ -369,6 +361,11 @@ throw:
   %thrown = call i32 @napi_throw_error(ptr %env, ptr null, ptr @node.text.failed)
   br label %end
 end:
+  ret void
+}
+@node.text.arity = private unnamed_addr constant [26 x i8] c\"wrong number of arguments\\00\"
+define internal void @node.wrong_arity(ptr %env) cold noinline {
+  %thrown = call i32 @napi_throw_type_error(ptr %env, ptr null, ptr @node.text.arity)
   ret void
 }
 define i32 @node_api_module_get_api_version_v1() {
@@ -846,6 +843,7 @@ const API: &[(&str, &str)] = &[
     ("napi_set_named_property", "(ptr, ptr, ptr, ptr)"),
     ("napi_throw", "(ptr, ptr)"),
     ("napi_throw_error", "(ptr, ptr, ptr)"),
+    ("napi_throw_type_error", "(ptr, ptr, ptr)"),
     ("napi_type_tag_object", "(ptr, ptr, ptr)"),
     ("napi_typeof", "(ptr, ptr, ptr)"),
 ];

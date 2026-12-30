@@ -12,7 +12,7 @@ use snek::{
     session::{Outputs, Resolved},
 };
 #[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -112,10 +112,15 @@ fn tool_version(program: &str, args: &[&str]) -> Result<Digest> {
 
 impl Sandbox {
     pub fn new(caches: &Path, pins: &Pins, _store: &Store) -> Result<Self> {
-        Self::new_with_images(caches, pins, false)
+        Self::new_with_images(caches, pins, false, crate::jobs::interpreter_cores()?)
     }
 
-    pub fn new_with_images(caches: &Path, pins: &Pins, need_image_tools: bool) -> Result<Self> {
+    pub fn new_with_images(
+        caches: &Path,
+        pins: &Pins,
+        need_image_tools: bool,
+        cores: usize,
+    ) -> Result<Self> {
         let work_root = caches.join("snek/work");
         fs::create_dir_all(&work_root)?;
         sweep_stale(&work_root, LEGACY_GRACE)?;
@@ -132,7 +137,30 @@ impl Sandbox {
         let image_tools = if need_image_tools {
             let cc = tool_version("cc", &["--version"])?;
             let rustc = tool_version("rustc", &["-vV"])?;
-            Digest::of_parts([cc.as_bytes(), rustc.as_bytes()])
+            // Apple's linker accepts `-v` but rejects GNU's `--version`.
+            // Keep the probe successful on both Darwin and ELF hosts.
+            let ld = if cfg!(target_os = "macos") {
+                tool_version("ld", &["-v"])?
+            } else {
+                tool_version("ld", &["--version"])?
+            };
+            let cargo = tool_version("cargo", &["--version"])?;
+            let liburing_include = std::env::var_os("LIBURING_INCLUDE")
+                .unwrap_or_default()
+                .as_encoded_bytes()
+                .to_vec();
+            let liburing_lib = std::env::var_os("LIBURING_LIB")
+                .unwrap_or_default()
+                .as_encoded_bytes()
+                .to_vec();
+            Digest::of_parts([
+                cc.as_bytes(),
+                rustc.as_bytes(),
+                ld.as_bytes(),
+                cargo.as_bytes(),
+                liburing_include.as_slice(),
+                liburing_lib.as_slice(),
+            ])
         } else {
             Digest::of(&[])
         };
@@ -161,7 +189,7 @@ impl Sandbox {
         Ok(Self {
             sealed,
             places,
-            cores: Cores::new(thread::available_parallelism()?.get())?,
+            cores: Cores::new(cores)?,
         })
     }
     pub fn cores(&self) -> &Cores {
@@ -254,6 +282,26 @@ fn mode(path: &Path, bits: u32) -> Result<()> {
     Ok(())
 }
 
+/// Gives a staged file this mode, unless it has it. The file may be a hard link into the shared cache, whose mode a chmod would
+/// change for every run, so another mode is an error there.
+fn file_mode(path: &Path, bits: u32) -> Result<()> {
+    let found = fs::symlink_metadata(path)?;
+    ensure!(found.is_file(), "{} isn't a file", path.display());
+    #[cfg(unix)]
+    {
+        let now = found.mode() & 0o777;
+        if now == bits {
+            return Ok(());
+        }
+        ensure!(
+            found.nlink() == 1,
+            "{} is a hard link with mode {now:o}, and needs {bits:o}",
+            path.display()
+        );
+    }
+    mode(path, bits)
+}
+
 fn freeze(path: &Path) -> Result<()> {
     #[cfg(unix)]
     if fs::metadata(path)?.permissions().mode() & 0o777 == 0o555 {
@@ -265,7 +313,7 @@ fn freeze(path: &Path) -> Result<()> {
             freeze(&it.path())?;
         } else if it.file_type()?.is_file() {
             #[cfg(unix)]
-            mode(
+            file_mode(
                 &it.path(),
                 if it.metadata()?.permissions().mode() & 0o111 != 0 {
                     0o555
@@ -410,10 +458,8 @@ impl Sealed {
             );
             let to = work.path(&path);
             fs::create_dir_all(to.parent().context("missing parent")?)?;
-            let mut file = File::create_new(&to)
+            stage_input(&from, &to)
                 .with_context(|| format!("staging {} from {}", to.display(), from.display()))?;
-            copy(&mut File::open(from)?, &mut file)?;
-            mode(&to, 0o444)?;
         }
         for entry in fs::read_dir(&work.dir)? {
             let entry = entry?;
@@ -440,6 +486,32 @@ impl Sealed {
     }
 }
 
+/// Cache objects are immutable. Keep the inode shared with the cache and only copy when the
+/// source is writable or the two paths are on different filesystems.
+fn stage_input(from: &Path, to: &Path) -> Result<()> {
+    #[cfg(unix)]
+    let readonly = {
+        let mode = fs::metadata(from)?.permissions().mode() & 0o777;
+        mode == 0o444 || mode == 0o555
+    };
+    #[cfg(not(unix))]
+    let readonly = false;
+    if readonly {
+        match fs::hard_link(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() != io::ErrorKind::CrossesDevices => return Err(error.into()),
+            Err(_) => {}
+        }
+    }
+    let mut file = File::create_new(to)?;
+    copy(&mut File::open(from)?, &mut file)?;
+    #[cfg(unix)]
+    let executable = fs::metadata(from)?.permissions().mode() & 0o111 != 0;
+    #[cfg(not(unix))]
+    let executable = false;
+    mode(to, if executable { 0o555 } else { 0o444 })
+}
+
 impl Work<'_> {
     pub fn path(&self, name: impl AsRef<Path>) -> PathBuf {
         self.dir.join(name)
@@ -462,7 +534,7 @@ impl Work<'_> {
         cmd
     }
     fn executable(&self, name: &str) -> Result<Command> {
-        mode(&self.path(relative(name)?), 0o555)?;
+        file_mode(&self.path(relative(name)?), 0o555)?;
         Ok(self.command(name))
     }
     fn output(&self, name: &str) -> Result<File> {

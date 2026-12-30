@@ -3,9 +3,10 @@
 use crate::mir::{self, Kind, Mirs};
 use crate::repo::Repo;
 use crate::store::Limits;
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, Subcommand};
 use mir2rs::Goal;
+use rattle_lower::library::{Library, MANIFEST};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
 use serde::de::value::Error;
@@ -85,6 +86,10 @@ pub struct Emit {
     /// Write what its build for size makes instead
     #[arg(long, requires = "program")]
     size: bool,
+    /// Allow translating stale MIR for local debugging. Materialization and
+    /// package verification never accept this bypass.
+    #[arg(long)]
+    allow_stale_mir: bool,
     /// Print only the unsafe functions at these paths, and those that they call, of the program whose MIR is on stdin
     #[arg(long, value_name = "PATH", num_args = 1.., conflicts_with = "program")]
     entries: Vec<String>,
@@ -103,16 +108,31 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
                 let (manifest, repo) = open()?;
                 let goal = if it.size { Goal::Size } else { Goal::Speed };
                 let exports = Some(&it.export[..]).filter(|it| !it.is_empty());
-                let folder = folder(&repo, &manifest, &program)?;
-                let out = it.out;
-                let out = out.unwrap_or_else(|| repo.root.join(".tmp/generated").join(&program));
-                let files = rust(&folder, &program, goal, exports, Some(limits))?.files;
-                fs::create_dir_all(&out)?;
-                for (name, text) in files {
-                    let path = out.join(name);
-                    fs::write(&path, text)
-                        .with_context(|| format!("can't write {}", path.display()))?;
+                let target = target(&repo, &manifest, &program)?;
+                stage_generated(&repo, &manifest, &target)?;
+                if !it.allow_stale_mir {
+                    fresh_target(&repo, &manifest, &target)?;
                 }
+                let (out, files) = match target {
+                    Target::Crate { folder } => {
+                        let out = it
+                            .out
+                            .unwrap_or_else(|| repo.root.join(".tmp/generated").join(&program));
+                        let files = rust(&folder, &program, goal, exports, Some(limits))?.files;
+                        (out, files)
+                    }
+                    Target::Library { folder, name } => {
+                        ensure!(
+                            exports.is_none(),
+                            "--export cannot be used with a library.toml folder; its manifest selects the exports"
+                        );
+                        let out = it
+                            .out
+                            .unwrap_or_else(|| repo.root.join(".tmp/generated").join(name));
+                        (out, library_rust(&folder, goal, Some(limits))?)
+                    }
+                };
+                write_output(&out, &files)?;
                 println!("wrote {}", shown(&out, &repo.root));
                 Ok(())
             }
@@ -125,17 +145,37 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
         },
         Task::Materialize { program } => {
             let (manifest, repo) = open()?;
-            let folder = folder(&repo, &manifest, &program)?;
+            let Target::Crate { folder } = target(&repo, &manifest, &program)? else {
+                bail!(
+                    "{program} is a library.toml folder; snek rs materialize only accepts a single crate"
+                )
+            };
+            let target = Target::Crate { folder };
+            stage_generated(&repo, &manifest, &target)?;
+            let Target::Crate { folder } = target else {
+                unreachable!()
+            };
+            crate::ensure_named_fresh(&repo, &manifest, std::slice::from_ref(&program))?;
             let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
-            let out = package::materialize(&folder, &package::packaged(made, TRANSLATOR))?;
+            let out = package::materialize(&folder, &package::packaged(made, TRANSLATOR)?)?;
             println!("wrote {}", shown(&out, &repo.root));
             Ok(())
         }
         Task::VerifyPackage { program } => {
             let (manifest, repo) = open()?;
-            let folder = folder(&repo, &manifest, &program)?;
+            let Target::Crate { folder } = target(&repo, &manifest, &program)? else {
+                bail!(
+                    "{program} is a library.toml folder; snek rs verify-package only accepts a single crate"
+                )
+            };
+            let target = Target::Crate { folder };
+            stage_generated(&repo, &manifest, &target)?;
+            let Target::Crate { folder } = target else {
+                unreachable!()
+            };
+            crate::ensure_named_fresh(&repo, &manifest, std::slice::from_ref(&program))?;
             let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
-            let size = package::verify(&folder, &package::packaged(made, TRANSLATOR))?;
+            let size = package::verify(&folder, &package::packaged(made, TRANSLATOR)?)?;
             println!(
                 "tested the package of {program}, which has {size} bytes, without snek. This proves nothing"
             );
@@ -173,10 +213,77 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
     }
 }
 
+/// Replace the whole output directory together, and leave no files from an
+/// earlier translation in it.
+fn write_output(out: &Path, files: &cache::Files) -> Result<()> {
+    let parent = out.parent().context("an output folder has no parent")?;
+    fs::create_dir_all(parent)?;
+    const OWNED: [&str; 6] = ["api.rs", "lib.rs", "mir.rs", "mir.map", "rt.rs", "simd.rs"];
+    if out.exists() {
+        ensure!(out.is_dir(), "{} is not an output folder", out.display());
+        for entry in fs::read_dir(out)? {
+            let entry = entry?;
+            let owned = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| OWNED.contains(&name));
+            let stale_generated = !owned
+                && entry.file_type()?.is_file()
+                && fs::read_to_string(entry.path()).is_ok_and(|text| {
+                    text.starts_with("// Written by mir2rs.")
+                        || text.starts_with("// Generated by snek from proven Rattle MIR")
+                });
+            ensure!(
+                owned || stale_generated,
+                "{} contains files that snek rs emit does not own",
+                out.display()
+            );
+        }
+    }
+    let new = tempfile::tempdir_in(parent)?;
+    for (name, text) in files {
+        let path = new.path().join(name);
+        fs::write(&path, text).with_context(|| format!("can't write {}", path.display()))?;
+    }
+    if out.exists() {
+        let old = tempfile::tempdir_in(parent)?;
+        fs::rename(out, old.path().join("previous"))?;
+        if let Err(error) = fs::rename(new.path(), out) {
+            // Restore the original on a failed replacement.
+            fs::rename(old.path().join("previous"), out)?;
+            return Err(error).with_context(|| format!("can't replace {}", out.display()));
+        }
+    } else {
+        fs::rename(new.path(), out)?;
+    }
+    Ok(())
+}
+
+fn fresh_target(repo: &Repo, manifest: &Manifest, target: &Target) -> Result<()> {
+    match target {
+        Target::Crate { folder } => {
+            let relative = folder
+                .strip_prefix(repo.root.join(&repo.crates_dir))
+                .context("crate is outside the repository")?;
+            let name = relative
+                .to_str()
+                .context("crate folder isn't UTF-8")?
+                .to_owned();
+            crate::ensure_named_fresh(repo, manifest, std::slice::from_ref(&name))
+        }
+        Target::Library { folder, .. } => {
+            let text = fs::read_to_string(folder.join(MANIFEST))?;
+            let listed: LibraryManifest = toml::from_str(&text)?;
+            let names: Vec<_> = listed.crates.into_iter().map(|it| it.name).collect();
+            crate::ensure_named_fresh(repo, manifest, &names)
+        }
+    }
+}
+
 /// The Rust of these functions, whose MIR `mirtext program` printed.
 fn translate(json: &[u8], entries: &[String]) -> Result<String> {
     let program = rattle_ir::pkg::program(json).map_err(|it| anyhow!(it))?;
-    mir2rs::translate(&program, entries).map_err(|it| anyhow!(it))
+    mir2rs::translate_for_testing(&program, entries).map_err(|it| anyhow!(it))
 }
 
 /// The files of a program of Rust around this function, which the driver of `snek bench` adds to a crate.
@@ -201,8 +308,193 @@ pub fn tidy(limits: Limits) -> Result<()> {
     cache::Cache::new(&crate::cache()?).tidy(limits)
 }
 
-fn folder(repo: &Repo, manifest: &Manifest, program: &str) -> Result<PathBuf> {
-    Ok(repo.folder(manifest.folder(program)?))
+enum Target {
+    Crate { folder: PathBuf },
+    Library { folder: PathBuf, name: String },
+}
+
+fn stage_generated(repo: &Repo, manifest: &Manifest, target: &Target) -> Result<()> {
+    let names = match target {
+        Target::Crate { folder } => {
+            let relative = folder
+                .strip_prefix(repo.root.join(&repo.crates_dir))
+                .context("crate is outside the repository")?;
+            vec![
+                relative
+                    .to_str()
+                    .context("crate folder isn't UTF-8")?
+                    .to_owned(),
+            ]
+        }
+        Target::Library { folder, .. } => {
+            let text = fs::read_to_string(folder.join(MANIFEST))?;
+            let listed: LibraryManifest = toml::from_str(&text)?;
+            listed.crates.into_iter().map(|it| it.name).collect()
+        }
+    };
+    crate::glue::stage_for_names(repo, manifest, &names)
+}
+
+#[derive(Deserialize)]
+struct LibraryHeader {
+    name: String,
+}
+
+/// Resolve a crate name or a repository-relative folder containing `library.toml`.
+fn target(repo: &Repo, manifest: &Manifest, program: &str) -> Result<Target> {
+    let library = repo.root.join(program);
+    let is_library = library.join(MANIFEST).is_file();
+    let crate_folder = manifest.folder(program).ok();
+    ensure!(
+        !(is_library && crate_folder.is_some()),
+        "both a crate and a library are called {program}"
+    );
+    if is_library {
+        let path = library.join(MANIFEST);
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("can't read {}", path.display()))?;
+        let header: LibraryHeader =
+            toml::from_str(&text).with_context(|| format!("can't read {}", path.display()))?;
+        return Ok(Target::Library {
+            folder: library,
+            name: header.name,
+        });
+    }
+    Ok(Target::Crate {
+        folder: repo
+            .folder(crate_folder.with_context(|| format!("unknown crate or library {program}"))?),
+    })
+}
+
+#[derive(Deserialize)]
+struct LibraryManifest {
+    crates: Vec<ListedCrate>,
+}
+
+#[derive(Deserialize)]
+struct ListedCrate {
+    #[serde(rename = "crate")]
+    name: String,
+}
+
+struct LibraryCrate {
+    name: String,
+    manifest: Vec<u8>,
+    mir: Option<Digest>,
+    trusted: String,
+}
+
+/// Read the bytes that decide a library translation, resolving every listed crate before invoking
+/// `Library::read`. A listed crate may lack its own MIR when another proof contains its items.
+fn library_inputs(folder: &Path) -> Result<(Vec<u8>, Vec<LibraryCrate>)> {
+    let manifest_path = folder.join(MANIFEST);
+    let library = fs::read(&manifest_path)
+        .with_context(|| format!("can't read {}", manifest_path.display()))?;
+    let listed: LibraryManifest = toml::from_slice(&library)
+        .with_context(|| format!("can't read {}", manifest_path.display()))?;
+    let rattle = rattle_lower::library::config::rattle(folder).map_err(|error| anyhow!(error))?;
+    let mut crates = Vec::with_capacity(listed.crates.len());
+    for listed in listed.crates {
+        let folder = rattle_lower::library::config::named(&rattle, &listed.name)
+            .map_err(|error| anyhow!(error))?;
+        let manifest_path = folder.join("snek.toml");
+        let manifest = fs::read(&manifest_path)
+            .with_context(|| format!("can't read {}", manifest_path.display()))?;
+        let hash = folder.join("mir").join(mir::HASH_FILE);
+        let mir = hash
+            .is_file()
+            .then(|| mir::committed(&folder))
+            .transpose()?;
+        crates.push(LibraryCrate {
+            name: listed.name,
+            manifest,
+            mir,
+            trusted: trusted(&folder)?,
+        });
+    }
+    Ok((library, crates))
+}
+
+fn library_key(library: &[u8], crates: &[LibraryCrate], goal: Goal) -> Digest {
+    let word: &[u8] = match goal {
+        Goal::Speed => b"speed",
+        Goal::Size => b"size",
+    };
+    let mut parts: Vec<Vec<u8>> = vec![
+        b"snek-rs-library-v2".to_vec(),
+        library.to_vec(),
+        TRANSLATOR.as_bytes().to_vec(),
+        word.to_vec(),
+    ];
+    for it in crates {
+        parts.push(b"crate".to_vec());
+        parts.push(it.name.as_bytes().to_vec());
+        parts.push(it.manifest.clone());
+        parts.push(it.trusted.as_bytes().to_vec());
+        if let Some(mir) = it.mir {
+            parts.push(b"mir".to_vec());
+            parts.push(mir.as_bytes().to_vec());
+        } else {
+            parts.push(b"no-mir".to_vec());
+        }
+    }
+    Digest::of_parts(parts.iter().map(Vec::as_slice))
+}
+
+/// The files that `mir2rs` writes for a `library.toml` folder, with one cache entry for all crates.
+fn library_rust(folder: &Path, goal: Goal, limits: Option<Limits>) -> Result<cache::Files> {
+    let (library_manifest, crates) = library_inputs(folder)?;
+    let key = library_key(&library_manifest, &crates, goal);
+    let own = crate::cache()?;
+    let cache = cache::Cache::new(&own);
+    if let Some(files) = cache.get(key) {
+        return Ok(files);
+    }
+    let mirs = Mirs::new(&own, Kind::Mir);
+    let missing: Vec<_> = crates
+        .iter()
+        .filter_map(|it| {
+            it.mir
+                .filter(|mir| !mirs.path(*mir).exists())
+                .map(|_| it.name.as_str())
+        })
+        .collect();
+    ensure!(
+        missing.is_empty(),
+        "this host lacks the MIR of {}, which `snek fetch {}` gets",
+        missing.join(", "),
+        missing.join(" ")
+    );
+    let library = Library::read(folder).map_err(|error| anyhow!(error))?;
+    let files = mir2rs::files(&library, goal).map_err(|error| anyhow!(error))?;
+    let files = files
+        .into_iter()
+        .map(|(name, text)| (name.to_owned(), text))
+        .collect();
+    // An edit meanwhile leaves it open which files these are of.
+    let (again, crates_again) = library_inputs(folder)?;
+    ensure!(
+        library_key(&again, &crates_again, goal) == key,
+        "{} changed meanwhile",
+        folder.display()
+    );
+    cache.put(key, &files)?;
+    if let Some(limits) = limits {
+        cache.tidy(limits)?;
+    }
+    Ok(files)
+}
+
+/// What else decides whether a crate has a translation: the contracts of its stand-ins, and which crates are `model-only`. An edit of
+/// either may refuse one that the cache has.
+fn trusted(folder: &Path) -> Result<String> {
+    let axioms = folder.join(rattle_lower::stand_ins::AXIOMS);
+    let axioms = match axioms.exists() {
+        true => Digest::of(&fs::read(axioms)?).to_string(),
+        false => "none".to_owned(),
+    };
+    let models = rattle_lower::library::config::model_only(folder).map_err(|it| anyhow!(it))?;
+    Ok(format!("{axioms} {}", models.join(" ")))
 }
 
 /// The files that `mir2rs` writes for a crate, and what they are of.
@@ -227,6 +519,7 @@ fn rust(
     let read =
         || fs::read_to_string(&path).with_context(|| format!("can't read {}", path.display()));
     let manifest = read()?;
+    let trusted = trusted(folder)?;
     let word: &[u8] = match goal {
         Goal::Speed => b"speed",
         Goal::Size => b"size",
@@ -235,6 +528,7 @@ fn rust(
         mir.as_bytes(),
         TRANSLATOR.as_bytes(),
         manifest.as_bytes(),
+        trusted.as_bytes(),
         word,
     ];
     let words = exports.unwrap_or_default().iter().map(|it| it.as_bytes());
@@ -253,12 +547,12 @@ fn rust(
         "this host lacks the MIR of {program}, which `snek fetch {program}` gets"
     );
     let failed = |error| anyhow!("{}: {error}", folder.display());
-    let package = mir2rs::package(folder).map_err(failed)?;
-    let files = mir2rs::generate(folder, package, goal, exports).map_err(failed)?;
+    let package = mir2rs::load(folder).map_err(failed)?;
+    let files = mir2rs::generate(package, goal, exports).map_err(failed)?;
     let files = files.map(|(name, text)| (name.to_owned(), text)).to_vec();
     // An edit meanwhile leaves it open which files these are of.
     ensure!(
-        read()? == manifest && mir::committed(folder)? == mir,
+        read()? == manifest && mir::committed(folder)? == mir && self::trusted(folder)? == trusted,
         "{} changed meanwhile",
         folder.display()
     );

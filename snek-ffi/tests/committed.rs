@@ -98,14 +98,62 @@ fn shapes_that_one_caller_does_not_get() {
     }
 }
 
+/// After a fork no thread is left to give a lock back. So each function that CPython calls asks for one before it does anything else.
+#[test]
+fn python_checks_for_a_fork_first() {
+    let library = snek_ffi::read(Path::new("../rattle/waits"), Caller::Python);
+    let library = library.unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(library.api.async_functions.len(), 3);
+    let mut names = Names::default();
+    names
+        .add("waits", Path::new("../rattle/waits"))
+        .expect("a library");
+    let files = python::crossing(&library, &names).expect("the glue");
+    let text = |path: &str| {
+        let found = files.iter().find(|it| it.0 == format!("waits_py/{path}"));
+        found.map(|it| it.1.as_str()).expect(path)
+    };
+    // They make the classes of an import, and what `tasks` has asks by itself: it has no call to refuse at the end of a process.
+    let others = ["module::execute", "tasks::cancel", "tasks::shutdown"];
+    let mut count = 0;
+    for line in text("snek.toml").lines() {
+        let Some(path) = line.strip_prefix("\"waits_py::") else {
+            continue;
+        };
+        let path = path.split('"').next().unwrap_or_default();
+        if others.contains(&path) {
+            continue;
+        }
+        let (module, name) = path.split_once("::").expect("a module");
+        let source = text(&format!("src/{module}.rt"));
+        let first = |start: String| {
+            let (_, body) = source.split_once(&start)?.1.split_once("{\n")?;
+            body.lines().next().map(str::trim)
+        };
+        let mut found = first(format!("\npub fn {name}(")).expect(path);
+        if found == format!("hashed({name}_of(python, this))") {
+            found = first(format!("\nfn {name}_of(")).expect(path);
+        }
+        let checks = ["check(python)", "tasks::forked()"];
+        assert!(
+            checks.iter().any(|it| found.contains(it)),
+            "{path}: {found}"
+        );
+        count += 1;
+    }
+    assert!(count > 40, "only {count}");
+}
+
 /// Go refuses what it has no binding for by its name too, and nothing else of all shapes.
 #[test]
 fn shapes_that_go_refuses() {
     let library = boundary(Caller::C, None).unwrap_or_else(|error| panic!("{error}"));
-    let refused = by_language::refused_by("go");
-    let error = go::files_without(&library, refused).err();
+    let refused: Vec<&str> = (by_language::refused_by("go").iter().copied())
+        .filter(|it| it.starts_with("boundary::"))
+        .collect();
+    let error = go::files_without(&library, &refused).err();
     assert!(error.is_none(), "{error:?}");
-    for path in refused {
+    for path in &refused {
         let others: Vec<&str> = refused.iter().copied().filter(|it| it != path).collect();
         let error = go::files_without(&library, &others).err();
         let error = error.unwrap_or_else(|| panic!("{path} isn't refused in Go"));
@@ -113,13 +161,11 @@ fn shapes_that_go_refuses() {
     }
 }
 
-/// Each shape that JavaScript has no binding for is refused by its function, whether the package is for Node or for React Native.
+/// Each shape that JavaScript has no binding for is refused by its function.
 #[test]
 fn shapes_that_javascript_refuses() {
     let library = boundary(Caller::JavaScript, None).unwrap_or_else(|error| panic!("{error}"));
     let error = native::node(&library).expect_err("a refusal");
-    let own = native::react::files(&library).expect_err("a refusal");
-    assert_eq!(error, own);
     for (function, why) in [
         ("Sample::raise", "it changes a plain value in place"),
         ("Message::new", "it has an array"),
@@ -134,32 +180,6 @@ fn shapes_that_javascript_refuses() {
         let line = format!("no native binding for boundary::{function}: {why}");
         assert!(error.lines().any(|it| it == line), "{line}\n{error}");
     }
-}
-
-/// Both packages have one API, and the module of JSI has a name of its library's wherever two could clash.
-#[test]
-fn react_native_has_the_api_of_node() {
-    let library = snek_ffi::read(Path::new("../rattle/slab"), Caller::JavaScript)
-        .unwrap_or_else(|error| panic!("{error}"));
-    let node = native::node(&library).expect("a package");
-    let react = native::react::files(&library).expect("a package");
-    let text = |files: &snek_ffi::Files, path: &str| {
-        let found = files.iter().find(|it| it.0 == path);
-        found.unwrap_or_else(|| panic!("no {path}")).1.clone()
-    };
-    for path in ["index.d.ts", "index.json"] {
-        assert_eq!(text(&node, path), text(&react, path), "{path}");
-    }
-    for (path, text) in &react {
-        for name in ["LIBRARY", "MODULE", "PACKAGE", "PLAIN"] {
-            assert!(
-                !path.contains(name) && !text.contains(name),
-                "{path} has {name}"
-            );
-        }
-    }
-    let module = text(&react, "cpp/slab_jsi.cpp");
-    assert!(module.contains("#define SNEK_NAME(name) slab_##name"));
 }
 
 /// The crates in rattle/ that have a library for others, with those below them.

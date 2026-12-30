@@ -65,7 +65,11 @@ in
         ln -s ${pkgs.qemu-user}/bin/qemu-x86_64 "$out/bin/qemu-x86_64"
       '')
     ]
-    ++ lib.optionals (!isLinux) [ pkgs.flock ]
+    ++ lib.optionals (!isLinux) [
+      pkgs.flock
+      pkgs.gnutar
+      pkgs.zstd
+    ]
     ++ [
       llvmTools
       pkgs.nodejs_24
@@ -84,5 +88,7 @@ in
       pkgs.typescript
       pkgs.wasmtime
     ];
+  # The cleared macOS bootstrap environment needs the library absent from the Nix SDK.
+  shell.SNEK_ICONV_LIB = lib.optionalString (!isLinux) "${lib.getLib pkgs.libiconv}/lib";
   shell.MIR2LLVM_CLANG = "${lib.getBin llvm.clang-unwrapped}/bin/clang";
 }

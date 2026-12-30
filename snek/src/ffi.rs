@@ -2,6 +2,7 @@
 //! proof stale.
 
 use crate::bundle;
+use crate::ffi_publish;
 use crate::repo::{Repo, SOURCES_FILE};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use clap::{Args, ValueEnum};
@@ -16,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 mod pack;
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Language {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+pub(crate) enum Language {
     /// The C functions, as Rattle in `rattle/CRATE_c`, and their header
     C,
     /// C++23 over the C ABI, with that
@@ -33,8 +34,6 @@ enum Language {
     /// A Node-API addon for Node, Bun and Deno, as Rattle in `rattle/CRATE_node` and `rattle/CRATE_node_raw`, and the JavaScript
     /// package around it, with the API that `snek js` gives
     Node,
-    /// The package of a TurboModule for React Native, with the API that `snek js` gives, and the same Rattle as for `node`
-    ReactNative,
     /// The WebAssembly package that `snek js` writes, for npm consumers
     Web,
 }
@@ -45,7 +44,7 @@ impl Language {
             Language::C | Language::Cpp | Language::Go | Language::Swift => Caller::C,
             Language::Python => Caller::Python,
             Language::Kotlin => Caller::Kotlin,
-            Language::Node | Language::ReactNative => Caller::JavaScript,
+            Language::Node => Caller::JavaScript,
             Language::Web => Caller::JavaScript,
         }
     }
@@ -80,6 +79,37 @@ pub struct Task {
     /// NAME-ffi-vVERSION tag
     #[arg(long, value_name = "COMMIT")]
     baseline: Option<String>,
+    /// Override release.ffi.NAME.maven_group (defaults to ai.kixel) for `pack` or `publish`.
+    #[arg(long)]
+    maven_group: Option<String>,
+    /// Source package version for `publish`.
+    #[arg(long, value_name = "VER")]
+    version: Option<String>,
+    /// Packed artifacts directory for `publish`.
+    #[arg(long, value_name = "DIR")]
+    artifacts: Option<PathBuf>,
+    /// Allow a release without a prior FFI baseline.
+    #[arg(long)]
+    first_release: bool,
+    /// Print and validate publishing commands without changing registries or Git.
+    #[arg(long)]
+    dry_run: bool,
+    /// Ignore the configured release policy.
+    #[arg(long)]
+    no_check: bool,
+    /// Tighten the configured release policy.
+    #[arg(long, value_name = "LEVEL")]
+    max: Option<snek_manifest::Ceiling>,
+    /// Destination repository for SwiftPM packages.
+    #[arg(long)]
+    swift_repo: Option<String>,
+    /// Destination repository for Go modules.
+    #[arg(long)]
+    go_repo: Option<String>,
+    /// Allow using stale MIR for local debugging. Neither `ffi pack` nor
+    /// `ffi publish` accepts this bypass.
+    #[arg(long)]
+    allow_stale_mir: bool,
 }
 
 fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
@@ -88,13 +118,53 @@ fn bindings(folder: &Path, caller: Caller) -> Result<Library> {
 }
 
 pub fn run(task: Task) -> Result<()> {
+    if task.programs.first().is_some_and(|it| it == "publish") {
+        let [_, program] = task.programs.as_slice() else {
+            bail!("snek ffi publish CRATE --version VER --lang LANGUAGE");
+        };
+        let version = task.version.context("snek ffi publish needs --version")?;
+        ensure!(
+            !task.lock
+                && !task.check
+                && !task.breaking
+                && !task.allow_stale_mir
+                && task.out.is_none()
+                && task.targets.is_empty(),
+            "snek ffi publish takes no --out, --target, --lock, --check, --breaking or --allow-stale-mir"
+        );
+        return ffi_publish::run(ffi_publish::Request {
+            program,
+            languages: task.lang,
+            version,
+            artifacts: task.artifacts,
+            baseline: task.baseline,
+            first_release: task.first_release,
+            dry_run: task.dry_run,
+            no_check: task.no_check,
+            max: task.max,
+            swift_repo: task.swift_repo,
+            go_repo: task.go_repo,
+            maven_group: task.maven_group,
+        });
+    }
+    if task.first_release
+        || task.dry_run
+        || task.no_check
+        || task.max.is_some()
+        || task.swift_repo.is_some()
+        || task.go_repo.is_some()
+        || task.version.is_some()
+        || task.artifacts.is_some()
+    {
+        bail!("publish-only options require `snek ffi publish`");
+    }
     if task.programs.first().is_some_and(|it| it == "pack") {
         let [_, program] = task.programs.as_slice() else {
             bail!("snek ffi pack CRATE");
         };
         ensure!(
-            !task.lock && !task.check && !task.breaking,
-            "`snek ffi pack` takes no --lock, --check or --breaking"
+            !task.lock && !task.check && !task.breaking && !task.allow_stale_mir,
+            "`snek ffi pack` takes no --lock, --check, --breaking or --allow-stale-mir"
         );
         return pack::run(pack::Request {
             program,
@@ -102,11 +172,12 @@ pub fn run(task: Task) -> Result<()> {
             out: task.out,
             targets: task.targets,
             baseline: task.baseline,
+            maven_group: task.maven_group,
         });
     }
     ensure!(
-        task.targets.is_empty() && task.baseline.is_none(),
-        "only `snek ffi pack` takes --target and --baseline"
+        task.targets.is_empty() && task.baseline.is_none() && task.maven_group.is_none(),
+        "only `snek ffi pack` takes --target, --baseline and --maven-group"
     );
     let [program] = task.programs.as_slice() else {
         bail!("snek ffi CRATE --lang LANGUAGE");
@@ -120,6 +191,9 @@ pub fn run(task: Task) -> Result<()> {
     let repo = Repo::find()?;
     let manifest = repo.manifest()?;
     let (folder, is_several) = place(&repo, &manifest, program)?;
+    if !task.allow_stale_mir {
+        fresh_program(&repo, &manifest, program, is_several, &folder)?;
+    }
     let out = task.out.clone();
     let out = out.unwrap_or_else(|| repo.root.join(".tmp/ffi").join(program));
     let lock = folder.join(snek_ffi::lock::FILE);
@@ -178,10 +252,6 @@ pub fn run(task: Task) -> Result<()> {
                 write(&out, snek_ffi::kotlin::files(library))?;
             }
             Language::Node => write(&out.join("node"), snek_ffi::native::node(library))?,
-            Language::ReactNative => write(
-                &out.join("react-native"),
-                snek_ffi::native::react::files(library),
-            )?,
             Language::Web => bail!("web is packed by `snek ffi pack`"),
         }
         let Some(files) = crossing else {
@@ -218,8 +288,39 @@ pub fn run(task: Task) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn fresh_program(
+    repo: &Repo,
+    manifest: &Manifest,
+    program: &str,
+    is_several: bool,
+    folder: &Path,
+) -> Result<()> {
+    if !is_several {
+        let names = [program.to_owned()];
+        crate::glue::stage_for_names(repo, manifest, &names)?;
+        return crate::ensure_named_fresh(repo, manifest, &names);
+    }
+    #[derive(serde::Deserialize)]
+    struct Library {
+        crates: Vec<CrateName>,
+    }
+    #[derive(serde::Deserialize)]
+    struct CrateName {
+        #[serde(rename = "crate")]
+        name: String,
+    }
+    let text = fs::read_to_string(folder.join(snek_ffi::MANIFEST))?;
+    let names: Vec<_> = toml::from_str::<Library>(&text)?
+        .crates
+        .into_iter()
+        .map(|it| it.name)
+        .collect();
+    crate::glue::stage_for_names(repo, manifest, &names)?;
+    crate::ensure_named_fresh(repo, manifest, &names)
+}
+
 /// The folder of this crate, or of this library of several, and whether it is one of those.
-fn place(repo: &Repo, manifest: &Manifest, name: &str) -> Result<(PathBuf, bool)> {
+pub(crate) fn place(repo: &Repo, manifest: &Manifest, name: &str) -> Result<(PathBuf, bool)> {
     let several = repo.root.join(name);
     let is_several = several.join(snek_ffi::MANIFEST).exists();
     let folder = match (is_several, manifest.folder(name)) {

@@ -4,8 +4,12 @@
 | Claim | How we know |
 |---|---|
 | [`ffi_runtime`](#who-may-use-a-handle), rules for values that C has a handle of, gives each value one exclusive user or any number that share it, and refuses a borrow whose value changed, moved or was freed. C, C++, Go and Swift use it | **Proven** by Rattle, about its MIR, for any number of threads, [in detail](#who-may-use-a-handle) |
+| [`task`](#tasks), which settles a call's completion against its cancellation, gives the callback either the result or a cancellation, for which it drops the result first. Its drain is done only when each dispatch and callback returned | **Proven** by Rattle, about the 64-bit MIR of `ffi_runtime`, [in detail](#tasks) |
+| Each callback runs once, and a shutdown neither returns early nor forgets to be woken | Checked by Rattle's compiler, by types that are linear, [in detail](#tasks) |
+| `shutdown` returns once all did, and `started` stays true and takes no lock | **Tested** from C and C++, [in detail](#tasks) |
 | `ffi_cases`, a small library over it, does what its contracts say | **Proven** by Rattle, about its MIR |
 | A C program gets the right answers of it, and each value is dropped once | **Tested**, [in detail](#who-may-use-a-handle) |
+| The generated C, C++ and Python async declarations, their mir2llvm lowering, and dispatcher, cancellation, teardown, fork and sanitizer behavior | **Tested only** by the binding and sanitizer suites. They are outside Rattle's proof |
 <!-- /proven -->
 
 [`ffi_runtime`](.) is the runtime of what [`snek ffi`](../../docs/snek-ffi.md#language-bindings) writes: who may use a value that C or Python has a handle of, how long a borrow of it stands, and when it is dropped. [`ffi_cases`](../ffi_cases) is a small library over it by hand, which [a C program](../ffi_cases/test.c) uses, with the claims about it. Python's functions are over the same runtime.
@@ -47,7 +51,7 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | Nobody ever waits for that, as only a thread takes it that has the node's lock or the value alone | **Not proven**, only seen by the tests ending. A thread would spin |
 | The block of a handle, which has the lane, outlives each call in it | Only **tested**, with AddressSanitizer, where a call and a free end at once. No contract speaks of the block then: the count of uses keeps it, and C's promise to free a handle once |
 | A value that borrows has a use of its lender of its own. A call that changes, moves, takes or disposes of it gets it only when no other call uses it, and reads just what was lent. The count of calls that share it is that of the pieces that they hold | **Proven**, of [`Kept`](src/retained.rt) |
-| It is refused once its lender was freed, it is dropped before its use of the lender ends, and the last use frees a lender that C freed before | Only **tested**, with AddressSanitizer and LeakSanitizer, also where JavaScript [loses the lender to the collector](../../snek-ffi/javascript/kept.mjs), and where [C](../../snek-ffi/replay/handles.c), [C++](../../snek-ffi/replay/handles.cpp), [Go](../../snek-ffi/go/uses_test.go) and [Swift](../../snek-ffi/swift/kept.swift) race the lender's free with calls. That each such use is ended once is checked by Rattle's compiler, as it is linear |
+| It is refused once its lender was freed, it is dropped before its use of the lender ends, and the last use frees a lender that C freed before | Only **tested**, with AddressSanitizer, also where JavaScript [loses the lender to the collector](../../snek-ffi/javascript/kept.mjs), and where [C](../../snek-ffi/replay/handles.c), [C++](../../snek-ffi/replay/handles.cpp), [Go](../../snek-ffi/go/uses_test.go) and [Swift](../../snek-ffi/swift/kept.swift) race the lender's free with calls. That each such use is ended once is checked by Rattle's compiler, as it is linear |
 | A handle is one allocation | **Tested** by counting them, with AddressSanitizer |
 | A value is dropped once, and a refused call keeps what it was to take | Checked by the linear types of Rattle's compiler, and **tested** |
 | Nothing is parked at a node whose value nobody uses, so no freed handle is left behind there | **Proven**: [`IsLocked`](specs/Nodes.antt), an invariant of the node |
@@ -70,3 +74,16 @@ pointers = ["ffi_cases::journal::Journal", "ffi_cases::journal::Reader", "ffi_ca
 | The same of `ffi_cases`, by hand | 62.4 / 598 | **38.0 / 509** |
 
 Nearly all of the time to make and free one was in its atomic steps (4 left of 8). These are single-threaded; the first call after a mutation still takes the lock, and concurrent reads through the lane share one atomic counter. Under contention on a single shared handle, the lock path scaled poorly (~20× slower at 8 threads, ~70× at 32 threads on an earlier Xeon measurement), and the lane is unmeasured under multi-thread contention.
+
+## Tasks
+
+[`task.rt`](src/task.rt) is what an async call of any language needs, whether generated glue or a `mir2llvm` trampoline calls it. `start` gives a `Task` for the caller, a `Dispatch` that is owed until the dispatcher returns, and a `Completion` that is owed until the callback does. `cancel` and `finish` race with one compare-exchange each. `shutdown` ends admission and waits for all that is owed. `started` reads one atomic, so a child may call it after `fork`.
+
+| Claim | How we know |
+|---|---|
+| `finish` calls the callback with `(false, value)`, or drops the value and then calls it with `(true, None)` | **Proven**: its `delivered` clause |
+| The runtime counts exactly what is owed, the count never under- or overflows, and the drain is `Done` only once nothing is | **Proven**: each debt has a [`Piece`](src/life.rt) of the runtime's `Life`. `Done` needs the life's name back, which the logic gives only when no piece is out |
+| Each callback runs once, and each debt is paid | **Checked by the compiler**: a `Completion` and a `Piece` are linear, so losing one doesn't compile |
+| A shutdown that waits is woken by the last return, and doesn't return before | **Checked by the compiler** too: only `Done` gives the linear `Drained` that `shutdown` ends with, and whoever makes a waiting drain `Done` gets the linear `Wake`. No theorem says that the notice reaches the listener |
+| `shutdown` ends | **Tested.** It is `#[partial]`, as it waits for what C does. A dispatcher that loses its work, or a callback that calls `shutdown`, has it wait forever |
+| `started` stays true, and the orders of the atomics here are right | **Tested** |
