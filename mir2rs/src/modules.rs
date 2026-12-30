@@ -2,6 +2,7 @@
 
 use crate::emit::Emitter;
 use crate::surface::{Callback, Surface};
+use crate::view::view_name;
 use rattle_ir::surface::Naming;
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
@@ -10,7 +11,7 @@ use std::fmt::Write;
 type Result<T> = std::result::Result<T, String>;
 
 pub use rattle_lower::library::LibraryModules;
-use rattle_lower::library::crate_of;
+use rattle_lower::library::{crate_of, short};
 use rattle_lower::safe::Named;
 
 pub struct Modules<'t> {
@@ -102,11 +103,23 @@ impl<'t> Modules<'t> {
         self.written(|named| callback.rust_with(named))
     }
 
+    /// The public type at this path, or its view, whichever a surface has by this name of the source.
+    fn type_or_view(&self, name: &str, path: &str) -> Result<String> {
+        let own = short(path);
+        if name == own {
+            return self.named(path);
+        }
+        if name == view_name(&own) {
+            return Ok(self.beside(&view_name(self.name(path)?), path));
+        }
+        Err(format!("the source calls {path} `{name}`"))
+    }
+
     /// What this writes with the names of the types, if it has each.
     fn written(&self, write: impl Fn(Naming) -> String) -> Result<String> {
         let missing = Cell::new(None);
-        let text = write(&|_, path| {
-            self.named(path).unwrap_or_else(|error| {
+        let text = write(&|name, path| {
+            self.type_or_view(name, path).unwrap_or_else(|error| {
                 missing.set(Some(error));
                 String::new()
             })

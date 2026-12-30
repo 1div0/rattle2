@@ -478,9 +478,9 @@ fn only_a_given_name_avoids_that_of_a_borrow() {
 
 type Pairs = Vec<(String, String)>;
 
-/// The path and the name of each type of `rattle/boundary`, and its files of Rust, with these names, from the exports that no stand-in is behind.
-fn boundary_with(types: &str) -> (Pairs, Pairs) {
-    let (own, package) = boundary();
+/// The path and the name of each type that these exports of a crate use, and its files of Rust, with these names.
+fn crate_with(own: &Path, types: &str, is_exported: &dyn Fn(&str) -> bool) -> (Pairs, Pairs) {
+    let package = rattle_ir::proof::package(own).expect("its package");
     let folder = tempfile::tempdir().expect("a folder");
     let manifest = std::fs::read_to_string(own.join("snek.toml")).expect("its manifest");
     std::fs::write(
@@ -488,21 +488,15 @@ fn boundary_with(types: &str) -> (Pairs, Pairs) {
         format!("{manifest}\n[rs.types]\n{types}"),
     )
     .expect("a file");
-    std::fs::copy(
-        own.join("stand-ins.axioms"),
-        folder.path().join("stand-ins.axioms"),
-    )
-    .expect("a file");
-    let modules = ["crossing", "direct", "owned", "parcels", "values"];
-    let mut exports: Vec<String> = package
-        .interface
-        .functions
-        .keys()
-        .filter(|it| manifest.contains(&format!("\"{it}\"")) && !it.ends_with("_cases"))
-        .filter(|it| modules.contains(&it.split("::").nth(1).unwrap_or_default()))
+    let axioms = own.join("stand-ins.axioms");
+    if axioms.exists() {
+        std::fs::copy(axioms, folder.path().join("stand-ins.axioms")).expect("a file");
+    }
+    let functions = package.interface.functions.keys();
+    let exports: Vec<String> = functions
+        .filter(|it| manifest.contains(&format!("\"{it}\"")) && is_exported(it))
         .cloned()
         .collect();
-    exports.push("boundary::aliases::asked".into());
     let library = rattle_lower::library::Library::for_testing(
         folder.path(),
         rattle_ir::pkg::UnverifiedPackage::for_testing(package),
@@ -520,13 +514,25 @@ fn boundary_with(types: &str) -> (Pairs, Pairs) {
 /// Every place that names a type of a real crate gets the new name, or rustc would miss the old one, and nothing else changes.
 #[test]
 fn every_place_has_the_name() {
-    let (named, plain) = boundary_with("");
-    assert!(named.len() > 20, "{named:?}");
+    let modules = ["crossing", "direct", "owned", "parcels", "values"];
+    renames(Path::new("../rattle/boundary"), &|it| {
+        // No clock is behind these, whose stand-in needs another crate.
+        let of = it.split("::").nth(1).unwrap_or_default();
+        it == "boundary::aliases::asked" || modules.contains(&of) && !it.ends_with("_cases")
+    });
+    let api = renames(Path::new("../rattle/views"), &|_| true);
+    has(&api, &["pub struct EntryRenamedRef<"]);
+}
+
+#[track_caller]
+fn renames(own: &Path, is_exported: &dyn Fn(&str) -> bool) -> String {
+    let (named, plain) = crate_with(own, "", is_exported);
+    assert!(named.len() > 5, "{named:?}");
     let types: String = named
         .iter()
         .map(|(path, name)| format!("{path:?} = \"{name}Renamed\"\n"))
         .collect();
-    let (renamed, files) = boundary_with(&types);
+    let (renamed, files) = crate_with(own, &types, is_exported);
     assert!(renamed.iter().all(|it| it.1.ends_with("Renamed")));
     for ((name, plain), (_, text)) in plain.iter().zip(&files) {
         let undone = text.replace("Renamed", "");
@@ -537,6 +543,8 @@ fn every_place_has_the_name() {
         assert!(*plain == undone, "{name}: {different:?}");
         assert_eq!(text.contains("Renamed"), name == "api.rs", "{name}");
     }
+    let api = files.iter().find(|it| it.0 == "api.rs");
+    let api = api.expect("the safe functions").1.clone();
     let folder = tempfile::tempdir().expect("a folder");
     for (name, text) in files {
         std::fs::write(folder.path().join(name), text).expect("a file");
@@ -552,6 +560,7 @@ fn every_place_has_the_name() {
         folder.path(),
         &["--extern", "stand_ins=libstand_ins.rmeta", "lib.rs"],
     );
+    api
 }
 
 /// Has rustc check a library in this folder.

@@ -12,7 +12,8 @@
 )]
 
 mod affected;
-pub mod baseline;
+#[cfg(feature = "ffi")]
+mod baseline;
 mod bundle;
 #[cfg(feature = "llvm")]
 mod c;
@@ -25,6 +26,8 @@ mod elsewhere;
 mod external;
 #[cfg(feature = "ffi")]
 mod ffi;
+#[cfg(feature = "ffi")]
+mod ffi_publish;
 mod glue;
 mod heavy;
 #[cfg(feature = "llvm")]

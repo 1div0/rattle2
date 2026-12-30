@@ -15,7 +15,7 @@ Decided 2026-12-29 (AFK orchestrator, PR [`#676`](https://github.com/kixel-ai/sn
 - ✅ Refuse what a write could break, as JavaScript has no read-only TypedArray: `withView()` opens only a `Vec<T>` or `&mut [T]` of fixed-width integers or `MaybeNan` floats that no live handle borrows. Shared `&[T]` and plain `f32`/`f64` lists use the explicit `copyOut` (rejected: passing a hidden copy for those lists; keeping zero-copy for all and documenting it as read-only).
 
 Verified baseline, with PR `#676`:
-- Rust (`mir2rs`) already transfers `exact` numeric `Vec<T>` in O(1) via `rt::vec_from` ([`mir2rs/src/surface.rs`](/mir2rs/src/surface.rs#L127), [`mir2rs-rt/src/rt.rs`](/mir2rs-rt/src/rt.rs#L987)), and [`/quest/m9/mir2rs-borrowed-value-views.md`](/quest/m9/mir2rs-borrowed-value-views.md) adds `TRef<'a>` `&[T]` views in Rust; C/C++/Go/Python/Kotlin/Swift already support bulk numeric slices.
+- Rust (`mir2rs`) already transfers `exact` numeric `Vec<T>` in O(1) via `rt::vec_from` ([`mir2rs/src/surface.rs`](/mir2rs/src/surface.rs#L127), [`mir2rs-rt/src/rt.rs`](/mir2rs-rt/src/rt.rs#L987)), and its [borrowed views](/docs/mir2rs.md#borrowed-views) (`TRef<'a>`) lend `&[T]` in Rust; C/C++/Go/Python/Kotlin/Swift already support bulk numeric slices.
 - [`mir2llvm/web.mjs`](/mir2llvm/web.mjs) special-cases only `isBytes(element)` (`u8`) in `copyIn` and `copyOut`, while every other numeric list loops per element into a JS `Array`. Its `withView` already gives all ten TypedArrays, checks alignment, blocks re-entrant calls, rejects thenables, and refuses by name `String`/`&str`, shared `&[T]`, plain `f32`/`f64`, `usize`/`isize`, 128 bits, and lists with a live borrower. `Api.withView` in [`mir2llvm/src/web/typescript.rs`](/mir2llvm/src/web/typescript.rs) has the matching declaration, and [`mir2llvm/tests/web/binding.mjs`](/mir2llvm/tests/web/binding.mjs) (`views`) tests both sides.
 - TypeScript names tell `MaybeNan<f32>` and `f32` apart, so a web package can have a list of each. A native package still can't: [`snek-ffi/src/collect.rs`](/snek-ffi/src/collect.rs) gives both elements the same key, and [`snek-ffi/src/abi.rs`](/snek-ffi/src/abi.rs) refuses the two `Vec_f32` objects by name. The same goes for `f64`.
 - [`snek-ts/src/lib.rs`](/snek-ts/src/lib.rs#L27-L46) currently collapses `f32`/`f64`/`MaybeNan<f32>`/`MaybeNan<f64>` into `Type::Number` and `usize`/`isize` into `Type::Integer(64, signed)`, and hardcodes `Uint8Array` only for `Type::Integer(8, false)` at [`snek-ts/src/lib.rs`](/snek-ts/src/lib.rs#L437-L444).
@@ -72,5 +72,5 @@ Implementation steps:
 
 ## Related
 
-- [Layout-match mir2rs enums and emit TRef<'a> views for Value structs](/quest/m9/mir2rs-borrowed-value-views.md) - complementary zero-copy `&[T]` view ergonomics in Rust
+- [Borrowed views in mir2rs](/docs/mir2rs.md#borrowed-views) - complementary zero-copy `&[T]` view ergonomics in Rust
 - [Spike direct mir2llvm FFI trampolines over pre-proved ffi_runtime](/docs/direct-mir2llvm-ffi-spike.md) - settles FFI glue architecture before adding native N-API `napi_create_typedarray` in `.rt` glue
