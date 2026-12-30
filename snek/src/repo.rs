@@ -161,7 +161,8 @@ impl Repo {
         })
     }
 
-    fn any_above(start: &Path) -> Result<Option<Self>> {
+    /// That for this folder.
+    pub fn any_above(start: &Path) -> Result<Option<Self>> {
         let has = |it: &Path| fs::symlink_metadata(it.join("snek.toml")).is_ok();
         if start.ancestors().any(has) {
             Self::above(start).map(Some)

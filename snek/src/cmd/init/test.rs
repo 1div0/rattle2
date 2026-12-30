@@ -191,3 +191,72 @@ fn it_says_what_to_run() {
     let there = next_steps(Path::new("a/b"), &made, false);
     assert!(there.contains("cd a/b ") && there.contains("can't prove on this host"));
 }
+
+#[test]
+fn a_place_where_the_crate_could_not_be_used_is_refused() {
+    let folder = TempDir::new().unwrap();
+    let outer = folder.path().join("outer");
+    let mut asked = words(outer.clone());
+    asked.name = Some("demo".to_owned());
+    init(&asked).unwrap();
+    asked.dir = outer.join("rattle/other");
+    let refused = init(&asked).unwrap_err().to_string();
+    assert!(refused.contains("each snek.toml is a crate's"), "{refused}");
+    assert!(!asked.dir.exists());
+    assert_eq!(
+        Repo::at(outer.clone())
+            .unwrap()
+            .manifest()
+            .unwrap()
+            .crates()
+            .count(),
+        2
+    );
+    // Beside the crates it is a repository of its own.
+    asked.dir = outer.join("examples");
+    init(&asked).unwrap();
+
+    let home = folder.path().join("home");
+    fs::create_dir(&home).unwrap();
+    git(&home, &["init", "-q"]);
+    fs::write(home.join(".gitignore"), "*\n").unwrap();
+    asked.dir = home.join("demo");
+    let refused = init(&asked).unwrap_err().to_string();
+    assert!(
+        refused.contains("ignores rattle/demo/snek.toml"),
+        "{refused}"
+    );
+    assert!(!asked.dir.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_gets_a_line_stays_the_same_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let folder = TempDir::new().unwrap();
+    let shared = folder.path().join("shared");
+    fs::write(&shared, "target\n").unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o640)).unwrap();
+    let asked = words(folder.path().join("a"));
+    fs::create_dir(&asked.dir).unwrap();
+    symlink(&shared, asked.dir.join(".gitignore")).unwrap();
+    init(&asked).unwrap();
+    assert!(asked.dir.join(".gitignore").is_symlink());
+    assert_eq!(fs::read_to_string(&shared).unwrap(), "target\n.tmp/\n");
+    assert_eq!(
+        shared.metadata().unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+}
+
+#[test]
+fn a_path_is_one_word() {
+    for (path, word) in [
+        ("a/b-c.d", "a/b-c.d"),
+        ("My Codec", "'My Codec'"),
+        ("$HOME", "'$HOME'"),
+        ("it's", "'it'\\''s'"),
+    ] {
+        assert_eq!(quoted(path), word);
+    }
+}

@@ -197,7 +197,7 @@ fn init(words: &Init) -> Result<Made> {
     }
     for (path, text) in [(".gitignore", ignored), (".gitattributes", attributes)] {
         if let Some(text) = text {
-            write(&words.dir.join(path), &text)?;
+            append(&words.dir.join(path), &text)?;
         }
     }
     // Last, so that a run that failed before this leaves no repository of `snek`'s.
@@ -207,7 +207,23 @@ fn init(words: &Init) -> Result<Made> {
 
 /// The `repository`, and whether Git has a work tree here already.
 fn settle(words: &Init, name: &str) -> Result<(String, bool)> {
+    let folder = fs::canonicalize(&words.dir)?;
+    let above = folder.parent().map(Repo::any_above).transpose()?.flatten();
+    if let Some(above) = above {
+        ensure!(
+            !folder.starts_with(above.root.join(&above.crates_dir)),
+            "{} is in the folder with the crates of {}, where each snek.toml is a crate's",
+            words.dir.display(),
+            above.root.display()
+        );
+    }
     let is_in_git = is_in_git(&words.dir)?;
+    let own = format!("{}/{name}/snek.toml", crates_dir());
+    ensure!(
+        !is_in_git || !is_ignored(&words.dir, &own)?,
+        "the Git repository around {} ignores {own}, so `snek` wouldn't see the crate",
+        words.dir.display()
+    );
     let repository = match &words.repository {
         Some(it) => it.clone(),
         None => is_in_git
@@ -265,9 +281,9 @@ fn is_free(path: &Path) -> Result<bool> {
     Ok(found.is_file() && found.len() == 0)
 }
 
-/// The file's bytes with this line after them, or nothing if one of its lines is the same.
-fn with_line(path: &Path, line: &str, is_same: impl Fn(&str) -> bool) -> Result<Option<Vec<u8>>> {
-    let mut bytes = match fs::read(path) {
+/// What to add to the file for it to have this line, or nothing if one of its lines is the same.
+fn with_line(path: &Path, line: &str, is_same: impl Fn(&str) -> bool) -> Result<Option<String>> {
+    let bytes = match fs::read(path) {
         Ok(it) => it,
         Err(it) if it.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(it) => return Err(it).with_context(|| format!("can't read {}", path.display())),
@@ -278,12 +294,21 @@ fn with_line(path: &Path, line: &str, is_same: impl Fn(&str) -> bool) -> Result<
     {
         return Ok(None);
     }
-    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-        bytes.push(b'\n');
-    }
-    bytes.extend(line.bytes());
-    bytes.push(b'\n');
-    Ok(Some(bytes))
+    let is_open = !bytes.is_empty() && !bytes.ends_with(b"\n");
+    let before = if is_open { "\n" } else { "" };
+    Ok(Some(format!("{before}{line}\n")))
+}
+
+/// Adds this to the end of a file, which stays the same one, with its mode and behind any link to it.
+fn append(path: &Path, text: &str) -> Result<()> {
+    let failed = || format!("can't write {}", path.display());
+    let mut options = fs::OpenOptions::new();
+    let mut file = options
+        .append(true)
+        .create(true)
+        .open(path)
+        .with_context(failed)?;
+    file.write_all(text.as_bytes()).with_context(failed)
 }
 
 /// Whether this folder is in a work tree of Git's. If Git can't tell, such as in one of another user, that is an error.
@@ -306,6 +331,23 @@ fn is_in_git(folder: &Path) -> Result<bool> {
         said.trim()
     );
     Ok(false)
+}
+
+/// Whether Git ignores this path in the folder, which needn't be there.
+fn is_ignored(folder: &Path, path: &str) -> Result<bool> {
+    let done = toolchain::git()
+        .arg("-C")
+        .arg(folder)
+        .args(["check-ignore", "-q", "--", path])
+        .output()?;
+    match done.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => bail!(
+            "Git can't tell whether it ignores {path}: {}",
+            String::from_utf8_lossy(&done.stderr).trim()
+        ),
+    }
 }
 
 /// The owner and name of the `origin` here, if it has one that names both.
@@ -341,6 +383,16 @@ fn repository_of(url: &str) -> Option<String> {
     Some(path.to_owned())
 }
 
+/// A path as a word for a shell.
+fn quoted(path: &str) -> String {
+    let is_plain = |it: char| it.is_alphanumeric() || "/\\:._-".contains(it);
+    if path.chars().all(is_plain) && !path.starts_with('-') && !(cfg!(unix) && path.contains('\\'))
+    {
+        return path.to_owned();
+    }
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
 /// What to run now.
 fn next_steps(folder: &Path, made: &Made, can_prove: bool) -> String {
     let Made { name, repository } = made;
@@ -349,7 +401,7 @@ fn next_steps(folder: &Path, made: &Made, can_prove: bool) -> String {
         folder.join(crates_dir()).join(name).display()
     );
     let mut steps = Vec::new();
-    let to = format!("cd {}", folder.display());
+    let to = format!("cd {}", quoted(&folder.display().to_string()));
     if folder != Path::new(".") {
         steps.push((to, "go there"));
     }
