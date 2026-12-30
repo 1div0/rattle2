@@ -73,18 +73,19 @@ pub struct Counts {
     pub shadow: usize,
 }
 
-/// Reads the manifest of a crate. It has no section if it exports nothing.
+/// Reads the manifest of a crate, which refuses any key that it doesn't know. It has no section if it exports nothing.
 fn section(path: &str, text: &str) -> Result<Option<Section>> {
-    let manifest: toml::Table = text.parse().map_err(|it| format!("{path}: {it}"))?;
-    let all = [("rs", Section::Rs), ("c", Section::C), ("js", Section::Js)];
-    let mut own = all.iter().filter(|it| manifest.contains_key(it.0));
-    let first = own.next().map(|it| it.1);
-    match own.next() {
+    let manifest: snek_manifest::Entry =
+        toml::from_str(text).map_err(|it| format!("{path}: {it}"))?;
+    match (manifest.rs, manifest.c, manifest.js) {
+        (None, None, None) => Ok(None),
+        (Some(_), None, None) => Ok(Some(Section::Rs)),
+        (None, Some(_), None) => Ok(Some(Section::C)),
+        (None, None, Some(_)) => Ok(Some(Section::Js)),
         // `Subject` reads one of them, and would leave out the other's exports without a word.
-        Some(_) => Err(format!(
+        _ => Err(format!(
             "{path}: the gate only checks one of [rs], [c] and [js]"
         )),
-        None => Ok(first),
     }
 }
 

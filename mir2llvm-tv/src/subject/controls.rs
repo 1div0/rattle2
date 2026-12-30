@@ -471,7 +471,8 @@ fn catches_wrong_c_callbacks() {
 #[test]
 fn a_callback_needs_a_binding_that_has_one() {
     let (subject, module) = glue("lent_c");
-    let mut binding = subject.binding.clone().unwrap();
+    // A checked binding can't change, so this is a copy that nobody checked.
+    let mut binding = Binding::clone(subject.binding.as_ref().unwrap());
     binding.imports.retain(|_, it| it != llvm::CALLED);
     let interface = subject.interface.as_ref().unwrap();
     let error = walk_c(&subject.program, &module, interface, &binding).unwrap_err();

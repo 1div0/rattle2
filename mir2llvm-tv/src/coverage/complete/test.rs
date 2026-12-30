@@ -95,7 +95,11 @@ fn an_entry_has_to_check_what_the_crate_has() {
 fn a_manifest_has_one_section() {
     assert_eq!(section("a", "deps = []"), Ok(None));
     assert_eq!(section("a", "[js]\n[js.exports]"), Ok(Some(Section::Js)));
-    assert!(section("a", "[rs]\n[c]").is_err());
+    let two = section("a", "[rs]\nexports = []\n[c.exports]").unwrap_err();
+    assert!(two.contains("only checks one"), "{two}");
+    // A misspelled section isn't a crate without exports.
+    let unknown = section("a", "[cc.exports]").unwrap_err();
+    assert!(unknown.contains("unknown field `cc`"), "{unknown}");
     assert!(section("a", "[rs").is_err());
 }
 
