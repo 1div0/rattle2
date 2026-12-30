@@ -56,7 +56,7 @@ Edit the rows between `<!-- proven -->` marks in the [source pages](../README.md
 | `shutdown` returns once all did, and `started` stays true and takes no lock | **Tested** from C and C++, [in detail](../rattle/ffi_runtime/README.md#tasks) |
 | `ffi_cases`, a small library over it, does what its contracts say | **Proven** by Rattle, about its MIR |
 | A C program gets the right answers of it, and each value is dropped once | **Tested**, [in detail](../rattle/ffi_runtime/README.md#who-may-use-a-handle) |
-| The generated C and C++ async declarations, their mir2llvm lowering, and dispatcher, cancellation, teardown and sanitizer behavior | **Tested only** by the binding and sanitizer suites. They are outside Rattle's proof |
+| The generated C, C++ and Python async declarations, their mir2llvm lowering, and dispatcher, cancellation, teardown, fork and sanitizer behavior | **Tested only** by the binding and sanitizer suites. They are outside Rattle's proof |
 | [`flate`](../rattle/flate/README.md#deflate), a DEFLATE codec for the frames of a group, reads back every frame that it wrote, refuses what isn't DEFLATE, and keeps at most 64 KiB of a group | **Proven** by Rattle, about its MIR, [in detail](../rattle/flate/README.md#deflate) |
 | `flate` and `zlib-rs` read what the other writes, and refuse the same frames but for one kind | **Tested**, [in detail](../rattle/flate/README.md#deflate) |
 | [`hls`](../rattle/hls/README.md#locks), the locks of moq-hls's fanout, can't deadlock, whatever the schedule | **Proven** by Rattle, about its MIR, [in detail](../rattle/hls/README.md#locks) |

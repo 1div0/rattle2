@@ -93,6 +93,7 @@ just third-party-tests          # run the third-party programs' own test suites 
 just snek-ffi-c [NAME...]       # test C, C++, Go, and Swift bindings (`boundary`, `moq_wire`, `slab`, `go`, `swift`, ...)
 just snek-ffi-libraries [NAME]  # test multi-crate libraries (`moq`, `sessions`)
 just snek-ffi-python [NAME...]  # test generated CPython abi3/abi3t extensions
+just snek-ffi-python-tsan [NAME...] # race their asynchronous calls under ThreadSanitizer
 just snek-ffi-kotlin [NAME...]  # test direct JNI bindings on HotSpot
 just snek-ffi-kotlin-android    # run JNI tests on Android API 36 emulator with KVM
 just snek-ffi-javascript [PART] # test Node, Bun, and Deno bindings (`replay`, `misuse`, `kept`, `consumer`)
