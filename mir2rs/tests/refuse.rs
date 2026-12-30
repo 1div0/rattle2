@@ -1989,9 +1989,13 @@ fn a_manifest_with_a_key_of_another_name() {
     let text = std::fs::read_to_string(source.join("snek.toml")).expect("a manifest");
     for key in ["avx2_roots = []", "stand_ins = {}"] {
         let folder = tempfile::tempdir().expect("a folder");
-        std::fs::create_dir(folder.path().join("mir")).expect("a folder");
-        let hash = "mir/rpkg.sha256";
-        std::fs::copy(source.join(hash), folder.path().join(hash)).expect("a hash");
+        let mir = folder.path().join("mir");
+        std::fs::create_dir(&mir).expect("a folder");
+        // All of it, or the check that one proof wrote them refuses the crate first.
+        for file in std::fs::read_dir(source.join("mir")).expect("the MIR") {
+            let file = file.expect("a file");
+            std::fs::copy(file.path(), mir.join(file.file_name())).expect("a file");
+        }
         let text = text.replace("[rs]\n", &format!("[rs]\n{key}\n"));
         std::fs::write(folder.path().join("snek.toml"), text).expect("a manifest");
         let out = folder.path().join("out");
