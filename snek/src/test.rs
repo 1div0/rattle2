@@ -4,6 +4,8 @@ use super::*;
 fn raw_output_keeps_success_notes() {
     let outcome = Outcome {
         ok: true,
+        runner_warning: None,
+        foreign_image_unchecked: false,
         dependencies: checked::Dependencies::default(),
         is_narrow: false,
         ran: Vec::new(),
@@ -140,16 +142,13 @@ fn a_hosted_proof_without_a_verdict_records_the_program_and_retires_its_outputs(
     Ok(())
 }
 
-/// The image that a verdict is about can't be made there, and whoever names the crate has to hear that as well.
+/// A host that can only look, for a repository with these files beside its `snek.toml`.
 #[cfg(feature = "llvm")]
-#[test]
-fn a_hosted_proof_of_named_foreign_code_says_what_it_leaves_unchecked() -> Result<()> {
-    let folder = tempfile::tempdir()?;
-    let (root, caches) = (folder.path().join("repo"), folder.path().join("caches"));
-    for (path, text) in [
-        (
-            "snek.toml",
-            r#"
+fn host_of(folder: &Path, more: &[(&str, &str)]) -> Result<Host> {
+    let (root, caches) = (folder.join("repo"), folder.join("caches"));
+    let own = (
+        "snek.toml",
+        r#"
 targets = ["host"]
 repository = "o/r"
 upstream = {}
@@ -157,24 +156,8 @@ upstream = {}
 commit = "0000000000000000000000000000000000000000"
 hosts = {}
 "#,
-        ),
-        ("rattle/plain/snek.toml", ""),
-        ("rattle/plain/src/main.rt", "fn main() {}"),
-        (
-            "rattle/calls/snek.toml",
-            r#"
-[foreign]
-image = "image.sh"
-sources = ["native.c"]
-axioms = "calls.axioms"
-stack = 4096
-"#,
-        ),
-        ("rattle/calls/src/main.rt", "fn main() {}"),
-        ("rattle/calls/calls.axioms", ""),
-        ("image.sh", ""),
-        ("native.c", ""),
-    ] {
+    );
+    for (path, text) in more.iter().copied().chain([own]) {
         let path = root.join(path);
         fs::create_dir_all(path.parent().context("it is in a folder")?)?;
         fs::write(path, text)?;
@@ -189,6 +172,7 @@ stack = 4096
         commit: "0".repeat(40),
         compiler: snek::Digest::of(b"compiler"),
         stdlib_hash: "0".repeat(64),
+        manifest: Some(snek::Digest::of(b"")),
         mir_url: None,
         stdlib: caches.join("stdlib"),
         checkout: caches.join("src"),
@@ -198,7 +182,7 @@ stack = 4096
     fs::create_dir_all(&pins.checkout)?;
     let store = Store::open(&caches.join("snek"), SystemTime::now())?;
     let sandbox = Sandbox::new(&caches, &pins, &store)?;
-    let host = Host {
+    Ok(Host {
         manifest: repo.manifest()?,
         externals: Externals::default(),
         mirs: Mirs::new(&caches.join("snek"), mir::Kind::Mir),
@@ -221,22 +205,59 @@ stack = 4096
         budget: drive::BUDGET,
         sandbox,
         hosted: Some(hosted_llvm::Builder::of_arm64(caches.join("hosted"))),
-    };
+    })
+}
+
+/// The image that a verdict is about can't be made there, and whoever names the crate has to hear that as well.
+#[cfg(feature = "llvm")]
+#[test]
+fn a_hosted_proof_of_named_foreign_code_says_what_it_leaves_unchecked() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let host = host_of(
+        folder.path(),
+        &[
+            ("rattle/plain/snek.toml", ""),
+            ("rattle/plain/src/main.rt", "fn main() {}"),
+            (
+                "rattle/calls/snek.toml",
+                r#"
+[foreign]
+image = "image.sh"
+sources = ["native.c"]
+axioms = "calls.axioms"
+stack = 4096
+"#,
+            ),
+            ("rattle/calls/src/main.rt", "fn main() {}"),
+            ("rattle/calls/calls.axioms", ""),
+            ("image.sh", ""),
+            ("native.c", ""),
+        ],
+    )?;
     let mode = Mode::Prove { executable: None };
-    let noted = |chains: &[Chain]| -> Result<Vec<String>> {
+    let run = |chains: &[Chain]| {
         // No step can run, as what a run says of its crates doesn't need one.
-        let (outcome, _) = host.run(
+        host.run(
             chains,
             &mode,
             Policy::OnlyLook,
             Answers::Skip,
             O3Options::default(),
-        )?;
+        )
+    };
+    let noted = |chains: &[Chain]| -> Result<Vec<String>> {
+        let (outcome, folders) = run(chains)?;
+        let shown: serde_json::Value = serde_json::from_str(&json(&outcome)?)?;
+        let is_partial = shown["foreign_image_unchecked"] == true;
+        let warns = outcome.text(&folders).contains("WARNING: [foreign] images");
+        assert_eq!(is_partial, warns);
         let notes = outcome.notes.into_iter();
-        Ok(notes
+        let steps: Vec<_> = notes
             .filter(|it| it.text.starts_with("its axioms aren't checked here"))
             .map(|it| it.step)
-            .collect())
+            .collect();
+        assert_eq!(is_partial, !steps.is_empty());
+        Ok(steps)
     };
     let named = |name: &str| {
         host.crates()
@@ -246,8 +267,119 @@ stack = 4096
     assert_eq!(named("calls")?, ["calls"]);
     assert!(named("plain")?.is_empty());
     // A run of all says it once.
-    let (all, left_out) = host.without_images(host.all()?)?;
-    assert!(left_out.is_empty());
+    let all = host.all()?;
     assert_eq!(noted(&all)?, ["calls"]);
+
+    // Only a real declaration needs an image, and a run of all may not leave such a program out.
+    let main = host.repo.root.join("rattle/plain/src/main.rt");
+    fs::write(&main, "// no extern \"C\"\nfn is_extern() {}\nfn main() {}")?;
+    assert_eq!(noted(&all)?, ["calls"]);
+    fs::write(&main, "unsafe extern \"C\" { fn far(); }\nfn main() {}")?;
+    let refused = run(&all).err().context("it was left out")?;
+    assert!(refused.is::<Undeclared>(), "{refused}");
+    let refused = refused.to_string();
+    assert!(
+        refused.contains("plain calls foreign code in rattle/plain/src/main.rt"),
+        "{refused}"
+    );
     Ok(())
+}
+
+/// Plain `snek prove` compares what a translation takes as given with the package that it prints, as `--write` and `--check` do.
+#[cfg(feature = "llvm")]
+#[test]
+fn contracts_that_no_file_has_are_refused() -> Result<()> {
+    let c = "[c]\nexports = { \"c::f\" = \"f\" }\nimports = { \"raw::g\" = \"g\" }";
+    let rs =
+        "deps = [\"model\"]\n[rs]\nexports = [\"r::f\"]\nstand-ins = { model = \"ours::model\" }";
+    let folder = tempfile::tempdir()?;
+    let host = host_of(
+        folder.path(),
+        &[
+            ("rattle/model/snek.toml", "model-only = true"),
+            ("rattle/plain/snek.toml", "[rs]\nexports = [\"plain::f\"]"),
+            ("rattle/c/snek.toml", c),
+            ("rattle/r/snek.toml", rs),
+            (
+                "rattle/reaches/snek.toml",
+                "deps = [\"model\"]\n[rs]\nexports = [\"reaches::f\"]",
+            ),
+            (
+                "rattle/web/snek.toml",
+                "deps = [\"model\"]\n[js]\nexports = { \"web::f\" = \"f\" }",
+            ),
+        ],
+    )?;
+    assert!(!host.has_contracts("plain"));
+    let package = |name: &str, called: &str, more: &str| {
+        let interface = format!("public_fn {name}::f {{\nresult \"u32\"\n}}\n{more}");
+        let mir = format!(
+            "fn {name}::f() -> u32 {{ let _0: u32 _0 = call {called}() return _0 }}
+            fn {called}() -> u32 {{ return 0:u32 }}"
+        );
+        rattle_fixtures::package(name, &interface, &mir).map_err(|it| anyhow::anyhow!(it))
+    };
+    let refused = |name: &str, package: Package, why: &str| {
+        assert!(host.has_contracts(name), "{name}");
+        let error = host.check_contracts(name, package).expect_err(why);
+        assert!(error.to_string().contains(why), "{error}");
+        error.to_string()
+    };
+    let imports = "public_import raw::g {\nresult \"u32\"\nsource fn g() -> u32;\n}\n";
+    let own = || package("c", "\"raw::extern-g\"", imports);
+    let error = refused(
+        "c",
+        own()?,
+        "imports.axioms: the proof takes other contracts",
+    );
+    // With what belongs there and a reason, it passes.
+    let (_, text) = error.split_once("These are all:\n").context("the axioms")?;
+    let text = text.replace("`g`\n", "`g`\n    // Why: it is a test.\n");
+    let file = host.repo.folder("c").join("imports.axioms");
+    fs::write(&file, text)?;
+    host.check_contracts("c", own()?)?;
+    fs::write(&file, "")?;
+    refused(
+        "c",
+        own()?,
+        "imports.axioms: the proof takes other contracts",
+    );
+
+    let declared = "declared model::g {\nsource pub fn g() -> u32\n}\n";
+    let why = "stand-ins.axioms: the proof takes other contracts";
+    refused("r", package("r", "model::g", declared)?, why);
+    for name in ["reaches", "web"] {
+        refused(
+            name,
+            package(name, "model::g", declared)?,
+            "`model` is `model-only`",
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unproven_runner_shares_no_receipts_and_publishes_nothing() {
+    let cache = Path::new("cache");
+    let rust = Selection {
+        unsafe_rust_runner: true,
+        runner: None,
+    };
+    let named = Selection {
+        unsafe_rust_runner: false,
+        runner: Some("runner".into()),
+    };
+    let root = |it: &Selection, native, publish| it.root(cache, native, publish).ok();
+    let own = |name: &str| Some(cache.join(name));
+    assert_eq!(root(&rust, true, false), own("unsafe-rust-runner"));
+    assert_eq!(root(&rust, true, true), None);
+    assert!(rust.unverified(true).is_some());
+    assert_eq!(root(&named, true, false), own("custom-runner"));
+    // `setup::find` then compares its digest with that of the installed one.
+    assert_eq!(root(&named, true, true), Some(cache.to_owned()));
+    // Elsewhere the Rust decides anyway.
+    for it in [&rust, &named, &Selection::default()] {
+        assert_eq!(root(it, false, true), Some(cache.to_owned()));
+        assert!(it.unverified(false).is_none());
+    }
 }

@@ -1,7 +1,7 @@
 //! That each construct with no translation is refused, by name.
 
 fn translated(mir: &str, entry: &str) -> Result<String, String> {
-    mir2rs::translate(&rattle_ir::parse::parse(mir)?, &[entry.to_string()])
+    mir2rs::translate_for_testing(&rattle_ir::parse::parse(mir)?, &[entry.to_string()])
 }
 
 /// Puts a statement in a function with a few locals, and translates it.
@@ -196,6 +196,15 @@ fn export(interface: &str, mir: &str, extra: &str) -> Result<String, String> {
     Ok(text)
 }
 
+/// What `real::d` keeps of [`DECLARED`].
+const AXIOMS: &str = "the translation to Rust holds only if the module in the place of each crate keeps these contracts and none of these functions unwinds, and nothing here is proven of Rust
+
+axiom d::g, of `::real::d::g`
+    // Why: nothing runs it.
+    pub fn g()
+";
+const DECLARED: &str = "declared d::g {\nsource pub fn g()\n}\n";
+
 fn export_all(
     interface: &str,
     mir: &str,
@@ -206,8 +215,18 @@ fn export_all(
         std::fs::write(folder.path().join(name), text).expect("a file");
     };
     write("snek.toml", &format!("[rs]\nexports = [\"c::f\"]\n{extra}"));
+    if extra.contains("stand-ins") {
+        write("stand-ins.axioms", AXIOMS);
+    }
     let package = rattle_fixtures::package("c", interface, mir)?;
-    mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, None)
+    mir2rs::files(
+        &rattle_lower::library::Library::for_testing(
+            folder.path(),
+            rattle_ir::pkg::UnverifiedPackage::for_testing(package),
+            None,
+        )?,
+        mir2rs::Goal::Speed,
+    )
 }
 
 /// Each thread of Rattle's walks this list as it ends, and so does a whole program. Rust's threads don't know of it.
@@ -226,9 +245,8 @@ fn a_thread_local_that_is_dropped() {
     }
     let error = export(&interface, &dropped, "").expect_err("it is never dropped");
     assert!(error.contains("a thread local with a drop"), "{error}");
-    if let Err(error) = translated(&dropped, "c::f") {
-        panic!("{error}");
-    }
+    let error = translated(&dropped, "c::f").expect_err("nor in a module for tests");
+    assert!(error.contains("a thread local with a drop"), "{error}");
 }
 
 const IDENTITY: &str = "fn c::f(_0: u32) -> u32 { return _0 }";
@@ -1031,7 +1049,15 @@ fn real_types_that_safe_rust_cannot_have() {
         let function = one.functions.into_values().next().expect("a function");
         let export = "boundary::f".to_string();
         package.interface.functions.insert(export.clone(), function);
-        let error = mir2rs::generate(folder, package, mir2rs::Goal::Speed, Some(&[export]));
+        let error = mir2rs::files(
+            &rattle_lower::library::Library::for_testing(
+                folder,
+                rattle_ir::pkg::UnverifiedPackage::for_testing(package),
+                Some(&[export]),
+            )
+            .expect("valid test library"),
+            mir2rs::Goal::Speed,
+        );
         let error = error.expect_err(message);
         assert!(error.contains(message), "{error}");
     };
@@ -1377,7 +1403,26 @@ fn other_crates() {
         fn d::g(_0: u32) -> u32 { return _0 }";
     let plain = function("parameter x \"u32\"\nresult \"u32\"");
     cannot_export(&plain, mir, "the crate d, which has no interface here");
-    assert!(export(&plain, mir, "[rs.stand-ins]\nd = \"real::d\"").is_ok());
+    let declared = format!("{plain}{DECLARED}");
+    let stands = "[rs.stand-ins]\nd = \"real::d\"";
+    let api = export(&declared, mir, stands).expect("a stand-in");
+    assert!(api.contains(
+        "// conditional (stand-ins.axioms): `::real::d` runs in the place of the crate `d`"
+    ));
+    assert!(api.contains("whatever the arguments. This Rust is conditional (stand-ins.axioms)."));
+    // Another contract than the one that someone read.
+    let changed = declared.replace("fn g()", "fn g()\nsource     ensures { result ≡ 1 }");
+    let error = export(&changed, mir, stands).expect_err("another contract");
+    assert!(error.contains("other contracts as given"), "{error}");
+    for (entry, why) in [
+        ("core = \"real::d\"", "nothing can stand in for `core`"),
+        ("c = \"real::d\"", "nothing can stand in for `c`"),
+        ("d = \"real::d(); x\"", "isn't the path of a module"),
+        ("d = \"real::d\"\ne = \"real::e\"", "calls `e`"),
+    ] {
+        let error = export(&declared, mir, &format!("[rs.stand-ins]\n{entry}")).expect_err(why);
+        assert!(error.contains(why), "{error}");
+    }
     // One that was proven with it says so, and for which targets.
     assert!(export(&format!("{plain}crate d\n"), mir, "").is_ok());
 
@@ -1398,7 +1443,7 @@ fn other_crates() {
              type core::result::Result<t0, t1> {{ variant(t0) variant(t1) }}
              type d::Error {{ variant() variant(u8) }} type c::T {{ variant(u32) }} {VEC}"
         );
-        let interface = format!("{plain}public_type c::T {{\nderive \"Copy\"\n}}\n");
+        let interface = format!("{declared}public_type c::T {{\nderive \"Copy\"\n}}\n");
         export_all(&interface, &mir, "[rs.stand-ins]\nd = \"real::d\"")
     };
     let files = with("t5", "t11").expect("a buffer and a status");
@@ -1879,7 +1924,9 @@ fn recorded_layout_requirements_block_32_bits() {
     let guard = |flags: &[&str]| {
         let mut package = rattle_fixtures::package("c", &interface, IDENTITY).expect("a package");
         package.interface.needs_64bit = flags.iter().map(|it| it.to_string()).collect();
-        let files = mir2rs::generate(folder.path(), package, mir2rs::Goal::Speed, None);
+        let package = rattle_ir::pkg::UnverifiedPackage::for_testing(package);
+        let library = rattle_lower::library::Library::for_testing(folder.path(), package, None);
+        let files = mir2rs::files(&library.expect("a library"), mir2rs::Goal::Speed);
         let files = files.expect("Rust for 64 bits");
         files.map(|(_, text)| text).join("\n")
     };
@@ -2142,4 +2189,27 @@ fn the_tag_of_an_enum() {
         ),
         None
     );
+}
+
+/// What a package's build script reads refuses a key that nothing knows, as `snek` does.
+#[test]
+fn a_manifest_with_a_key_of_another_name() {
+    let source = std::path::Path::new("../rattle/slab");
+    let text = std::fs::read_to_string(source.join("snek.toml")).expect("a manifest");
+    for key in ["avx2_roots = []", "stand_ins = {}"] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mir = folder.path().join("mir");
+        std::fs::create_dir(&mir).expect("a folder");
+        // All of it, or the check that one proof wrote them refuses the crate first.
+        for file in std::fs::read_dir(source.join("mir")).expect("the MIR") {
+            let file = file.expect("a file");
+            std::fs::copy(file.path(), mir.join(file.file_name())).expect("a file");
+        }
+        let text = text.replace("[rs]\n", &format!("[rs]\n{key}\n"));
+        std::fs::write(folder.path().join("snek.toml"), text).expect("a manifest");
+        let out = folder.path().join("out");
+        let error = mir2rs::write(folder.path(), &out, mir2rs::Goal::Speed, None);
+        let error = error.expect_err(key);
+        assert!(error.contains("unknown field"), "{error}");
+    }
 }

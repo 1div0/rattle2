@@ -88,6 +88,11 @@ pub fn bootstrap(to: &Path) -> Result<()> {
     for (file, bytes) in bootstrap_files() {
         put(&to.join(file), bytes)?;
     }
+    // The root's file names these, which have to be there and hold nothing for the bootstrap.
+    let root: snek_manifest::Root = toml::from_str(text("snek.toml")?)?;
+    for skipped in &root.skipped {
+        std::fs::create_dir_all(to.join(&root.crates_dir).join(skipped))?;
+    }
     Ok(())
 }
 
@@ -95,14 +100,6 @@ pub fn bootstrap(to: &Path) -> Result<()> {
 pub fn text(path: &str) -> Result<&'static str> {
     let bytes = at(path).first().context("snek has no such file")?.1;
     Ok(str::from_utf8(bytes)?)
-}
-
-/// The exact file at this path in the repository that `snek` bundles.
-#[cfg(feature = "llvm")]
-pub fn file(path: &str) -> Option<&'static [u8]> {
-    FILES
-        .iter()
-        .find_map(|(name, bytes)| (*name == path).then_some(*bytes))
 }
 
 /// The files of the crate in this folder, by their paths there, if `snek` brings it.

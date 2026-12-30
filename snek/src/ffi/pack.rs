@@ -71,6 +71,27 @@ pub(super) fn run(request: Request) -> Result<()> {
     let commit = git(&repo.root, ["rev-parse", "HEAD"])?;
     let manifest = repo.manifest()?;
     let (folder, is_several) = place(&repo, &manifest, program)?;
+    let names = if is_several {
+        let text = fs::read_to_string(folder.join(snek_ffi::MANIFEST))?;
+        #[derive(serde::Deserialize)]
+        struct Library {
+            crates: Vec<CrateName>,
+        }
+        #[derive(serde::Deserialize)]
+        struct CrateName {
+            #[serde(rename = "crate")]
+            name: String,
+        }
+        toml::from_str::<Library>(&text)?
+            .crates
+            .into_iter()
+            .map(|it| it.name)
+            .collect()
+    } else {
+        vec![program.to_owned()]
+    };
+    crate::glue::stage_for_names(&repo, &manifest, &names)?;
+    crate::ensure_named_fresh(&repo, &manifest, &names)?;
     let languages = if requested.is_empty() {
         LANGUAGES.to_vec()
     } else {
@@ -169,6 +190,7 @@ pub(super) fn run(request: Request) -> Result<()> {
             targets: Vec::new(),
             baseline: None,
             maven_group: None,
+            allow_stale_mir: false,
         })
         .with_context(|| format!("generate bindings for {program}"))?;
     }
@@ -204,6 +226,7 @@ pub(super) fn run(request: Request) -> Result<()> {
     fs::create_dir_all(&libraries)
         .with_context(|| format!("create library staging {}", libraries.display()))?;
     let pack = Pack {
+        may_panic: &library.api.may_panic,
         root: &staged,
         name: &package_name,
         facts: &facts,
@@ -731,6 +754,7 @@ impl Facts {
 }
 
 struct Pack<'a> {
+    may_panic: &'a BTreeSet<Vec<String>>,
     root: &'a Path,
     name: &'a str,
     facts: &'a Facts,
@@ -800,6 +824,7 @@ impl Pack<'_> {
         targets: impl IntoIterator<Item = &'a str>,
     ) -> Result<()> {
         let mut info = self.metadata(Some(language));
+        info.insert("may_panic", json!(self.may_panic));
         if language != Language::Web {
             let targets: BTreeSet<_> = targets.into_iter().collect();
             ensure!(

@@ -191,6 +191,8 @@ fn name_of(surface: &Surface) -> String {
         } => format!("[mut {}]", name_of(element)),
         Surface::Slice { element, .. } => format!("[{}]", name_of(element)),
         Surface::Str { .. } => "str".into(),
+        // One of these may be NaN, so a list of them is another type than a list of the float.
+        Surface::MaybeNan(it) => format!("MaybeNan<{}>", it.rust()),
         Surface::Array { element, len } => format!("[{}; {len}]", name_of(element)),
         Surface::Vec(it) => format!("Vec<{}>", name_of(it)),
         Surface::Option(it) => format!("Option<{}>", name_of(it)),
@@ -358,9 +360,11 @@ pub fn emit(source: &Source, options: &Options, plain: &[String]) -> Result<Web>
         &mono::Request {
             entries: &entries,
             hooks: &[RuntimeHook::HasKept],
+            model_only: &source.model_only,
             ..mono::Request::default()
         },
-    );
+    )
+    .finalize()?;
 
     let unit = &lowered;
     let mut emitter = Emitter::new(unit, &request, &options, false);

@@ -15,7 +15,7 @@ use rattle_ir::interface::{
 use rattle_ir::surface::Surface;
 use rattle_ir::syntax::Format;
 use rattle_ir::types::{Id, Result, Type, Types};
-use rattle_ir::written::{check, id_of, whole};
+use rattle_ir::written::{check, id_of, intern, whole};
 use std::collections::{BTreeSet, HashMap};
 
 const BOX: &str = "alloc::boxed::Box";
@@ -59,7 +59,7 @@ pub struct ExportSchema<'p> {
     pub binding: Option<&'p Binding>,
     /// The crates that something else stands in for.
     pub stand_ins: Vec<&'p str>,
-    pub has_own_heap: bool,
+    has_own_heap: bool,
     /// Types and conversions selected by the opt-in safe library boundary, in first-use order.
     pub named: Vec<crate::safe::Named<'p>>,
     pub conversions: Vec<crate::safe::Conversion<'p>>,
@@ -212,6 +212,15 @@ pub fn differs(surface: &Surface) -> String {
 }
 
 impl<'p> ExportSchema<'p> {
+    /// Whether the lowered program delegates all allocation to Rattle's heap.
+    pub fn has_own_heap(&self) -> bool {
+        self.has_own_heap
+    }
+
+    pub(crate) fn derive_heap(&mut self, types: &Types) {
+        self.has_own_heap = types.has_own_heap();
+    }
+
     pub fn new(
         modules: Vec<Module<'p>>,
         binding: Option<&'p Binding>,
@@ -299,7 +308,7 @@ impl<'p> ExportSchema<'p> {
         types: &mut Types,
         path: &str,
         arguments: &[Id],
-        library: Option<&crate::library::Module>,
+        library: Option<usize>,
     ) -> Result<ExportId> {
         let (ids, result) = types.signature(path, arguments)?;
         let signature = self.signature(path);
@@ -358,7 +367,7 @@ impl<'p> ExportSchema<'p> {
             None => None,
         };
         self.functions.push(ExportedFunction {
-            module: library.and_then(|it| it.name.clone()),
+            module: library.and_then(|at| self.modules[at].name.map(str::to_owned)),
             owner,
             path: path.into(),
             arguments: arguments.into(),
@@ -706,8 +715,12 @@ impl<'p> ExportSchema<'p> {
             open.push(&it.result);
         }
         let mut paths = BTreeSet::new();
+        let mut targets = Vec::new();
         while let Some(it) = open.pop() {
             open.extend(it.parts());
+            if let interface::Type::Reference { target, .. } = it {
+                targets.push(&**target);
+            }
             if let interface::Type::Named {
                 path, arguments, ..
             } = it
@@ -722,6 +735,10 @@ impl<'p> ExportSchema<'p> {
         }
         for it in paths {
             types.intern(Type::Named(it.clone(), Vec::new()));
+        }
+        // MIR has just an address for a reference, and may never name what a function only passes on.
+        for it in targets {
+            intern(types, it);
         }
     }
 
