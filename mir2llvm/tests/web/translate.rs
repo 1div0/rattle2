@@ -547,7 +547,8 @@ fn each_refusal_names_its_function() {
 fn arrays_that_no_typed_array_has_are_refused() {
     let within = |interface: &str, mir: &str| {
         let package = rattle_fixtures::package("t", interface, mir).expect("a package");
-        let source = Source::new(package, vec!["t::f".into()], vec![], Default::default()).expect("a source");
+        let source = Source::new(package, vec!["t::f".into()], vec![], Default::default())
+            .expect("a source");
         web::translate(&source, &options())
     };
     let types = "type t::Own { term t0 = u8 variant(t0) } type t::Held { term t0 = ELEMENT term t1 = [t0; 4] variant(t1) }";
