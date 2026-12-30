@@ -9,6 +9,8 @@
 //! - [`join`] makes one program of two that share crates.
 //! - [`arms`] says which arms of a `with_witness` can be reached.
 //! - [`marks`] says which statement each mark of `rattle/lines` is of. `rattle_lower::lines` says where that is written.
+//! - [`modules`] says which files of a crate only its program has, which no crate above reads.
+//! - [`stdlib`] has the hash of what defines the standard library, which each `sources.sha256` rests on.
 //! - [`unwind`] says whether a type can change through a `&`.
 //! - [`surface`] says which types in a signature can cross to another language, and [`written`] finds the types that signatures name.
 //!
@@ -25,9 +27,11 @@ pub mod interface;
 mod join;
 pub mod layout;
 pub mod marks;
+pub mod modules;
 pub mod parse;
 pub mod pkg;
 pub mod proof;
+pub mod stdlib;
 pub mod surface;
 pub mod syntax;
 pub mod types;
