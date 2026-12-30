@@ -9,6 +9,7 @@
 //! - [`join`] makes one program of two that share crates.
 //! - [`arms`] says which arms of a `with_witness` can be reached.
 //! - [`marks`] says which statement each mark of `rattle/lines` is of. `rattle_lower::lines` says where that is written.
+//! - [`unwind`] says whether a type can change through a `&`.
 //! - [`surface`] says which types in a signature can cross to another language, and [`written`] finds the types that signatures name.
 //!
 //! `mir2rs` and every generated crate build this. `rattle-lower` gives other translators the whole program with nothing generic
@@ -30,5 +31,6 @@ pub mod proof;
 pub mod surface;
 pub mod syntax;
 pub mod types;
+pub mod unwind;
 mod words;
 pub mod written;

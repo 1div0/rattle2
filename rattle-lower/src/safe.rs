@@ -9,6 +9,7 @@ use rattle_ir::interface::{self, Form, Impl, Interface, NON_ZERO, RANGE, Shape, 
 use rattle_ir::layout::{Abi, Layout};
 use rattle_ir::surface::{STRING, Surface, VEC};
 use rattle_ir::types::{Id, Result, Type, Types};
+use rattle_ir::unwind::RefUnwindSafety;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -92,6 +93,8 @@ pub struct Named<'p> {
     pub is_copy: bool,
     pub is_eq: bool,
     pub is_hash: bool,
+    /// Whether nothing that it owns can change through a `&`, as [`RefUnwindSafety`] finds.
+    pub is_ref_unwind_safe: bool,
     /// Field projections to compare when an opaque type is made up only of numbers.
     pub compared: Vec<Vec<usize>>,
 }
@@ -212,6 +215,7 @@ struct Builder<'a, 'p> {
     interface: &'p Interface,
     types: &'a mut Types<'p>,
     kinds: HashMap<Id, Option<Result<Rc<Kind>>>>,
+    unwind: RefUnwindSafety<'p>,
     pending: Vec<(Id, String, usize)>,
     entries: Vec<Instance>,
     converted: BTreeSet<usize>,
@@ -245,6 +249,7 @@ pub(crate) fn prepare<'p>(
         interface: source.interface(),
         types,
         kinds: HashMap::new(),
+        unwind: RefUnwindSafety::new(source.interface()),
         pending: Vec::new(),
         entries: Vec::new(),
         converted: BTreeSet::new(),
@@ -399,6 +404,7 @@ impl<'p> Builder<'_, 'p> {
             is_copy,
             is_eq,
             is_hash: self.is_hash(id)?,
+            is_ref_unwind_safe: self.unwind.holds(self.types, id),
             compared,
         })
     }
