@@ -39,6 +39,7 @@ inputs = [
   "Cargo.*",
   "generated/*/Cargo.toml",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-manifest/**",
@@ -451,6 +452,7 @@ paths = [
   "generated/build.rs",
   "generated/lib.rs",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
   "mir2llvm/tests/bits.mir",
   "mir2llvm/tests/kit/bits_main.in",
   # Which a test of `rattle-ir` reads.
@@ -536,7 +538,7 @@ paths = [
 ]
 after = ["mir"]
 # `plans` and `plans-standing` have those of `parity`.
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-manifest -p snek-release -p snek-semver -p snek-ts'
+run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/tools" cargo test -p mir2llvm-ir -p mir2rs -p mir2rs-rt -p rattle-fixtures -p rattle-ir -p rattle-lower -p record -p snek -p snek-manifest -p snek-release -p snek-semver -p snek-ts'
 
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
@@ -558,6 +560,7 @@ paths = [
   "generated/build.rs",
   "generated/lib.rs",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
   "mir2llvm/web.mjs",
   "mir2rs/**",
   "mir2rs-rt/**",
@@ -632,6 +635,7 @@ paths = [
   "generated/build.rs",
   "generated/lib.rs",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
   "mir2llvm/web.mjs",
   "mir2rs/**",
   "mir2rs-rt/**",
@@ -725,6 +729,7 @@ paths = [
   "generated/wire_simd/tests/**",
   "mir2llvm/examples/**",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
   "mir2llvm/tests/**",
   "mir2llvm/web.mjs",
   "mir2rs/src/**",
@@ -816,6 +821,7 @@ paths = [
   "flake.lock",
   "generated/*/Cargo.toml",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
   "mir2llvm/tests/kit/**",
   "mir2llvm/tests/web/**",
   "mir2llvm/tests/web.*",
@@ -886,6 +892,8 @@ paths = [
   "generated/*/Cargo.toml",
   "mir2llvm-tv/**",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
+  "mir2llvm/tests/*.mir",
   "mir2llvm/tests/local.mir",
   "mir2llvm/tests/pointers.mir",
   "mir2llvm/tests/small.mir",
@@ -919,6 +927,7 @@ paths = [
   "generated/*/Cargo.toml",
   "mir2llvm-tv/**",
   "mir2llvm/src/**",
+  "mir2llvm-ir/src/**",
   "mir2llvm/tests/bits.mir",
   "mir2llvm/tests/local.mir",
   "mir2llvm/tests/pointers.mir",
@@ -971,6 +980,7 @@ nix develop .#tv --command cargo test -p snek --no-default-features --features t
 tier = "gate"
 paths = [
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "*/Cargo.toml",
   "Cargo.*",
   "ffi/api.json",
@@ -1053,6 +1063,7 @@ paths = [
   "Cargo.*",
   "flake.lock",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-manifest/**",
@@ -1155,6 +1166,7 @@ paths = [
   "ffi/test.cpp",
   "flake.lock",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-manifest/**",
@@ -1492,6 +1504,7 @@ paths = [
   "generated/slab/**",
   "generated/spike/**",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-manifest/**",
@@ -1596,6 +1609,7 @@ paths = [
   "generated/slab/**",
   "generated/spike/**",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-manifest/**",
@@ -1701,6 +1715,7 @@ paths = [
   "generated/moq_wire/**",
   "generated/slab/**",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "rattle-ir/**",
   "rattle-lower/**",
   "snek-manifest/**",
@@ -1788,6 +1803,7 @@ paths = [
   "generated/lib.rs",
   "generated/slab/**",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "nix/pythons.nix",
   "nix/shells/default.nix",
   "nix/shells/go.nix",
@@ -1862,6 +1878,7 @@ paths = [
   "generated/lib.rs",
   "generated/moq_wire/**",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "nix/pythons.nix",
   "nix/shells/default.nix",
   "nix/shells/go.nix",
@@ -1946,6 +1963,7 @@ paths = [
   "generated/moq_wire/**",
   "generated/slab/**",
   "mir2llvm/**",
+  "mir2llvm-ir/**",
   "mir2rs/**",
   "rattle-lower/**",
   "snek-manifest/**",
