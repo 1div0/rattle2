@@ -125,6 +125,15 @@ impl ExportFilter {
     }
 }
 
+/// Who calls the exports, which says what they can see of a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Callers {
+    /// Rust, of what `mir2rs` writes.
+    Rust,
+    /// Another language, by `snek ffi`. It can't see `RefUnwindSafe`.
+    Foreign,
+}
+
 const UNCHECKED: [&str; 7] = [
     "public constants",
     "traits",
@@ -203,9 +212,19 @@ pub fn read_v1(json: &[u8]) -> Result<Package, String> {
     Package::read(&serde_json::to_vec(&value).map_err(|error| error.to_string())?)
 }
 
-/// Compare two snapshots, optionally restricting gates to reachable export roots.
+/// Compare two snapshots for Rust callers, optionally restricting gates to reachable export roots.
 pub fn compare(old: &Package, new: &Package, filter: Option<&ExportFilter>) -> Report {
+    compare_for(Callers::Rust, old, new, filter)
+}
+
+fn compare_for(
+    callers: Callers,
+    old: &Package,
+    new: &Package,
+    filter: Option<&ExportFilter>,
+) -> Report {
     let mut c = Comparator {
+        callers,
         old,
         new,
         filter,
@@ -221,6 +240,7 @@ pub fn diff_with_exports(old: &Package, new: &Package, exports: Option<&[String]
 }
 
 struct Comparator<'a> {
+    callers: Callers,
     old: &'a Package,
     new: &'a Package,
     filter: Option<&'a ExportFilter>,
@@ -526,9 +546,9 @@ impl<'a> Comparator<'a> {
                 !new.is_sync,
             );
         }
-        let was = is_ref_unwind_safe(self.old, path, old);
-        let is = is_ref_unwind_safe(self.new, path, new);
-        if let (Some(was), Some(is)) = (was, is)
+        if self.callers == Callers::Rust
+            && let Some(was) = is_ref_unwind_safe(self.old, path, old)
+            && let Some(is) = is_ref_unwind_safe(self.new, path, new)
             && was != is
         {
             let reason = if is {
@@ -956,6 +976,7 @@ pub fn diff_stand_ins(old: &BTreeMap<String, String>, new: &BTreeMap<String, Str
 
 /// Compare snapshots while also comparing the old and new manifest export lists.
 pub fn diff_with_export_lists(
+    callers: Callers,
     old: &Package,
     new: &Package,
     old_exports: &[String],
@@ -964,7 +985,7 @@ pub fn diff_with_export_lists(
     new_refused: &[String],
 ) -> Report {
     let filter = ExportFilter::new(old_exports.iter().cloned());
-    let mut report = compare(old, new, Some(&filter));
+    let mut report = compare_for(callers, old, new, Some(&filter));
     let old_set: BTreeSet<_> = old_exports.iter().collect();
     let new_set: BTreeSet<_> = new_exports.iter().collect();
     for path in old_set.difference(&new_set) {
@@ -1176,7 +1197,15 @@ mod tests {
             .take(2)
             .cloned()
             .collect();
-        let scoped = diff_with_export_lists(&package, &package, &exports, &exports, &[], &[]);
+        let scoped = diff_with_export_lists(
+            Callers::Rust,
+            &package,
+            &package,
+            &exports,
+            &exports,
+            &[],
+            &[],
+        );
         assert_eq!(scoped.level, Level::None);
         assert!(scoped.breaks.is_empty() && scoped.additions.is_empty());
     }
@@ -1545,6 +1574,7 @@ mod tests {
     fn export_list_changes_are_reported() {
         let p = package();
         let r = diff_with_export_lists(
+            Callers::Rust,
             &p,
             &p,
             &["old".into(), "refused".into()],

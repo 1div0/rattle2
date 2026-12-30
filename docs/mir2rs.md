@@ -403,7 +403,7 @@ A panic of Rust's own between two calls can leave a value half changed only if a
 - A pointer, a function or a reference to one value. MIR has the same address for a `&u32` and a `&Cell<u32>`, so it refuses both. `&[T]` and `&str` are fine, and so are the library's `Box`, `Vec`, `String`, `VecDeque`, maps and sets, if their elements, allocators and hashers are.
 - A public type with an `Owns` of its own, or a type that holds itself.
 
-A private field can take it away, so `snek-semver` calls that `lost RefUnwindSafe`, which is breaking.
+A private field can take it away, so `snek-semver` calls that `lost RefUnwindSafe`, which is breaking for `snek release`. `snek ffi` ignores it, as no other language can see it.
 
 A `Reader<'a>` that shares what it borrows can stand for one of a shorter borrow, as a `&'a [u8]` can:
 
