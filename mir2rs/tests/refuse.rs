@@ -390,7 +390,11 @@ fn types_whose_invariant_safe_rust_could_break() {
         "its `From<u32> for T`: no translation for its bounds",
     );
     let missing = with("derive \"Copy\"") + "public_impl c \"From<u32>\" for \"T\"\n";
-    cannot_export(&missing, mir, "its MIR has 0 functions for it");
+    cannot_export(
+        &missing,
+        mir,
+        "its method `c::impl-From-for-T::from` isn't in the MIR",
+    );
     // `d` is another crate, and `m` a module.
     let mir = format!("{mir}\nfn d::g(_0: u32) -> u32 {{ return _0 }}");
     let of = |path: &str| {
@@ -401,7 +405,7 @@ fn types_whose_invariant_safe_rust_could_break() {
     cannot_export(
         &of("m::Error"),
         &mir,
-        "its `From<Error> for T`: its MIR has 0 functions for it",
+        "its `From<Error> for T`: its method `c::impl-From-for-T::from` isn't in the MIR",
     );
 }
 
@@ -548,7 +552,11 @@ fn methods_and_references_without_a_rule() {
     );
     let converted = owned("parameter x \"&T\" \"c::T\"\nresult \"&T\" \"c::T\"", drop)
         + "public_impl c \"From<&T>\" for \"u32\"\n";
-    cannot_export(&converted, OWNED, "its MIR has 0 functions for it");
+    cannot_export(
+        &converted,
+        OWNED,
+        "its method `c::impl-From-for-u32::from` isn't in the MIR",
+    );
 }
 
 #[test]
@@ -600,7 +608,7 @@ fn callbacks_with_types_of_the_crate() {
     cannot_export(&with("\"c::T\"", "send"), mir, linear);
 }
 
-/// Only a call in MIR shows what a callback takes, and none may be left to abort.
+/// Validate callback surfaces independently of dispatch.
 #[test]
 fn callbacks_with_types_that_rust_cannot_have() {
     let with = |ty: &str, path: &str, own: &str| {
@@ -620,9 +628,9 @@ fn callbacks_with_types_that_rust_cannot_have() {
     };
     let api = with("E", "c::E", "c::E").expect("an enum by value");
     assert!(api.contains("unsafe fn call0("), "{api}");
-    // This is another closure's.
-    let api = with("&[E]", "c::E", "core::slice::RefSlice<t0>").expect("nothing calls it");
-    assert!(!api.contains("unsafe fn call0("), "{api}");
+    // Even when only another closure is called, this one must be translatable.
+    let error = with("&[E]", "c::E", "core::slice::RefSlice<t0>").expect_err("unsupported slice");
+    assert!(error.contains("would need a copy"), "{error}");
     for (ty, path, own, message) in [
         (
             "&[E]",
@@ -645,6 +653,73 @@ fn callbacks_with_types_that_rust_cannot_have() {
     ] {
         let error = with(ty, path, own).expect_err(message);
         assert!(error.contains(message), "{ty}: {error}");
+    }
+}
+
+/// Rust's closure only has a direct call of `Fn` or `FnMut`, so whatever else MIR does with its table is refused.
+#[test]
+fn what_a_callback_of_rust_has_no_code_for() {
+    let with = |body: &str| {
+        let interface =
+            function("parameter x \"&mut (dyn FnMut(u32) + Unconditional)\"\nresult \"()\"");
+        let mir = format!(
+            "fn c::f(_0: t1) -> unit {{ term t0 = unit term t1 = core::object::MutDyn<t0> term t2 = u32 term t3 = generated_1<t2>
+                 let _1: non_null let _2: non_null let _3: t3 let _4: unit let _5: non_null let _6: u32
+                 _1 = extract _0.0.0 _2 = extract _0.0.1 _3 = construct t3.0(_6) {body} return 0:unit }}
+             fn c::inner(_0: non_null, _1: non_null) -> unit {{ let _2: unit _2 = call method table(_1).0.#bb6fbcc5043d0a1c.0(_0) return 0:unit }}
+             type core::object::MutDyn<t0> {{ variant(non_null, non_null) }} type generated_1<t0> {{ variant(t0) }}"
+        );
+        export(&interface, &mir, "")
+    };
+    let api = with(&format!("_4 = call method table(_2).2.{FN_MUT}.0(_1, _3)")).expect("a call");
+    assert!(api.contains("unsafe fn call0("), "{api}");
+    for (body, message) in [
+        (
+            format!("with_witness _2: {FN_MUT} as t4 {{ }}"),
+            "WithWitness reachable by an external callback",
+        ),
+        (
+            format!("_5 = function_pointer method table(_2).2.{FN_MUT}.0"),
+            "external callback Pointer",
+        ),
+        (
+            "_4 = call method table(_2).0.#bb6fbcc5043d0a1c.0(_1)".into(),
+            "Drop or compound dispatch `#bb6fbcc5043d0a1c`",
+        ),
+        (
+            "_4 = call c::inner(_1, _2)".into(),
+            "Drop or compound dispatch `#bb6fbcc5043d0a1c`",
+        ),
+        (
+            format!("_4 = call method table(_2).2.{FN_MUT}.1(_1, _3)"),
+            "external callback method 1",
+        ),
+    ] {
+        let error = with(&body).expect_err(&body);
+        assert!(error.contains(message), "{body}: {error}");
+    }
+}
+
+/// Only the program's own tables can be of these, so a callback beside them changes nothing.
+#[test]
+fn a_callback_beside_other_tables() {
+    let interface =
+        function("parameter x \"&mut (dyn FnMut(u32) + Unconditional)\"\nresult \"()\"");
+    for call in [
+        "_4 = call method table(_5).0.#7d2.0(_1)".to_owned(),
+        // Another closure's, as its argument shows.
+        format!("_4 = call method table(_5).2.{FN_MUT}.0(_1, _7)"),
+    ] {
+        let mir = format!(
+            "fn c::f(_0: t1) -> unit {{ term t0 = unit term t1 = core::object::MutDyn<t0> term t2 = u32 term t3 = generated_1<t2>
+                 term t4 = u64 term t5 = generated_1<t4>
+                 let _1: non_null let _2: non_null let _3: t3 let _4: unit let _5: non_null let _6: u32 let _7: t5
+                 _1 = extract _0.0.0 _2 = extract _0.0.1 _3 = construct t3.0(_6)
+                 _4 = call method table(_2).2.{FN_MUT}.0(_1, _3) {call} return 0:unit }}
+             type core::object::MutDyn<t0> {{ variant(non_null, non_null) }} type generated_1<t0> {{ variant(t0) }}"
+        );
+        let api = export(&interface, &mir, "").unwrap_or_else(|error| panic!("{call}: {error}"));
+        assert_eq!(api.matches("unsafe fn call0(").count(), 1, "{api}");
     }
 }
 
@@ -950,7 +1025,11 @@ fn real_types_that_safe_rust_cannot_have() {
             "fn boundary::f(_0: t0) -> unit {{ term t0 = {path} return 0:unit }}
              type {path} {{ {own} }}"
         );
-        let mir = rattle_ir::parse::parse(&mir).expect("a function");
+        let mut mir = rattle_ir::parse::parse(&mir).expect("a function");
+        // Use the compiler's definition whenever a conversion root already brought it in.
+        if package.program.definitions.contains_key(path) {
+            mir.definitions.remove(path);
+        }
         package
             .program
             .join(mir)
@@ -1766,11 +1845,80 @@ fn a_call_must_also_match_on_narrow_targets() {
 }
 
 /// No function takes the array or the number here, so only the conversions say what their references lead to.
+/// MIR has the same type for each reference, so only the path of its method tells one conversion from another.
+#[test]
+fn a_conversion_is_its_own_method() {
+    let interface = function("parameter x \"T\" \"c::T\"\nresult \"u32\"")
+        + "public_type c::T {\nderive \"Copy\"\nfield \"n\" \"u32\" private\n}
+           public_impl c \"From<&u8>\" for \"T\" \"c::impl-From-Small-for-T::from\"
+           public_impl c \"From<&u64>\" for \"T\" \"c::impl-From-Big-for-T::from\"\n";
+    let one = |name: &str, number: u32| {
+        format!(
+            "fn \"c::impl-From-{name}-for-T::from\"(_0: non_null) -> t0 {{ term t0 = c::T let _1: t0 _1 = construct t0.0({number}:u32) return _1 }}\n"
+        )
+    };
+    let mir = "fn c::f(_0: t0) -> u32 { term t0 = c::T return 0:u32 } type c::T { variant(u32) }\n";
+    // The one that is there must never stand in for the other.
+    cannot_export(
+        &interface,
+        &format!("{mir}{}", one("Big", 902)),
+        "its method `c::impl-From-Small-for-T::from` isn't in the MIR",
+    );
+    let both = format!("{mir}{}{}", one("Small", 901), one("Big", 902));
+    let files = export_all(&interface, &both, "").expect("both");
+    let text = |name: &str| &files.iter().find(|it| it.0 == name).expect("a file").1;
+    let (api, code) = (text("api.rs"), text("mir.rs"));
+    for (from, number) in [("u8", "901"), ("u64", "902")] {
+        let (_, own) = api
+            .split_once(&format!("From<&{from}> for T"))
+            .expect("its impl");
+        let (_, call) = own.split_once("mir::").expect("its call");
+        let (name, _) = call.split_once('(').expect("its method");
+        let (_, body) = code.split_once(&format!("fn {name}(")).expect("the method");
+        let (body, _) = body.split_once("\n}").expect("its end");
+        assert!(body.contains(number), "{from}: {body}");
+    }
+}
+
+/// The generated Rust fails to compile on 32 bits, whichever function has the construct.
+#[test]
+fn recorded_layout_requirements_block_32_bits() {
+    let folder = tempfile::tempdir().expect("a folder");
+    std::fs::write(
+        folder.path().join("snek.toml"),
+        "[rs]\nexports = [\"c::f\"]\n",
+    )
+    .expect("a file");
+    let interface = function("parameter x \"u32\"\nresult \"u32\"");
+    let guard = |flags: &[&str]| {
+        let mut package = rattle_fixtures::package("c", &interface, IDENTITY).expect("a package");
+        package.interface.needs_64bit = flags.iter().map(|it| it.to_string()).collect();
+        let package = rattle_ir::pkg::UnverifiedPackage::for_testing(package);
+        let library = rattle_lower::library::Library::for_testing(folder.path(), package, None);
+        let files = mir2rs::files(&library.expect("a library"), mir2rs::Goal::Speed);
+        let files = files.expect("Rust for 64 bits");
+        files.map(|(_, text)| text).join("\n")
+    };
+    let recorded = "Rattle recorded 64-bit layout-sensitive code";
+    assert!(!guard(&[]).contains(recorded));
+    for what in [
+        "c: usize::BITS",
+        "c: size_of::<usize>",
+        "core::num::impl-usize::to_le_bytes",
+    ] {
+        let text = guard(&[what]);
+        let message = format!(
+            "#[cfg(target_pointer_width = \"32\")]\ncompile_error!(\"{recorded}: {what}\");"
+        );
+        assert!(text.contains(&message), "{text}");
+    }
+}
+
 #[test]
 fn conversions_from_what_only_they_take() {
     let interface = function("parameter x \"T\" \"c::T\"\nresult \"u32\"")
         + "public_type c::T {\nderive \"Copy\"\nfield \"n\" \"u32\" private\n}
-           public_impl c \"From<&[u8; 4]>\" for \"T\"\npublic_impl c \"TryFrom<&u32>\" for \"T\"\n";
+           public_impl c \"From<&[u8; 4]>\" for \"T\"\npublic_impl c \"TryFrom<&u32>\" for \"T\" \"c::impl-TryFrom-for-T::try_from\" error \"core::ops::range::Range<u32>\"\n";
     let mir = format!(
         "fn c::f(_0: t0) -> u32 {{ term t0 = c::T return 0:u32 }}
          fn \"c::impl-From-for-T::from\"(_0: non_null) -> t0 {{ term t0 = c::T let _1: t0 return _1 }}
@@ -1789,7 +1937,7 @@ fn conversions_from_what_only_they_take() {
     ] {
         assert!(api.contains(part), "{part}: {api}");
     }
-    // MIR alone says what the error is, and its two ends move only if they are numbers.
+    // The MIR error must agree with the declared associated type.
     let pairs = mir
         .replace("(_0: non_null) -> t3", "(_0: non_null) -> t4")
         .replace(
@@ -1800,11 +1948,7 @@ fn conversions_from_what_only_they_take() {
             "term t3 = core::result::Result<t0, t2> let _1: t3",
             "term t4 = core::result::Result<t0, t3> let _1: t4",
         );
-    cannot_export(
-        &interface,
-        &pairs,
-        "its error: no safe Rust type for core::ops::range::Range<[u32; 2]>",
-    );
+    cannot_export(&interface, &pairs, "its TryFrom::Error is wrong");
 }
 
 #[test]

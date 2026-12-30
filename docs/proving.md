@@ -189,9 +189,16 @@ path = "rattle/rbsp"
 What Rattle proved of a crate leaves the sandbox as one file of JSON, `<hash>.rpkg.zst`, with:
 
 - `program`: its MIR, with each function and type in the order that `mirtext` reached them.
-- `interface`: what each public item asks of a caller, with every type as the compiler resolved it, so nothing has to find what a name in the source stands for.
+- `interface`: what each public item asks of a caller, with every type as the compiler resolved it, so nothing has to find what a name in the source stands for. It also has:
+  - for each `From` and `TryFrom`, the exact MIR path of its method, and the error of a `TryFrom`. MIR has one type for all references, so only the path tells two conversions apart.
+  - the compiler's names of the `Drop`, `Fn` and `FnMut` traits.
+  - `declared`: the lines, without a body, of each public function of another crate that the program reaches. A Rust function can stand in for one. One that a macro makes isn't there.
+  - whether a `Drop` is derived, and the source order of a `#[repr(C)]` struct's fields, private ones too, for `snek release` to compare.
+  - the declaration of each function that has clauses or is `#[total]`, without its body.
+  - `variances`: for each lifetime of a type, whether a value may stand for one with a shorter lifetime, a longer one or neither. It is the compiler's own answer, but Rattle's logic lets nothing vary inside a function pointer. So a type that may reach one has only invariant lifetimes. MIR has a private `&'a T` as the same address as a function pointer, so that is invariant too until [the compiler tells them apart](https://github.com/kixel-ai/rattle/issues/149). A private `&'a [T]` is covariant.
+  - `needs_64bit`: what depends on 64-bit pointers. Rattle folds most of it to numbers before MIR.
 - `targets`: the `#![targets]` of each crate that is in it.
-- `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there.
+- `schema_version`: [`rattle-ir`](../rattle-ir/src/pkg.rs) reads one version, and refuses any other, a field that it doesn't know and one that isn't there. Only the baseline of `snek release` may have version 1, and its report then says what isn't compared.
 - `metadata`, which may be left out: only for diagnostics. It is the one place whose keys a reader doesn't have to know, so nothing that a proof or a safe caller relies on may be there. `mirtext` doesn't write it yet.
 
 The same crate always gives the same bytes. The hash is of the JSON and not of the compressed file, so another zstd changes nothing. `snek inspect mir spike` prints the MIR as text, of which [`shown.mir`](../rattle/spike/mir/shown.mir) has some. Rattle's own MIR is what is **proven**. `mirtext`, the package, its reader and that text are only **tested**: all that we translate from it answers as Rattle's interpreter does on the crate's inputs.
@@ -375,4 +382,4 @@ What was published is kept in `~/.cache/snek/release`, which `snek cache prune` 
 **The pinned `core` can't be proved for pointers of 32 bits,** so `mir2rs` keeps its overflow checks on wasm32 and armv7. [A concluded spike](https://github.com/kixel-ai/snek/blob/70d23f4322736171a484aa692c43f1f4241a4123/rattle/stdlib32/README.md) patched the compiler and found 31 functions of `core` and 14 of `std` that only hold at 64 bits, none of `alloc`, and that Rattle has no 32-bit host or build target. This was **tested**, and nothing repeats it.
 
 - `snek inspect wide CRATE` lists the functions of a program that are proved only for 64 bits, from its MIR and [what the spike found of the library](../snek/src/wide_catalog.txt). A new Rattle needs that file made again, by the spike's own script.
-- **No error shows a use of `usize::BITS` or `usize::to_le_bytes`,** which `core` fixes at 64 bits and 8 bytes. A program that takes either for the width of its pointers is wrong at 32.
+- **A use of `usize::BITS` or `usize::to_le_bytes` is refused at 32 bits.** `core` fixes them at 64 bits and 8 bytes, so `mirtext` records each in [`needs_64bit`](#the-package-of-a-crate). `mir2llvm` then refuses wasm32, and what `mir2rs` writes fails to compile there. This is **tested**. It goes by names: a `size_of` of an alias, a generic type or a crate's own type isn't recorded, while a crate's own `to_be_bytes`, called by its path, is.
