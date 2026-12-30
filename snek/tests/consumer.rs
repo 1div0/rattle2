@@ -404,6 +404,16 @@ fn a_build_takes_only_rust_that_is_not_stale() {
     let said = run(None, None);
     assert!(said.contains("cargo::rerun-if-env-changed=PATH"), "{said}");
 
+    // Cargo runs it again for an edit below the repository's root, which needs no key that says it is one.
+    let top = folder.path().join("snek.toml");
+    fs::write(&top, "crates-dir = \".\"\n").unwrap();
+    let said = run(None, None);
+    for watched in [&top, &folder.path().join("package/src/lib.rt")] {
+        let watched = format!("cargo::rerun-if-changed={}\n", watched.display());
+        assert!(said.contains(&watched), "{watched}{said}");
+    }
+    fs::remove_file(&top).unwrap();
+
     // Cargo's hyphenated package name can differ from the Rattle folder. The
     // checkout command still addresses the folder when [rs] has no override.
     whole();

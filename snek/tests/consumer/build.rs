@@ -74,25 +74,19 @@ fn watch_sources(here: &Path) {
             println!("cargo::rerun-if-changed={}", here.join(part).display());
         }
     }
-    let root = here
-        .ancestors()
-        .find(|candidate| {
-            let path = candidate.join("snek.toml");
-            fs::read_to_string(path).is_ok_and(|text| {
-                text.lines().any(|line| {
-                    let line = line.trim();
-                    line.starts_with("repository") || line.starts_with("crates_dir")
-                })
-            })
-        })
-        .unwrap_or(here);
+    let text = fs::read_to_string(here.join("mir/sources.sha256")).unwrap_or_default();
+    // The ledger names this crate's own files from the repository's root, whatever the `snek.toml` there says.
+    let is_root = |candidate: &Path| {
+        let own = here.strip_prefix(candidate).unwrap_or(here);
+        let own = format!("{}/", own.to_string_lossy().replace('\\', "/"));
+        let mut paths = text.lines().filter_map(|line| line.split_once("  "));
+        candidate.join("snek.toml").is_file() && paths.any(|(_, path)| path.starts_with(&own))
+    };
+    let root = here.ancestors().find(|it| is_root(it)).unwrap_or(here);
     println!(
         "cargo::rerun-if-changed={}",
         root.join("snek.toml").display()
     );
-    let Ok(text) = fs::read_to_string(here.join("mir/sources.sha256")) else {
-        return;
-    };
     for line in text.lines() {
         let Some((_, path)) = line.split_once("  ") else {
             continue;
