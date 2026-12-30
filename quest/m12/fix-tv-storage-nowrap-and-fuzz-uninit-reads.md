@@ -51,7 +51,7 @@ Implementation steps:
 
 ## Related
 
-- [Type mir2llvm options, tie modules to them, and guard ABI helpers](/quest/m21/typed-mir2llvm-options-and-abi-guards.md) - open PR `#768` edits `mir2llvm-fuzz/src/mir.rs` and produced seed 107
+- [Type mir2llvm options, tie modules to them, and guard ABI helpers](https://github.com/kixel-ai/snek/pull/768) - PR `#768` edits `mir2llvm-fuzz/src/mir.rs` and produced seed 107
 
 ## Hosts
 

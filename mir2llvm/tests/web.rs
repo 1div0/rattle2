@@ -12,7 +12,7 @@ mod engines;
 use engines::{Engine, at_once};
 use kit::Crate;
 use mir2llvm::web::{self, Built, Level, Source};
-use mir2llvm::{Options, Request, Target};
+use mir2llvm::{Features, Request, Wasm32Options};
 use serde_json::{Value, json};
 use std::fmt::Write;
 use std::fs;
@@ -45,7 +45,7 @@ fn source(name: &str) -> PathBuf {
 
 fn build(source: &Source, level: Level, to: &Path) {
     let work = tempfile::tempdir().expect("a folder");
-    let package = Built::new(source, "", level, work.path()).expect("a package");
+    let package = Built::new(source, Features::default(), level, work.path()).expect("a package");
     package.write(to).expect("its files");
 }
 
@@ -980,10 +980,7 @@ fn a_thread_local() {
         return _2
     }
     thread_local t::KEPT: u32 { }";
-    let options = Options {
-        target: Target::Wasm32,
-        ..Options::default()
-    };
+    let options = Wasm32Options::default();
     let request = Request {
         exports: &["t::swapped".to_string()],
         ..Request::default()
