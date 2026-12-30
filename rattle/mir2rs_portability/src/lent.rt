@@ -180,7 +180,6 @@ pub fn header_number(header: &Header) -> u64 {
 }
 
 /// Does what the bytes say. `tests/lent.rs` does the same from safe Rust, and has to get the same.
-#[partial]
 pub fn lent_cases(bytes: &[u8]) -> u64 {
     let mut session = Session::seeded(&[3; SEED]);
     let mut out = Vec::new();
