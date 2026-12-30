@@ -15,7 +15,7 @@ pub(crate) fn list(program: Option<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-pub(crate) fn toolchain() -> Result<ExitCode> {
+pub(crate) fn toolchain(selection: Selection) -> Result<ExitCode> {
     // Outside any repository, the pins are those that `snek` brings.
     let root = match Repo::find_any()? {
         Some(it) => it.manifest()?.root().clone(),
@@ -24,9 +24,16 @@ pub(crate) fn toolchain() -> Result<ExitCode> {
     let pins = Repo::pins(&root, &caches()?)?;
     let store = Store::open(&cache()?, SystemTime::now())?;
     let path = std::env::var_os("PATH").unwrap_or_default();
-    toolchain::check_programs(&pins, runner::is_missing(&pins, &store)?, &path)?;
+    let is_installing = !selection.unsafe_rust_runner && selection.runner.is_none();
+    let is_proving = is_installing && runner::is_missing(&pins, &store)?;
+    toolchain::check_programs(&pins, is_proving, &path)?;
     toolchain::fetch(&pins, &store)?;
-    runner::install(&pins, &store)?;
+    if is_installing {
+        runner::install(&pins, &store)?;
+    }
+    if let Some(warning) = selection.unverified(is_native()) {
+        eprintln!("{warning}");
+    }
     if cfg!(target_os = "macos") && !has_sdk("xcrun") {
         eprintln!(
             "note: this Mac has no macOS SDK, which `snek prove --executable` and `--tests` link with. Run `xcode-select --install` first"

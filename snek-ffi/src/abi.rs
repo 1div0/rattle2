@@ -8,7 +8,9 @@
 //! lent it, so that each use checks that Rust would still allow it.
 
 use crate::collect::key;
-use crate::ir::{Api, Arg, Closure, Enum, Form, Function, Int, Mutability, Param, Type, each};
+use crate::ir::{
+    Api, Arg, AsyncFunction, Closure, Enum, Form, Function, Int, Mutability, Param, Type, each,
+};
 use crate::name::{escape, join, member, parameter, single, snake};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,6 +59,17 @@ pub struct Sig {
     pub name: String,
     pub params: Vec<(String, Ty)>,
     pub ret: Ty,
+}
+
+/// The C declaration of an asynchronous callback. It is separate from [`Sig`] because its
+/// `cancelled` bit and callback-owned output slots are part of the wire contract.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct AsyncSig {
+    pub name: String,
+    pub params: Vec<(String, Ty)>,
+    pub callback: Vec<(String, Ty)>,
+    /// Whether it returns a status and gives the task through `out`, as it does if it takes a handle, whose check may fail.
+    pub has_status: bool,
 }
 
 impl Sig {
@@ -293,6 +306,28 @@ impl<'a> Abi<'a> {
         .checked(is_checked, function.err.is_some() || function.is_group())
     }
 
+    /// The input slots of the initiating call and the three output slots of its callback.
+    pub fn async_sig(&self, it: &AsyncFunction) -> AsyncSig {
+        let f = &it.function;
+        let params = f
+            .params
+            .iter()
+            .map(|p| (parameter(&p.name), self.ty(&p.ty)))
+            .collect::<Vec<_>>();
+        let has_status = params.iter().any(|it| matches!(it.1, Ty::Handle { .. }));
+        let callback = ["cancelled", "error", "value"]
+            .into_iter()
+            .zip(&it.callback.params)
+            .map(|(name, ty)| (name.to_string(), self.ty(ty)))
+            .collect();
+        AsyncSig {
+            name: join(&self.name(&f.path), "async"),
+            params,
+            callback,
+            has_status,
+        }
+    }
+
     /// The name of the parameter that part `n` of a result goes through.
     pub fn out(function: &Function, n: usize) -> String {
         match function.oks().len() {
@@ -367,6 +402,26 @@ impl<'a> Abi<'a> {
             self.claim(self.rt(name), "the runtime".into())?;
         }
         let mut types = Vec::new();
+        if !api.async_functions.is_empty() {
+            for name in ASYNC_RUNTIME {
+                self.claim(self.rt(name), "the async runtime".into())?;
+            }
+        }
+        for it in &api.async_functions {
+            let what = format!("the async adapter of {}", it.function.path.join("::"));
+            if &crate::collect::adapter(api, &it.function)? != it {
+                return Err(format!("invalid callback signature for {what}"));
+            }
+            let sig = self.async_sig(it);
+            let own = ["callback", "user_data"].into_iter();
+            let own = own.chain(sig.has_status.then_some("out"));
+            let params = sig.params.into_iter().map(|it| it.0);
+            apart(params.chain(own.map(String::from)), &what)?;
+            self.claim(join(&sig.name, "callback"), what.clone())?;
+            self.claim(sig.name, what)?;
+            types.extend(it.callback.params.iter().cloned());
+            types.extend(it.function.params.iter().map(|p| p.ty.clone()));
+        }
         for (i, it) in api.records.iter().enumerate() {
             let what = format!("the struct {}", it.path.join("::"));
             self.claim(self.record(i), what.clone())?;
@@ -490,6 +545,18 @@ const RUNTIME: [&str; 8] = [
     "hold_release",
     "hold_ptr",
     "hold_len",
+];
+
+const ASYNC_RUNTIME: [&str; 9] = [
+    "dispatcher",
+    "task",
+    "task_cancel",
+    "task_free",
+    "work",
+    "work_run",
+    "set_dispatcher",
+    "shutdown",
+    "started",
 ];
 
 /// Refuses two names of one scope that are the same in C.
