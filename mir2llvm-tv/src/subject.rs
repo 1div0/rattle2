@@ -9,6 +9,7 @@ use rattle_ir::pkg::Package;
 use rattle_ir::syntax::Program;
 use rattle_ir::types::Types;
 use rattle_lower::lines::Lines;
+use snek_manifest::Aliases;
 use std::num::NonZeroUsize;
 use std::path::Path;
 
@@ -28,6 +29,8 @@ pub struct Subject {
     interface: Option<Interface>,
     stand_ins: Vec<String>,
     model_only: Vec<String>,
+    /// What JavaScript calls the modules.
+    aliases: Aliases,
     exports: Vec<String>,
     options: Options,
     /// Where each statement is written, for messages. Most crates have none.
@@ -71,6 +74,7 @@ impl Subject {
             program: package.program,
             interface: Some(package.interface),
             stand_ins: Vec::new(),
+            aliases: Aliases::default(),
             model_only: Vec::new(),
             exports: exports.to_vec(),
             options: Self::options(Target::Wasm32),
@@ -140,6 +144,7 @@ impl Subject {
             interface: Some(interface),
             stand_ins,
             model_only: rattle_lower::library::config::model_only(folder)?,
+            aliases: rattle_lower::library::config::aliases(folder)?,
             exports,
             options: Self::options(target),
             // Nothing that is checked depends on them.
@@ -166,6 +171,7 @@ impl Subject {
             interface: None,
             stand_ins: Vec::new(),
             model_only: Vec::new(),
+            aliases: Aliases::default(),
             exports,
             options: Self::options(target),
             lines: None,

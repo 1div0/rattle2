@@ -12,6 +12,7 @@ use mir2llvm_tv::verdict::{self, Kind};
 use rattle_ir::pkg::Package;
 use snek_ffi::rattle::names::Names;
 use snek_ffi::{Caller, Files, glue};
+use snek_manifest::Aliases;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -230,7 +231,12 @@ pub fn web(
     out: &Path,
     tamper: Option<Tamper>,
 ) -> Result<(), Error> {
-    let source = Source::new(own.package.clone(), exports.to_vec(), Vec::new())?;
+    let source = Source::new(
+        own.package.clone(),
+        exports.to_vec(),
+        Vec::new(),
+        Aliases::default(),
+    )?;
     std::fs::create_dir_all(work)?;
     Built::new(&source, "", Level::Speed, work)?.write(out)?;
     if let Some(tamper) = tamper {
@@ -245,6 +251,11 @@ pub fn web(
 
 /// Has `mir2llvm-tv` compare what JavaScript calls of that with its MIR.
 pub fn validate_web(own: &Compiled, exports: &[String]) -> Result<Validated, Error> {
-    let source = Source::new(own.package.clone(), exports.to_vec(), Vec::new())?;
+    let source = Source::new(
+        own.package.clone(),
+        exports.to_vec(),
+        Vec::new(),
+        Aliases::default(),
+    )?;
     settle(Subject::of_web_source(own.package.clone(), source, exports))
 }
