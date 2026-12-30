@@ -10,7 +10,8 @@ impl Target {
         flags: Option<&str>,
     ) -> Result<HashSet<String>> {
         let mut enabled = HashSet::new();
-        let x86 = matches!(self, Self::X64 | Self::Win64);
+        let x86 = self.is_x86();
+        let arm = self.is_arm();
         if x86 {
             enabled.insert("sse2".into());
             // LLVM's X86.td processor definitions. Only infer features for
@@ -28,6 +29,10 @@ impl Target {
             };
             enabled.extend(implied.iter().copied().map(String::from));
         }
+        // LLVM's AArch64 generic processor has NEON. An unknown one gets nothing.
+        if arm && matches!(cpu, None | Some("generic")) {
+            enabled.insert("neon".into());
+        }
         for flag in flags.into_iter().flat_map(|list| list.split(',')) {
             let name = flag
                 .strip_prefix(['+', '-'])
@@ -35,11 +40,7 @@ impl Target {
                 .ok_or_else(|| format!("invalid target-features token `{flag}`"))?;
             // LLVM groups Arm PMULL under AES. Apply overrides in order,
             // including disables of requirements of an enabled feature.
-            let name = if self == Self::Arm64 && name == "pmull" {
-                "aes"
-            } else {
-                name
-            };
+            let name = if arm && name == "pmull" { "aes" } else { name };
             if flag.starts_with('+') {
                 enabled.insert(name.into());
                 if x86
@@ -73,9 +74,12 @@ impl Target {
                         }
                     }
                 }
-                if self == Self::Arm64 && matches!(name, "neon" | "fp-armv8" | "crypto") {
+                if arm && matches!(name, "neon" | "fp-armv8" | "crypto") {
                     enabled.remove("aes");
                     enabled.remove("sha2");
+                    if name == "fp-armv8" {
+                        enabled.remove("neon");
+                    }
                 }
             }
         }
@@ -86,8 +90,8 @@ impl Target {
 impl Module {
     /// Check every call, including those in blocks that MIR rules out.
     pub(crate) fn check_intrinsic(&self, name: &str) -> Result<()> {
-        let x86 = matches!(self.target, Target::X64 | Target::Win64);
-        let arm = self.target == Target::Arm64;
+        let x86 = self.target.is_x86();
+        let arm = self.target.is_arm();
         let (target, feature) = match name {
             "llvm.x86.bmi.pdep.32"
             | "llvm.x86.bmi.pdep.64"
@@ -97,6 +101,8 @@ impl Module {
             "llvm.x86.pclmulqdq" => (x86, "pclmul"),
             "llvm.x86.sha256rnds2" | "llvm.x86.sha256msg1" | "llvm.x86.sha256msg2" => (x86, "sha"),
             "llvm.x86.sse2.pause" => (x86, "sse2"),
+            "llvm.aarch64.neon.tbl1.v8i8" | "llvm.aarch64.neon.tbl1.v16i8" => (arm, "neon"),
+            "llvm.wasm.swizzle" => (self.target == Target::Wasm32, "simd128"),
             "llvm.aarch64.neon.pmull64" => (arm, "aes"),
             "llvm.aarch64.crypto.sha256h"
             | "llvm.aarch64.crypto.sha256h2"
