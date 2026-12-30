@@ -13,6 +13,7 @@ doctest = false
 
 [dependencies]
 mir2llvm-ir = { workspace = true }
+snek-manifest = { workspace = true }
 rattle-ir = { workspace = true }
 rattle-lower = { workspace = true }
 serde = { workspace = true }

@@ -13,7 +13,6 @@
 
 mod affected;
 pub mod baseline;
-mod binding;
 mod bundle;
 #[cfg(feature = "llvm")]
 mod c;
@@ -123,7 +122,7 @@ const VERSION: &str = match option_env!("SNEK_VERSION") {
 /// Checks and proves crates of Rattle.
 ///
 /// A repository has a snek.toml at its root, which names its `repository` on GitHub, and its crates in rattle/ or in the folder
-/// that is the `crates_dir` there.
+/// that is the `crates-dir` there.
 ///
 /// A CRATE is the name of one with a snek.toml in that folder, which brings the crates that it uses. Or it is a path with a `/`
 /// in it. Folders that all have a snek.toml each bring their own crates too. If one has none, or if the command is only about the
@@ -540,12 +539,8 @@ impl Host {
             .crates()
             .any(|folder| manifest.foreign(folder).is_some());
         let budget = jobs::proof_budget(drive::HEAVY, drive::BUDGET)?;
-        let sandbox = Sandbox::new_with_images(
-            &caches,
-            &pins,
-            need_image_tools,
-            jobs::interpreter_cores(budget)?,
-        )?;
+        let sandbox =
+            Sandbox::new_with_images(&caches, &pins, need_image_tools, jobs::interpreter_cores()?)?;
         let runner = Program::open(&repo, &store, &sandbox, &pins, policy == Policy::OnlyLook)?;
         let (seen, compiler) = (repo.seen(), pins.stdlib.join("rattle"));
         let compiler = match (&runner, policy) {
@@ -1471,7 +1466,7 @@ impl Host {
                 let package = Package::read(&json)
                     .map_err(|it| anyhow::anyhow!("the print step gave {it}"))?;
                 if let Some(c) = c {
-                    let binding = binding::of(c);
+                    let binding = rattle_lower::binding::Binding::from(c);
                     rattle_lower::binding::check_axioms(&own, &binding, &package.interface)
                         .map_err(|it| anyhow::anyhow!(it))?;
                 }

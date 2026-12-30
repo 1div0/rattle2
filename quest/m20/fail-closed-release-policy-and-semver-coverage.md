@@ -9,7 +9,7 @@ Close verified critical and high-severity release-gating bypasses across [`snek-
 3. **Close `snek-release` Rattle blind spots:** detect `snek`/`mir2rs` translator codegen changes (materializing before `detect.rs` and diffing `src/generated/**` with generated digest/banner header comments stripped so comment-only edits in `mir2rs` never trigger spurious publishes!), run `snek_semver` whenever `[rs].exports` or `[ffi].refused` changed even when `baseline_hash == hash`, resolve moved crates via `.cargo_vcs_info.json`'s `path_in_vcs`, fail closed on missing `mir/sources.sha256` or unreadable baseline `snek.toml`, pass `[ffi].refused`/`refused-by-python` and surface `diff.unchecked`, and teach `--changed REV` (`scope.rs`) to traverse `snek.toml` `deps` + `[external]`.
 4. **Close `snek-semver` and `snek ffi pack` coverage gaps:** walk `sig.owner` and `From`/`TryFrom` edges in `ExportFilter::selected()`, detect Python kwarg parameter renames and structured `From`/`TryFrom` bound tightening, run `check_release` in `snek ffi pack` unconditionally (including `--lang web`), and expand `api.json` (`snek-ffi/src/lock.rs`) beyond `Caller::C` to lock Python, Kotlin, Node, and Web surfaces (plus leaf-call effect flags).
 
-Non-goals: diffing AnTT `requires`/`ensures` contract bodies in `snek-semver` (explicit non-goal in [`quest/m20/README.md`](/quest/m20/README.md)), or bumping `.rpkg.zst` `SCHEMA_VERSION` (v2 `derives`/`is_derived_drop`/`#[repr(C)]` private fields wire into `snek-semver` in [`rpkg-v2-interface-and-mir2rs-soundness.md`](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md)).
+Non-goals: diffing AnTT `requires`/`ensures` contract bodies in `snek-semver` (explicit non-goal in [`quest/m20/README.md`](/quest/m20/README.md)), or bumping `.rpkg.zst` `SCHEMA_VERSION` (v2 `derives`/`is_derived_drop`/`#[repr(C)]` private fields wire into `snek-semver` in [the v2 package](/docs/proving.md#the-package-of-a-crate)).
 
 ## Plan
 
@@ -54,7 +54,6 @@ Implementation steps:
 ## Related
 
 - [Add snek ffi publish over platform CLIs](/quest/m20/snek-ffi-publish.md) - consumes expanded multi-target `api.json` locks
-- [Bump rpkg schema v2 to fix From/TryFrom UB, callback silent aborts, and interface blind spots](/quest/m12/rpkg-v2-interface-and-mir2rs-soundness.md) - adds `derives`/`is_derived_drop`/`#[repr(C)]` private fields to `snek-semver`
 
 ## Hosts
 

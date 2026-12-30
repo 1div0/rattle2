@@ -23,9 +23,9 @@ use rattle_lower::export::{self, ExportSchema};
 use rattle_lower::lines::{Lines, Written};
 use rattle_lower::mono::effects::Wide;
 use rattle_lower::mono::{
-    self, ConstantTarget, DispatchArm, DispatchId, FuncKind, HeapOp, Item, LoweredUnit,
-    MonoDispatch, MonoFuncId, MonoSignature, Purpose, RuntimeHook, StaticId, ThreadLocalId,
-    TypeTable, VTableId,
+    self, ConstantTarget, DispatchArm, DispatchId, FuncKind, HeapOp, Item, MonoDispatch,
+    MonoFuncId, MonoSignature, Purpose, RuntimeHook, StaticId, ThreadLocalId, TypeTable, VTableId,
+    ValidatedUnit,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -43,13 +43,13 @@ const COUNTS_BYTES: [&str; 6] = [
     "from_be_bytes",
     "from_ne_bytes",
 ];
-/// The only function of Rattle's library that reads `usize::BITS`. `web::check_text` looks for it in the crates' own.
+/// The only function of Rattle's library that reads `usize::BITS`. The package records uses in application crates.
 const SHOWS_ADDRESS: &str = "std::fmt::pointers::show_address";
 /// The most bytes that a static may have, as each is written out.
 const MOST_STATIC: u64 = 1 << 26;
 
 pub struct Emitter<'t> {
-    pub unit: &'t LoweredUnit<'t>,
+    pub unit: &'t ValidatedUnit<'t>,
     pub types: &'t TypeTable,
     /// Enables the hosted process and OS intrinsic ABI.
     pub is_hosted: bool,
@@ -100,7 +100,7 @@ pub fn lowered<'t>(
     mut types: Types<'t>,
     request: &Request<'t>,
     main: Option<&str>,
-) -> Result<LoweredUnit<'t>> {
+) -> Result<ValidatedUnit<'t>> {
     if let Some(it) = request.binding {
         it.check_types(types.program, request.interface)?;
         it.opaque.iter().for_each(|it| types.hide(it));
@@ -110,7 +110,11 @@ pub fn lowered<'t>(
         of: &interface.name,
         interface,
     });
-    let mut exports = ExportSchema::new(modules.collect(), request.binding, request.stand_ins);
+    let mut exports = ExportSchema::new(
+        modules.collect(),
+        request.binding.map(|it| &**it),
+        request.stand_ins,
+    );
     let named = request.binding.iter().flat_map(|it| it.exports.keys());
     for path in request.exports.iter().chain(named) {
         check_callbacks(&exports, path)
@@ -127,10 +131,11 @@ pub fn lowered<'t>(
     let own = mono::Request {
         entries: &entries,
         hooks: &[RuntimeHook::HasKept],
-        foreign: request.foreign,
-        ..mono::Request::default()
+        extern_policy: request
+            .binding
+            .map_or(mono::ExternPolicy::Refuse, mono::ExternPolicy::Checked),
     };
-    Ok(mono::lower(types, exports, &own))
+    mono::lower(types, exports, &own).finalize()
 }
 
 /// C has no closure, whose table would be none of ours.
@@ -274,7 +279,7 @@ pub struct Signature {
 
 impl<'t> Emitter<'t> {
     pub fn new(
-        unit: &'t LoweredUnit<'t>,
+        unit: &'t ValidatedUnit<'t>,
         request: &Request<'t>,
         options: &'t Options,
         is_hosted: bool,
@@ -338,7 +343,6 @@ impl<'t> Emitter<'t> {
 
     /// Refuses what no one item shows.
     pub fn check_whole(&self) -> Result<()> {
-        self.unit.program.compares.clone()?;
         if !self.is_hosted && self.unit.program.thread_local_id(DROPPED_AT_EXIT).is_ok() {
             let why =
                 "no translation for a thread local with a drop, which a thread of C's wouldn't run";
