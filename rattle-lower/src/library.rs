@@ -592,15 +592,16 @@ pub fn crate_of(path: &str) -> &str {
     path.split("::").next().unwrap_or_default()
 }
 /// The end of a path as a Rust name.
-pub(crate) fn name_of(names: &BTreeMap<String, String>, path: &str) -> String {
-    names.get(path).cloned().unwrap_or_else(|| short(path))
-}
-
 pub fn short(path: &str) -> String {
     let end = path.rsplit("::").next().unwrap_or(path);
     end.chars()
         .map(|it| if it.is_ascii_alphanumeric() { it } else { '_' })
         .collect()
+}
+
+/// What a type at a path is called: its own name, if it has one here, or the end of the path.
+pub(crate) fn name_of(names: &BTreeMap<String, String>, path: &str) -> String {
+    names.get(path).cloned().unwrap_or_else(|| short(path))
 }
 
 use config::Config;
