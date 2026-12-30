@@ -18,7 +18,6 @@ Linux:aarch64 | Darwin:arm64) ;;
 esac
 bootstrap=$(realpath "$1")
 output=$(realpath -m "$2")
-repo=$(realpath "$(dirname "$0")/..")
 
 set_deterministic_uuid() {
 	local file=$1
@@ -62,14 +61,12 @@ Darwin)
 	link_args=()
 	sysroot=$(rustc --print sysroot)
 	cargo_home=$(realpath "${CARGO_HOME:-$HOME/.cargo}")
-	darwin_remap=("--remap-path-prefix=$repo=/snek" "--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$sysroot=/rust")
 	;;
 Linux)
 	target=aarch64-unknown-linux-musl
 	: "${MIR2LLVM_MUSL:?run this in the bootstrap dev shell}"
 	link_args=(--musl "$MIR2LLVM_MUSL")
 	unwind=$(rustc --print sysroot)/lib/rustlib/$target/lib/self-contained/libunwind.a
-	darwin_remap=()
 	;;
 *)
 	echo "error: unsupported host $(uname -s)" >&2
@@ -95,13 +92,17 @@ git -C "$work/source" fetch -q --depth 1 https://github.com/kixel-ai/rattle "$co
 git -C "$work/source" checkout -q FETCH_HEAD
 
 if [ "$(uname -s)" = Darwin ]; then
-	# The fork's bootstrap script derives its Rust flags from bazel/rust.bzl. Add fixed path roots after that derivation so a
-	# compiler made in another home or Nix store has the same bytes.
-	darwin_remap=("--remap-path-prefix=$(realpath "$work/source")=/rattle" "${darwin_remap[@]}")
-	printf '\nRUSTFLAGS+=" %s"\n' "${darwin_remap[*]}" >>"$work/source/rattle/bootstrap/steps.sh"
-	export RUSTFLAGS="${RUSTFLAGS:-} ${darwin_remap[*]}"
+	# Rust's messages have fixed names for these folders, so that a compiler made in another one has the same bytes. AnTT keeps
+	# a hash of the flags that Cargo has, and the paths of this run would change it. So only rustc gets these.
+	mkdir "$work/bin"
+	printf '#!/bin/bash\nexec %q "$@" %q %q %q\n' "$(command -v rustc)" \
+		"--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$sysroot=/rust" \
+		"--remap-path-prefix=$(realpath "$work/source")=/rattle" >"$work/bin/rustc"
+	chmod +x "$work/bin/rustc"
 fi
-(cd "$work/source/rattle" && TARGET=$target bootstrap/build-static.sh "$bootstrap/antt.shims" "$work/libantt.a") >&2
+(cd "$work/source/rattle" && PATH=$work/bin:$PATH TARGET=$target bootstrap/build-static.sh "$bootstrap/antt.shims" "$work/libantt.a") >&2
+# The first of what may differ between two builds.
+sha256sum "$work/libantt.a" >&2
 
 cargo build --release -p mir2llvm --example hosted
 # As 64 modules, whatever the host has, since their number changes the bytes.

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# self_host.sh OUTPUT [REFERENCE]
+#
+# Tests that the ARM64 compiler can be built again byte for byte. It proves nothing about the compiler or about any program.
+#
+# It writes the packages to OUTPUT/packages, and compares them with REFERENCE, the `packages.sha256` that this wrote on another host
+# from the same commit. Then it builds the compiler from them twice, as OUTPUT/first and OUTPUT/second, which have to be the same file.
+# The second build has a longer temporary folder and the toolchain's own Cargo, so it takes nothing from a build cache.
+# Run it in the shell that `bootstrap-arm64.sh` needs. Two hosts of different systems never give the same compiler, only the same packages.
+set -euo pipefail
+
+[ $# = 1 ] || [ $# = 2 ] || {
+	echo "usage: $0 OUTPUT [REFERENCE]" >&2; exit 2
+}
+mkdir -p "$1"
+output=$(realpath "$1")
+reference=
+[ $# = 1 ] || reference=$(realpath "$2")
+cd "$(dirname "$0")/.."
+toolchain=$(dirname "$(command -v rustc)")
+[ -x "$toolchain/cargo" ] || {
+	echo "error: no cargo beside $toolchain/rustc" >&2; exit 1
+}
+
+rm -rf "$output"/{packages,packages.sha256,first,second}
+rattle/packages.sh "$output/packages" >&2
+(cd "$output/packages" && sha256sum ./*) >"$output/packages.sha256"
+cat "$output/packages.sha256"
+if [ -n "$reference" ]; then
+	diff "$reference" "$output/packages.sha256" || {
+		echo "error: the packages differ from those of $reference" >&2; exit 1
+	}
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/first" "$work/in-a-longer-folder/second"
+TMPDIR=$work/first rattle/bootstrap-arm64.sh "$output/packages" "$output/first"
+PATH=$toolchain:$PATH TMPDIR=$work/in-a-longer-folder/second rattle/bootstrap-arm64.sh "$output/packages" "$output/second"
+cmp "$output/first" "$output/second" || {
+	echo "error: two builds of the compiler from the same packages differ" >&2; exit 1
+}
+echo "the same compiler twice"
