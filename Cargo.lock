@@ -1624,6 +1624,7 @@ dependencies = [
  "snek-ffi",
  "snek-manifest",
  "snek-release",
+ "snek-semver",
  "tar",
  "tempfile",
  "toml",
