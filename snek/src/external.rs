@@ -42,6 +42,8 @@ struct Root {
 struct Entry {
     #[serde(default)]
     deps: Vec<String>,
+    #[serde(default, rename = "model-only")]
+    model_only: bool,
 }
 
 /// A commit of another repository.
@@ -223,18 +225,6 @@ impl Externals {
         found.map(|it| it.0.as_str())
     }
 
-    /// Reads a file by the commit and path recorded in a proof's `sources.sha256`.
-    #[cfg(feature = "llvm")]
-    pub fn source(&self, commit: &str, path: &str) -> Result<Option<Vec<u8>>> {
-        let Some(tree) = self.trees.get(commit) else {
-            return Ok(None);
-        };
-        if !tree.blobs.contains_key(path) {
-            return Ok(None);
-        }
-        tree.read(path).map(Some)
-    }
-
     /// Reads the crate that this stands for, as `Repo::read` does one of ours. Its bytes are checked against its commit for
     /// a look too.
     pub fn read(&self, folder: &str, reader: Reader<'_>) -> Result<Crate> {
@@ -383,6 +373,7 @@ fn outside(tree: &Tree, from: &External) -> Result<(Outside, Vec<(String, Extern
     let it = Outside {
         from: from.clone(),
         deps: names,
+        is_model_only: entry.model_only,
         files,
     };
     Ok((it, deps))

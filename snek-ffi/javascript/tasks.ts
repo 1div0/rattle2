@@ -1,14 +1,14 @@
 // What `tsc` has to accept and refuse of a package with async functions. It is compiled, not run.
-import { load, type Api, type Result, type U53, type Vec } from "tasks";
+import { load, type Api, type Result_Vec_lent_cases_Mark_Vec_lent_cases_Mark as Result, type U53, type Vec_lent_cases_Mark as Vec } from "tasks";
 
 const { lent, types }: Api = await load();
-const one: Vec = types.Vec.make([lent.Mark.new(1)]);
-const other: Vec = types.Vec.make([]);
+const one: Vec = types.Vec_lent_cases_Mark.make([lent.Mark.new(1)]);
+const other: Vec = types.Vec_lent_cases_Mark.make([]);
 const signal: AbortSignal = AbortSignal.timeout(1000);
 
 const list: Promise<Vec> = lent.either_async(one, other, true, signal);
 const routed: Promise<Result> = lent.routed_async(await list, false);
-const split = types.Result.split(await routed);
+const split = types.Result_Vec_lent_cases_Mark_Vec_lent_cases_Mark.split(await routed);
 const sum: U53 = await lent.taken_async(split.fields._0, signal);
 sum satisfies number;
 

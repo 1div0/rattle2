@@ -40,7 +40,7 @@ const uses = {
 	},
 	async tasks() {
 		const api = await tasks.load();
-		const { lent: { Mark, taken, taken_async }, types: { Vec } } = api;
+		const { lent: { Mark, taken, taken_async }, types: { Vec_lent_cases_Mark: Vec } } = api;
 		const make = () => Vec.make([Mark.new(3)]);
 		const native = raw.tasks["::make_Vec_lent_Mark"]([raw.tasks["lent::Mark::new"](1)]);
 		const list = make();
@@ -54,7 +54,7 @@ const uses = {
 	async kept() {
 		const api = await kept.load();
 		const { Page, Reader } = api.kept;
-		const page = Page.new(api.view(new Uint8Array(1000)));
+		const page = Page.new(api.borrowBytes(new Uint8Array(1000)));
 		const reader = Page.reader(page);
 		return {
 			handles: [reader, raw.kept["Page::reader"](raw.kept["Page::new"](new Uint8Array(1)))],

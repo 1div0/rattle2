@@ -26,7 +26,7 @@ export async function promises({ tasks, raw, table, collect }) {
 
 function api(tasks) {
 	const { Mark, either_async, routed_async, taken, taken_async } = tasks.lent;
-	const { Result, Vec } = tasks.types;
+	const { Result_Vec_lent_cases_Mark_Vec_lent_cases_Mark: Result, Vec_lent_cases_Mark: Vec } = tasks.types;
 	const marks = (...all) => Vec.make(all.map((it) => Mark.new(it)));
 	const large = marks(...Array.from({ length: 16384 }, () => 1));
 	return { either_async, routed_async, taken, taken_async, Result, Vec, marks, large };
@@ -168,7 +168,7 @@ export function abandon(tasks) {
 	const items = Array.from({ length: 16384 }, () => Mark.new(1));
 	for (let i = 0; i < 40; i++) {
 		const control = new AbortController();
-		const large = tasks.types.Vec.make(items);
+		const large = tasks.types.Vec_lent_cases_Mark.make(items);
 		(i % 2 ? taken_async(large, control.signal) : either_async(large, marks(1), true, control.signal)).catch(() => {});
 		if (i % 5 === 0) control.abort();
 	}
