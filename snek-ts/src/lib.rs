@@ -29,8 +29,13 @@ pub enum Parameter {
 pub enum Type<'a> {
     Unit,
     Bool,
-    Number,
-    Integer(u32, bool),
+    /// A number with a fixed width of at most 64 bits. A list of these is this array.
+    Number(TypedArray),
+    /// An `isize`, or an `usize` without a sign. It is a `bigint` in every package, whatever its width in memory is, so a list has
+    /// no typed array.
+    Word(bool),
+    /// An integer of 128 bits, and whether it has a sign.
+    Wide(bool),
     Reference(usize),
     /// A fixed-size array of numbers, which is JavaScript's own copy. Only the binding checks the length.
     Array(TypedArray),
@@ -46,6 +51,25 @@ pub enum Type<'a> {
         can_make: bool,
         can_split: bool,
     },
+}
+
+impl Type<'_> {
+    /// An integer, which is a word if its width is that of an address.
+    pub fn integer(bits: u32, is_signed: bool, is_word: bool) -> Result<Self, String> {
+        Ok(match (bits, is_signed) {
+            _ if is_word => Type::Word(is_signed),
+            (8, true) => Type::Number(TypedArray::Int8),
+            (8, false) => Type::Number(TypedArray::Uint8),
+            (16, true) => Type::Number(TypedArray::Int16),
+            (16, false) => Type::Number(TypedArray::Uint16),
+            (32, true) => Type::Number(TypedArray::Int32),
+            (32, false) => Type::Number(TypedArray::Uint32),
+            (64, true) => Type::Number(TypedArray::BigInt64),
+            (64, false) => Type::Number(TypedArray::BigUint64),
+            (128, _) => Type::Wide(is_signed),
+            _ => return Err(format!("unsupported {bits}-bit integer")),
+        })
+    }
 }
 
 /// JavaScript's arrays of numbers with a fixed width.
@@ -91,6 +115,17 @@ impl TypedArray {
             TypedArray::Float64 => "Float64Array",
         }
     }
+
+    /// The type of one element.
+    fn element(self) -> &'static str {
+        match self {
+            TypedArray::Int8 | TypedArray::Int16 | TypedArray::Int32 => "number",
+            TypedArray::Uint8 | TypedArray::Uint16 | TypedArray::Uint32 => "U53",
+            TypedArray::BigInt64 => "I64",
+            TypedArray::BigUint64 => "U64",
+            TypedArray::Float32 | TypedArray::Float64 => "number",
+        }
+    }
 }
 
 pub struct Variant<'a> {
@@ -134,7 +169,7 @@ export interface Api {
   end(): void;
   split(value: Owned): { readonly tag: string; readonly fields: Field[] };
   duplicate<T extends Owned>(value: T): T;
-  copyOut(value: Owned): Field[] | Uint8Array;
+  copyOut(value: Owned): Field[] | NumericArray;
   copyBytes(value: Owned): Uint8Array;
   copyInto(value: Owned, bytes: Uint8Array): void;
 "#;
@@ -321,8 +356,9 @@ impl Names<'_, '_> {
     /// A caller has no branded number of its own, and the binding checks each.
     fn input(&self, i: usize) -> Result<&str, String> {
         Ok(match self.types.get(i) {
-            Some(Type::Integer(0..=32, _)) => "number",
-            Some(Type::Integer(..)) => "bigint",
+            Some(Type::Number(TypedArray::BigInt64 | TypedArray::BigUint64)) => "bigint",
+            Some(Type::Word(_) | Type::Wide(_)) => "bigint",
+            Some(Type::Number(_)) => "number",
             _ => self.output(i)?,
         })
     }
@@ -384,13 +420,11 @@ pub fn generate<'a>(
         let scalar = match ty {
             Type::Unit => "null",
             Type::Bool => "boolean",
-            Type::Number | Type::Integer(0..=32, true) => "number",
-            Type::Integer(0..=32, false) => "U53",
-            Type::Integer(64, false) => "U64",
-            Type::Integer(64, true) => "I64",
-            Type::Integer(128, false) => "U128",
-            Type::Integer(128, true) => "I128",
-            Type::Integer(bits, _) => return Err(format!("unsupported {bits}-bit integer")),
+            Type::Number(it) => it.element(),
+            Type::Word(false) => "U64",
+            Type::Word(true) => "I64",
+            Type::Wide(false) => "U128",
+            Type::Wide(true) => "I128",
             Type::Array(it) => it.name(),
             Type::Reference(_) | Type::Undeclared => "never",
             _ => "",
@@ -502,13 +536,11 @@ pub fn generate<'a>(
                     )?;
                 }
                 if *can_split {
-                    let bytes = *text || matches!(types[*element], Type::Integer(8, false));
-                    let items = if *text {
-                        "string".into()
-                    } else if bytes {
-                        "Uint8Array".into()
-                    } else {
-                        format!("{}[]", all.output(*element)?)
+                    let bytes = matches!(types[*element], Type::Number(TypedArray::Uint8));
+                    let items = match types[*element] {
+                        _ if *text => "string".into(),
+                        Type::Number(it) => it.name().into(),
+                        _ => format!("{}[]", all.output(*element)?),
                     };
                     bindings.add(
                         &split,
@@ -516,7 +548,7 @@ pub fn generate<'a>(
                         i,
                         vec![format!("(value: {name}): {items}")],
                     )?;
-                    if bytes {
+                    if *text || bytes {
                         let bytes = [namespace.as_str(), owner, "bytes"];
                         let text = format!("(value: {name}): Uint8Array");
                         bindings.add(&bytes, "copyBytes", i, vec![text])?;
