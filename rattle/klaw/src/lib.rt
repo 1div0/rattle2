@@ -5,8 +5,9 @@
 //! Allocation failure may abort. An infinite graph may not terminate.
 //! This includes recording the CSR StateGraph, iterative Tarjan splitting,
 //! fairness pruning, shortest-stem lasso extraction and concrete replay.
-//! Differential tests and independent graph oracles check the temporal
-//! semantics, verdicts, counts and trace order.
+//! The temporal semantics, verdicts, counts and trace order are tested only:
+//! by the unit tests, and by the bounded models of `native_klaw_handoff`,
+//! compared with a transcript of the Rust `klaw`, and `native_klaw_lifecycle`.
 //! Clones must preserve behavior. States equal under the chosen key must
 //! agree on rules, goals, properties and labelled successors. We keep the
 //! first concrete representative so replay never has to invert a key.
