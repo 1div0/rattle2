@@ -22,10 +22,10 @@ const _: () = if size_of::<Hold>() != 7 * 8 || align_of::<Hold>() != 8 { abort()
 pub unsafe fn lent_contract() -> u64
     requires { ⊤ }
 {
-    0xfea7e314e431b129
+    0x971ee8f5a6995430
 }
 
-pub unsafe fn lent_abi_fea7e314e431b129()
+pub unsafe fn lent_abi_971ee8f5a6995430()
     requires { ⊤ }
 {}
 

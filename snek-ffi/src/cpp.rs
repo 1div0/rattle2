@@ -13,7 +13,7 @@
 
 use crate::abi::{Abi, Own, Ty};
 use crate::header::{alone, comment, declare};
-use crate::ir::{Access, Arg, Closure, Form, Function, Mutability, Receiver, Type};
+use crate::ir::{Access, Arg, AsyncFunction, Closure, Form, Function, Mutability, Receiver, Type};
 use crate::name::{escape, join, member, parameter};
 use crate::package::{Files, Library};
 
@@ -431,6 +431,9 @@ impl<'a> Writer<'a> {
                 it.declared
             );
         }
+        if !api.async_functions.is_empty() {
+            it.runtime();
+        }
         let bare: Vec<String> = (0..api.objects.len())
             .map(|i| it.cpp.bare(&abi.object(i)))
             .collect();
@@ -450,11 +453,84 @@ impl<'a> Writer<'a> {
                 it.function(function, owner.as_ref());
             }
         }
+        for function in &api.async_functions {
+            it.async_function(function);
+        }
         it.declared += &format!("}} // namespace {}\n", abi.prefix);
         for (owner, function) in api.all() {
             it.compared(function, owner.as_ref());
         }
         it
+    }
+
+    fn runtime(&mut self) {
+        let abi = self.cpp.0;
+        let library = &abi.prefix;
+        self.declared += &format!(
+            "class task {{\n\t::{} *_raw;\npublic:\n\texplicit task(::{} *raw) noexcept : _raw(raw) {{}}\n\ttask(task &&other) noexcept : _raw(::std::exchange(other._raw, nullptr)) {{}}\n\ttask &operator=(task other) noexcept {{ ::std::swap(_raw, other._raw); return *this; }}\n\t~task() {{ if (_raw) ::{}_task_free(_raw); }}\n\tvoid cancel() noexcept {{ if (_raw) ::{}_task_cancel(_raw); }}\n\t::{} *c_release() noexcept {{ return ::std::exchange(_raw, nullptr); }}\n}};\n\n",
+            abi.rt("task"),
+            abi.rt("task"),
+            library,
+            library,
+            abi.rt("task")
+        );
+        self.declared += &format!(
+            "inline void set_dispatcher(::{}_dispatcher dispatcher, void *user_data) noexcept {{ ::{}_set_dispatcher(dispatcher, user_data); }}\ninline void shutdown() noexcept {{ ::{}_shutdown(); }}\ninline bool started() noexcept {{ return ::{}_started(); }}\n\n",
+            library, library, library, library
+        );
+    }
+
+    fn async_function(&mut self, async_function: &AsyncFunction) {
+        let (cpp, abi) = (self.cpp, self.cpp.0);
+        let function = &async_function.function;
+        let sig = abi.async_sig(async_function);
+        let name = cpp.bare(&sig.name);
+        let callback = join(&sig.name, "callback");
+        let mut params = Vec::new();
+        let mut args = Vec::new();
+        for param in &function.params {
+            let parameter = Cpp::apart(parameter(&param.name));
+            params.push(format!("{} {parameter}", cpp.takes(&param.ty, false)));
+            args.extend(cpp.passes(&param.ty, &parameter, false));
+        }
+        params.push(format!("::{callback} callback"));
+        params.push("void *user_data".into());
+        args.push("callback".into());
+        args.push("user_data".into());
+        // A refused handle throws, as in the call itself.
+        let (noexcept, body) = match sig.has_status {
+            false => (
+                " noexcept",
+                format!(
+                    "return ::{}::task(::{}({}));",
+                    abi.prefix,
+                    sig.name,
+                    args.join(", ")
+                ),
+            ),
+            true => (
+                "",
+                format!(
+                    "::{} *c_ok = nullptr; auto c_status = ::{}({}, &c_ok); {} return ::{}::task(c_ok);",
+                    abi.rt("task"),
+                    sig.name,
+                    args.join(", "),
+                    checked(abi, &format!("{}::{name}", abi.prefix)),
+                    abi.prefix
+                ),
+            ),
+        };
+        self.declared += &format!(
+            "[[nodiscard]] inline task {name}({}){noexcept};\n",
+            params.join(", ")
+        );
+        self.defined += &format!(
+            "inline auto ::{}::{}({}){noexcept} -> ::{}::task {{ {body} }}\n\n",
+            abi.prefix,
+            name,
+            params.join(", "),
+            abi.prefix,
+        );
     }
 
     fn class(&mut self, i: usize, class: &str) {
