@@ -15,7 +15,7 @@ check *arguments: toolchain
 check-changed: toolchain
     @crates=$(just/changed.sh crates); if [ -n "$crates" ]; then quest gate rattle/snek.sh check $crates; else echo "no crate changed"; fi
 
-# Find lemmas, specs and contracts of the pinned Rattle's libraries whose names have all these words, each with the line that imports it.
+# Find lemmas, specs and contracts by word, or list public rulesets and their imports with --rulesets [WORD...].
 [group('core')]
 [positional-arguments]
 lookup +words:
